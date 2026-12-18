@@ -9,7 +9,7 @@ from __future__ import annotations
 import html
 import json
 
-PAGES = [("/", "Desk"), ("/stats", "Stats"), ("/pipeline", "Pipeline"), ("/search", "Search")]
+PAGES = [("/", "Desk"), ("/stats", "Stats"), ("/pipeline", "Pipeline"), ("/search", "Search"), ("/compare", "Compare")]
 
 STYLE = """
 *{box-sizing:border-box}
@@ -48,6 +48,9 @@ details summary{cursor:pointer;color:#1d2bd8;font-weight:600;margin:6px 0}
 mark{background:#fde7a6;padding:0 1px}.result{padding:9px 0;border-bottom:1px solid #eceef3}.result .h{font-weight:600}
 .cols{display:grid;grid-template-columns:240px 1fr;gap:24px}@media(max-width:900px){.cols{grid-template-columns:1fr}}
 .facet h3{font-size:13px;color:#575a66;margin:14px 0 4px;text-transform:uppercase;letter-spacing:.03em}
+:root{--c0:#1d2bd8;--c1:#e8730c;--c2:#1d7a35;--c3:#c4361d;--c4:#7a3fc4;--c5:#0a8f8f}
+.saved{display:flex;align-items:center;gap:4px}.saved a{flex:1}.saved form{margin:0}
+.saved .x{border:0;background:none;color:#9aa0ad;cursor:pointer;font-size:15px;padding:0 3px}.saved .x:hover{color:#c4361d}
 .facet a{display:flex;justify-content:space-between;font-size:13.5px;padding:1px 0}
 .note{background:#f4f5f9;border-radius:6px;padding:8px 12px;font-size:13.5px;color:#3c3f4a}
 """

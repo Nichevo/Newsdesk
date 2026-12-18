@@ -2,8 +2,12 @@
 
 Words are matched with SQLite's full-text index (headline, lead and, later, the English
 translation). Write several words to need all of them, "a phrase" in quotes, -word to leave
-one out, and word* for anything starting with it. Chinese, Japanese and similar text has no
-spaces between words, so those searches look inside headlines and leads directly instead.
+one out, word* for anything starting with it, a OR b, and a NEAR b (or NEAR/5) for words close
+together. Chinese, Japanese and similar text has no spaces between words, so those searches
+look inside headlines and leads directly instead.
+
+Controls on top of that: match whole words (default), words starting with what was typed, or
+anywhere inside a word; match case (so "AI" is not "Ai" or "ai"); and look in headlines only.
 """
 
 from __future__ import annotations
@@ -13,6 +17,8 @@ from dataclasses import dataclass, field
 
 CJK = re.compile(r"[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]")
 SORTS = ("newest", "oldest", "best")
+MATCHES = ("words", "starts", "inside")
+FIELDS = ("all", "headline")
 
 
 @dataclass
@@ -29,31 +35,87 @@ class Query:
     sort: str = "newest"
     limit: int = 50
     offset: int = 0
+    match: str = "words"       # words / starts (word*) / inside (anywhere in a word)
+    case: bool = False         # match upper and lower case exactly
+    where: str = "all"         # all (headline + lead) / headline
     terms: list[str] = field(default_factory=list)
+    patterns: list[str] = field(default_factory=list)
 
 
-def fts_expr(q: str) -> tuple[str, list[str]]:
-    """Turn what was typed into an FTS5 query, plus the plain words to highlight."""
-    parts, words = [], []
+def term_pattern(term: str, match: str = "words", case: bool = False) -> str:
+    """A regular expression for one typed word or phrase, used to filter and to highlight."""
+    star = term.endswith("*")
+    words = [re.escape(w) for w in term.strip("*").split()]
+    if not words:
+        return ""
+    body = r"\s+".join(words)
+    mode = "starts" if star and match == "words" else match
+    if mode == "inside":
+        pat = body
+    elif mode == "starts":
+        pat = r"(?<!\w)" + body
+    else:
+        pat = r"(?<!\w)" + body + r"(?!\w)"
+    return pat if case else "(?i)" + pat
+
+
+def parse(q: str) -> list[tuple[str, str, bool]]:
+    """What was typed, as (kind, text, star): kind is word, not, op (AND/OR/NOT) or near (NEAR/n)."""
+    out = []
     for m in re.finditer(r'(-?)"([^"]+)"|(-?)(\S+)', q):
         neg = m.group(1) or m.group(3)
         text = m.group(2) or m.group(4)
-        if text.upper() in ("AND", "OR", "NOT"):
-            parts.append(text.upper())
+        up = text.upper()
+        if m.group(4) and up in ("AND", "OR", "NOT"):
+            out.append(("op", up, False))
+            continue
+        if m.group(4) and re.fullmatch(r"NEAR(/\d+)?", up):
+            out.append(("near", up, False))
             continue
         star = text.endswith("*")
         clean = re.sub(r'["*]', "", text).strip()
-        if not clean:
-            continue
-        tok = f'"{clean}"' + ("*" if star else "")
-        if neg:
+        if clean:
+            out.append(("not" if neg else "word", clean, star))
+    return out
+
+
+def fts_expr(q: str, match: str = "words", headline_only: bool = False) -> tuple[str, list[str]]:
+    """Turn what was typed into an FTS5 query, plus the words to highlight (word* keeps its star)."""
+    parts, words = [], []
+    items = parse(q)
+    i = 0
+    while i < len(items):
+        kind, text, star = items[i]
+        star = star or match in ("starts", "inside")
+        tok = f'"{text}"' + ("*" if star else "")
+        if kind == "op":
+            parts.append(text)
+        elif kind == "near":
+            pass
+        elif kind == "not":
             parts.append(f"NOT {tok}")
         else:
+            nxt = items[i + 1] if i + 1 < len(items) else None
+            after = items[i + 2] if i + 2 < len(items) else None
+            if nxt and nxt[0] == "near" and after and after[0] == "word":
+                dist = nxt[1].split("/")[1] if "/" in nxt[1] else "10"
+                tok2 = f'"{after[1]}"' + ("*" if after[2] or match in ("starts", "inside") else "")
+                parts.append(f"NEAR({tok} {tok2}, {dist})")
+                words += [text + ("*" if items[i][2] else ""), after[1] + ("*" if after[2] else "")]
+                i += 3
+                continue
             parts.append(tok)
-            words.append(clean)
+            words.append(text + ("*" if items[i][2] else ""))
+        i += 1
+    while parts and parts[-1] in ("AND", "OR", "NOT"):
+        parts.pop()
+    while parts and parts[0] in ("AND", "OR"):
+        parts.pop(0)
     expr = " ".join(parts)
     if expr.startswith("NOT "):  # FTS5 needs something before NOT
         expr = ""
+    if expr and headline_only:
+        expr = f"{{headline}} : ({expr})"
     return expr, words
 
 
@@ -92,19 +154,35 @@ def _matching(con, qq: Query) -> tuple[str, list]:
     joins = "FROM articles a JOIN sources s ON s.id=a.source_id LEFT JOIN outlets o ON o.id=s.outlet_id"
     where = []
     q = qq.q.strip()
+    qq.match = qq.match if qq.match in MATCHES else "words"
+    headline_only = qq.where == "headline"
+    text_col = "a.headline" if headline_only else "(COALESCE(a.headline,'') || ' ' || COALESCE(a.lead,''))"
     if q:
+        items = parse(q)
         if CJK.search(q):
-            words = [w for w in re.split(r"\s+", q) if w and not w.startswith("-")]
-            qq.terms = words
-            for wd in words:
-                where.append("(a.headline LIKE ? OR a.lead LIKE ?)")
-                args += [f"%{wd}%", f"%{wd}%"]
+            qq.terms = [t for k, t, _ in items if k == "word"]
+            qq.patterns = [term_pattern(t, "inside", qq.case) for t in qq.terms]
+            for t in qq.terms:
+                where.append(f"{text_col} LIKE ?")
+                args.append(f"%{t}%")
+            for t in [t for k, t, _ in items if k == "not"]:
+                where.append(f"{text_col} NOT LIKE ?")
+                args.append(f"%{t}%")
         else:
-            expr, qq.terms = fts_expr(q)
+            expr, qq.terms = fts_expr(q, qq.match, headline_only)
+            qq.patterns = [term_pattern(t, qq.match, qq.case) for t in qq.terms]
             if expr:
                 joins += " JOIN articles_fts f ON f.rowid=a.id"
                 where.append("articles_fts MATCH ?")
                 args.append(expr)
+            # The index only knows whole words, any case. Exact case, or letters inside a word,
+            # are checked again on the text itself (only when there is no OR, which would need
+            # the same logic twice).
+            has_or = any(k == "op" and t == "OR" for k, t, _ in items)
+            if (qq.case or qq.match == "inside") and not has_or:
+                for pat in qq.patterns:
+                    where.append(f"{text_col} REGEXP ?")
+                    args.append(pat)
     where += _where(qq, args)
     return f"{joins} WHERE {' AND '.join(where)}", args
 
@@ -112,6 +190,7 @@ def _matching(con, qq: Query) -> tuple[str, list]:
 def run(con, qq: Query) -> dict:
     """Results, the total, counts by language / ownership / country / day for the whole match."""
     qq.sort = qq.sort if qq.sort in SORTS else "newest"
+    con.create_function("REGEXP", 2, _regexp, deterministic=True)
     base, args = _matching(con, qq)
     has_fts = "articles_fts MATCH" in base
     order = {"newest": "a.seen_at DESC", "oldest": "a.seen_at ASC",
@@ -142,4 +221,57 @@ def run(con, qq: Query) -> dict:
                         "ORDER BY n DESC LIMIT 15"),
         "day": facet("SELECT substr(seen_at,1,10) k, COUNT(*) n FROM articles WHERE id IN ({ids}) GROUP BY k ORDER BY k"),
     }
-    return {"total": total, "rows": rows, "facets": facets, "terms": qq.terms}
+    return {"total": total, "rows": rows, "facets": facets, "terms": qq.terms, "patterns": qq.patterns}
+
+
+_compiled: dict[str, re.Pattern] = {}
+
+
+def _regexp(pat: str, text: str | None) -> int:
+    if text is None:
+        return 0
+    rx = _compiled.get(pat)
+    if rx is None:
+        rx = _compiled[pat] = re.compile(pat)
+    return 1 if rx.search(text) else 0
+
+
+def count(con, qq: Query) -> int:
+    """Only how many articles match (for saved searches)."""
+    con.create_function("REGEXP", 2, _regexp, deterministic=True)
+    base, args = _matching(con, qq)
+    try:
+        return con.execute(f"SELECT COUNT(*) {base}", args).fetchone()[0]
+    except Exception:
+        return 0
+
+
+def compare(con, terms: list[str], base: Query, per: str = "day") -> dict:
+    """How often each search shows up over time, like a search-trends chart.
+
+    Every term uses the same filters (language, owner, dates, match, case...). Counts are
+    given as articles, and per 1,000 articles collected in that period with the same filters,
+    so a busy day for collecting does not look like a jump in interest.
+    """
+    con.create_function("REGEXP", 2, _regexp, deterministic=True)
+    cut = 7 if per == "week" else 10
+    key = ("strftime('%Y-W%W', a.seen_at)" if per == "week" else f"substr(a.seen_at,1,{cut})")
+    allq = Query(**{**base.__dict__, "q": "", "terms": [], "patterns": []})
+    b, args = _matching(con, allq)
+    totals = {r[0]: r[1] for r in con.execute(f"SELECT {key} k, COUNT(*) {b} GROUP BY k", args)}
+    out, errors = [], []
+    for t in [t.strip() for t in terms if t and t.strip()][:6]:
+        qq = Query(**{**base.__dict__, "q": t, "terms": [], "patterns": []})
+        b, args = _matching(con, qq)
+        try:
+            got = {r[0]: r[1] for r in con.execute(f"SELECT {key} k, COUNT(*) {b} GROUP BY k", args)}
+        except Exception as exc:
+            errors.append(f"{t}: could not read that search ({exc})")
+            continue
+        out.append({"term": t, "counts": got, "total": sum(got.values())})
+    periods = sorted(set(totals) | {k for s in out for k in s["counts"]})
+    for s in out:
+        s["values"] = [s["counts"].get(p, 0) for p in periods]
+        s["per1000"] = [round(1000 * s["counts"].get(p, 0) / totals[p], 2) if totals.get(p) else None for p in periods]
+        del s["counts"]
+    return {"periods": periods, "all": [totals.get(p, 0) for p in periods], "series": out, "errors": errors}
