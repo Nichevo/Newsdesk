@@ -18,13 +18,14 @@ _finder: names.Finder | None = None
 
 
 def finder(con) -> names.Finder:
+    """The name finder; entity names are written to the database once per start (and into a new database)."""
     global _finder
-    ents = None
-    if not con.execute("SELECT 1 FROM entities LIMIT 1").fetchone():
+    if _finder is None:
         ents = names.load_entities()
         names.save_entities(con, ents)
-    if _finder is None:
-        _finder = names.Finder(ents or names.load_entities())
+        _finder = names.Finder(ents)
+    elif not con.execute("SELECT 1 FROM entities LIMIT 1").fetchone():
+        names.save_entities(con, names.load_entities())
     return _finder
 
 
@@ -33,6 +34,7 @@ def run(con, s: dict, batch: int = 3000) -> int:
     rows = con.execute(
         "SELECT a.id, a.headline, a.lead, a.language, a.published_at, a.unchecked, s.outlet_id "
         "FROM articles a JOIN sources s ON s.id=a.source_id WHERE a.cleaned=0 ORDER BY a.id LIMIT ?", (batch,)).fetchall()
+    stamp = collect.now()
     with con:
         for r in rows:
             g = collect.sig(r["headline"])
@@ -47,5 +49,5 @@ def run(con, s: dict, batch: int = 3000) -> int:
             hits = f.find(f"{r['headline']}\n{r['lead'] or ''}", r["language"])
             con.executemany("INSERT OR REPLACE INTO mentions(article_id, entity_id, role, hits, by) VALUES (?,?,?,?,?)",
                             [(r["id"], e, "named", n, "names") for e, n in hits.items()])
-            con.execute("UPDATE articles SET sig=?, wire_of=?, cleaned=1 WHERE id=?", (g, wire, r["id"]))
+            con.execute("UPDATE articles SET sig=?, wire_of=?, cleaned=1, cleaned_at=? WHERE id=?", (g, wire, stamp, r["id"]))
     return len(rows)

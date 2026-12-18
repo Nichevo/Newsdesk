@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Callable
 
-from newsdesk import collect, config, db, fastpath, fulltext, measure, sources, summary, wikipedia
+from newsdesk import collect, config, db, fastpath, fulltext, measure, pipeline, sources, summary, wikipedia
 
 log = logging.getLogger("newsdesk.worker")
 
@@ -40,6 +40,7 @@ STEPS: list[Step] = [
     Step("wikipedia", lambda con, s: wikipedia.run(con, s), lambda s: 360),
     Step("fulltext", lambda con, s: fulltext.run(con, s), lambda s: 30),
     Step("measure", lambda con, s: measure.run(con, s), lambda s: 60),
+    Step("pipeline", lambda con, s: pipeline.snapshot(con, s), lambda s: 60),
     Step("tidy", lambda con, s: collect.clean_raw(s), lambda s: 1440, heavy=True),
     Step("summary", lambda con, s: (summary.write(con), 1)[1], lambda s: s["summary_every_minutes"]),
 ]

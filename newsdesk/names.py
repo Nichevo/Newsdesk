@@ -30,7 +30,7 @@ def load_entities() -> list[dict]:
     out = {}
     for iso3, by_lang in data.items():
         names = {l: [n for n in v if n not in DROP] for l, v in by_lang.items()}
-        main = (by_lang.get("en") or [iso3])[0]
+        main = (by_lang.get("en") or [iso3])[0]  # the plain English name comes first in the file
         out[f"country:{iso3}"] = {"id": f"country:{iso3}", "kind": "country", "name": main, "worldmodel_id": iso3,
                                   "names": names}
     extra = config.home() / "in" / "names.json"

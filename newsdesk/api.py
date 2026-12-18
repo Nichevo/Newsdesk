@@ -2,19 +2,22 @@
 
 Reads the database read-only, so it never waits on the worker. worldmodel uses /summary;
 the Desk page (/) shows what is being collected, how each source is doing and the latest
-articles. Story and storyline pages come with the grouping stage.
+articles; /stats has charts over time, /pipeline the stages of analysis and their backlog,
+/search finds articles with filters. Story and storyline pages come with the grouping stage.
 """
 
 from __future__ import annotations
 
 import html
 import json
+import re
+from urllib.parse import urlencode
 from datetime import datetime, timedelta, timezone
 
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import HTMLResponse
 
-from newsdesk import __version__, config, db, measure, summary, worker
+from newsdesk import __version__, config, db, measure, pipeline, search, stats, summary, ui, worker
 
 app = FastAPI(title="Newsdesk", version=__version__)
 
@@ -123,24 +126,6 @@ def api_articles(lang: str = "", country: str = "", limit: int = Query(60, le=50
     return article_rows(lang, country, limit)
 
 
-STYLE = """
-body{margin:0;font:15px/1.45 system-ui,sans-serif;color:#121318;background:#fff}
-header{background:#1d2bd8;color:#fff;padding:16px 24px}h1{margin:0;font-size:26px}header div{opacity:.9}
-main{max-width:1200px;margin:0 auto;padding:12px 24px 40px}h2{margin:28px 0 8px;font-size:19px}
-table{border-collapse:collapse;width:100%;font-size:13.5px}td,th{text-align:left;padding:5px 8px;border-bottom:1px solid #dcdee6;vertical-align:top}
-th{color:#575a66;font-weight:600}td.n,th.n{text-align:right;font-variant-numeric:tabular-nums}
-.muted{color:#575a66;font-size:13px}.tiles{display:flex;gap:12px;flex-wrap:wrap}
-.tile{border:1px solid #dcdee6;border-radius:8px;padding:10px 14px;min-width:140px}.tile b{display:block;font-size:22px}
-.s-ok{color:#1d7a35}.s-quiet,.s-failing{color:#b25e00}.s-refused{color:#c4361d}.s-off,.s-never{color:#8a8d99}
-.tag{font-size:11.5px;border:1px solid #dcdee6;border-radius:4px;padding:0 5px;margin-left:4px;color:#575a66;white-space:nowrap}
-.own-state,.own-party{border-color:#c4361d;color:#c4361d}.own-public{border-color:#1d2bd8;color:#1d2bd8}
-button{font:600 13px system-ui;padding:6px 12px;border-radius:6px;border:1px solid #1d2bd8;background:#fff;color:#1d2bd8;cursor:pointer}
-form.filters{display:flex;gap:8px;align-items:center;margin:6px 0}select,input{font:14px system-ui;padding:4px 6px}
-a{color:#1d2bd8;text-decoration:none}a:hover{text-decoration:underline}
-details summary{cursor:pointer;color:#1d2bd8;font-weight:600;margin:6px 0}
-"""
-
-
 def _ago(iso: str | None) -> str:
     if not iso:
         return "never"
@@ -208,27 +193,23 @@ def desk(lang: str = "", country: str = "") -> str:
         f"<tr><td>{e(r['step'])}</td><td>{e(_ago(r['started_at']))}</td><td class=\"n\">{r['done'] or 0}</td>"
         f"<td class=\"s-refused\">{e(r['error'] or '')}</td></tr>" for r in _runs()) or \
         '<tr><td colspan="4" class="muted">None yet.</td></tr>'
-    return f"""<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1"><title>Newsdesk</title><style>{STYLE}</style></head><body>
-<header><h1>Newsdesk</h1><div>Collecting and measuring. Grouping into stories comes next.</div></header><main>
-<p><b>Worker:</b> {e("paused" if is_paused else hb.get("state") or "?")} <span class="muted">(last seen {e(_ago(hb.get("at")))})</span>
+    body = f"""<p><b>Worker:</b> {e("paused" if is_paused else hb.get("state") or "?")} <span class="muted">(last seen {e(_ago(hb.get("at")))})</span>
 &nbsp;<button id="toggle" data-action="{"/resume" if is_paused else "/pause"}">{"Resume" if is_paused else "Pause"}</button>
 <span class="muted">&nbsp; Summary for worldmodel: <a href="/summary">/summary</a></span></p>
 <div class="tiles">{tiles_html}</div>
 <h2>Latest articles</h2>
 <form class="filters" method="get"><select name="lang"><option value="">All languages</option>{lang_opts}</select>
-<input name="country" placeholder="Country code, e.g. UKR" value="{e(country)}" size="22"><button>Show</button></form>
+<input name="country" placeholder="Country code, e.g. UKR" value="{e(country)}" size="22"><button>Show</button>
+<a href="/search">Full search with more filters</a></form>
 <table><tr><th>Headline (original language)</th><th>Outlet</th><th>Lang</th><th>Countries</th><th>When</th></tr>{art_html}</table>
 <h2>New articles by language</h2><table>{lang_table}</table>
 <h2>Sources</h2><p class="muted">Normal a day = the median of the last 14 days. Quiet = under a quarter of normal in the last 24 hours.
 Refused = the site said no; it is left alone until you run check.bat for it.</p>
 <table><tr><th>Outlet and feed</th><th>Lang</th><th>Based</th><th>State</th><th>Last worked</th><th class="n">New, 24 h</th><th class="n">Normal a day</th></tr>{src_html}</table>
-<details><summary>Recent worker runs</summary><table><tr><th>Step</th><th>Started</th><th class="n">Done</th><th>Error</th></tr>{runs}</table></details>
-</main><script>
-document.getElementById('toggle').addEventListener('click',async ev=>{{
-  await fetch(ev.target.dataset.action,{{method:'POST'}});location.reload();
-}});
-</script></body></html>"""
+<details><summary>Recent worker runs</summary><table><tr><th>Step</th><th>Started</th><th class="n">Done</th><th>Error</th></tr>{runs}</table></details>"""
+    script = """document.getElementById('toggle').addEventListener('click',async ev=>{
+  await fetch(ev.target.dataset.action,{method:'POST'});location.reload();});"""
+    return ui.page("Desk", "/", body, script=script, sub="Collecting and measuring. Grouping into stories comes next.")
 
 
 def measure_rows() -> list[dict]:
@@ -238,7 +219,212 @@ def measure_rows() -> list[dict]:
         return measure.by_language(con)
 
 
+def _ro(fn, *args):
+    if not db.db_path().exists():
+        return None
+    with db.opened(readonly=True) as con:
+        return fn(con, *args)
+
+
+def _days(days: int) -> int:
+    return max(1, min(int(days), 3650))
+
+
+@app.get("/api/stats")
+def api_stats(days: int = 30) -> dict:
+    return _ro(stats.all_stats, _days(days)) or {}
+
+
+@app.get("/api/pipeline")
+def api_pipeline(days: int = 7) -> dict:
+    return _ro(pipeline.all_pipeline, _days(days)) or {}
+
+
+STATS_JS = r"""
+const D=DATA, bd=D.by_day||{days:[]}, days=bd.days||[];
+const short=d=>d.slice(5);
+const t=D.totals||{};
+document.getElementById('tiles').innerHTML=[
+ ['Articles kept',t.articles],['Outlets heard',t.outlets],['Languages',t.languages],['Countries named',t.countries],
+ ['Wire copies found',t.copies],['Full texts kept',t.full_text]].map(([a,b])=>`<div class="tile"><span class="muted">${a}</span><b>${fmt(b||0)}</b></div>`).join('')
+ +`<div class="tile"><span class="muted">Collecting since</span><b>${t.since||'–'}</b></div>`;
+const firstNote=bd.first_day?`The first day (${bd.first_day}) includes the backlog each feed still held when collecting began.`:'';
+chart('perday',days,[{name:'Articles',values:series(days,bd.total)},{name:'Wire copies',values:series(days,bd.copies)},{name:'Telegram posts',values:series(days,bd.telegram)}],{xfmt:short,mark:bd.first_day,markLabel:'start',note:firstNote});
+const hrs=(D.by_hour||[]);chart('perhour',hrs.map(h=>h.hour),[{name:'Articles',values:hrs.map(h=>h.n)}],{bars:true,height:170,xfmt:h=>h.slice(8,10)+' '+h.slice(11)+':00',note:'UTC hours. Most feeds are read every 30-60 minutes, so the rhythm follows the world\'s news day.'});
+const langs=Object.entries(bd.language||{}).map(([k,v])=>[k,days.reduce((a,d)=>a+(v[d]||0),0)]).sort((a,b)=>b[1]-a[1]);
+chart('bylang',days,langs.map(([k])=>({name:k,values:series(days,bd.language[k])})),{bars:true,stacked:true,xfmt:short});
+hbars('langtotals',langs.map(([k,v])=>({label:k,value:v})));
+const owns=['independent','public','state','party','unknown'].filter(k=>bd.ownership&&bd.ownership[k]);
+chart('byown',days,owns.map(k=>({name:k,values:series(days,bd.ownership[k]),color:OWNC[k]})),{bars:true,stacked:true,xfmt:short});
+const ownTot=owns.map(k=>[k,days.reduce((a,d)=>a+(bd.ownership[k][d]||0),0)]);const allTot=ownTot.reduce((a,b)=>a+b[1],0)||1;
+hbars('owntotals',ownTot.map(([k,v])=>({label:k,value:v,color:OWNC[k],sub:Math.round(100*v/allTot)+'% of articles'})));
+hbars('countries',(D.countries||[]).map(c=>({label:c.name,value:c.articles,href:'/search?country='+c.id,sub:`${c.outlets} outlet${c.outlets==1?'':'s'}, ${c.languages} language${c.languages==1?'':'s'}, ${c.last24} in the last 24 h`})));
+const cd=D.country_days||{};const sm=document.getElementById('smallmult');sm.innerHTML='';
+Object.keys(cd).forEach((c,i)=>{const box=document.createElement('div');const h=document.createElement('div');h.innerHTML=`<b>${(D.countries.find(x=>x.id===c)||{}).name||c}</b>`;box.appendChild(h);const g=document.createElement('div');box.appendChild(g);sm.appendChild(box);chart(g,days,[{name:c,values:series(days,cd[c]),color:PAL[i%PAL.length]}],{height:130,xfmt:short,noLegend:true});});
+const rc=D.rising_countries||[];document.getElementById('risingc').innerHTML=rc.length?'<table><tr><th>Country</th><th class="n">Last 24 h</th><th class="n">Usual a day</th><th class="n">Times usual</th></tr>'+rc.map(r=>`<tr><td><a href="/search?country=${r.id}">${r.name}</a></td><td class="n">${fmt(r.last24)}</td><td class="n">${fmt(r.usual)}</td><td class="n">${r.ratio==null?'new':fmt(r.ratio)+'x'}</td></tr>`).join('')+'</table>':'<p class="muted">Needs a few days of collecting to compare against.</p>';
+const rw=D.rising_words||[];document.getElementById('risingw').innerHTML=rw.length?'<table><tr><th>Word</th><th class="n">Headlines, 24 h</th><th class="n">Outlets</th><th class="n">Usual a day</th><th class="n">Times usual</th></tr>'+rw.map(r=>`<tr><td><a href="/search?q=${encodeURIComponent(r.word)}&since=${new Date(Date.now()-864e5).toISOString().slice(0,10)}">${r.word}</a></td><td class="n">${r.last24}</td><td class="n">${r.outlets}</td><td class="n">${fmt(r.usual)}</td><td class="n">${r.ratio==null?'new':fmt(r.ratio)+'x'}</td></tr>`).join('')+'</table>':'<p class="muted">Nothing stands out yet.</p>';
+const H=D.health||{};chart('health',days,[{name:'Sources that worked',values:series(days,H.sources_ok)},{name:'Failed fetches',values:series(days,H.fetch_errors),color:'#c4361d'},{name:'Wikipedia events',values:series(days,H.wikipedia),color:'#c99a06'}],{xfmt:short});
+const st=D.sources||[];document.getElementById('srcs').innerHTML='<table><tr><th>Outlet and feed</th><th>Lang</th><th>Articles a day</th><th class="n">Total</th><th class="n">Failed fetches</th></tr>'+st.map(s=>{const v=days.map(d=>(s.days[d]||{}).n||0);const bad=days.reduce((a,d)=>a+((s.days[d]||{}).bad||0),0);const tot=v.reduce((a,b)=>a+b,0);return `<tr><td>${s.outlet||''}<span class="tag own-${s.ownership}">${s.ownership||''}</span><div class="muted">${s.id}</div></td><td>${s.language||''}</td><td>${spark(v,OWNC[s.ownership])}</td><td class="n">${fmt(tot)}</td><td class="n" style="color:${bad?'#c4361d':'inherit'}">${bad}</td></tr>`}).join('')+'</table>';
+"""
+
+
+@app.get("/stats", response_class=HTMLResponse)
+def stats_page(days: int = 30) -> str:
+    days = _days(days)
+    data = _ro(stats.all_stats, days) or {}
+    body = f"""{ui.range_picker("/stats", days)}
+<div class="tiles" id="tiles"></div>
+<h2>Articles a day</h2><p class="muted">New articles we kept each day (UTC), with how many were copies of another outlet's story and how many were Telegram posts.</p><div id="perday"></div>
+<h2>Articles an hour, last 3 days</h2><div id="perhour"></div>
+<div class="grid2"><div><h2>By language</h2><div id="bylang"></div></div><div><h2>Languages in this period</h2><div id="langtotals"></div></div></div>
+<div class="grid2"><div><h2>By who owns the outlet</h2><p class="muted">Green independent, blue public broadcaster, red state-controlled, dark red party or government.</p><div id="byown"></div></div><div><h2>Share by ownership</h2><div id="owntotals"></div></div></div>
+<h2>Countries named most</h2><p class="muted">Articles naming each country in the headline or first paragraph, copies left out. Click one to search its articles.</p><div id="countries"></div>
+<h2>Top countries over time</h2><div class="grid4" id="smallmult"></div>
+<div class="grid2"><div><h2>Rising countries</h2><p class="muted">Named far more in the last 24 hours than their usual day over the week before.</p><div id="risingc"></div></div>
+<div><h2>Rising words</h2><p class="muted">Words in English headlines from at least 3 outlets in the last 24 hours, against the week before. Other languages join once headlines are translated.</p><div id="risingw"></div></div></div>
+<h2>Collecting health</h2><div id="health"></div>
+<h2>Each source</h2><div id="srcs"></div>"""
+    return ui.page("Stats", "/stats", body, data=data, script=STATS_JS, sub="What we collect over time and what shows up")
+
+
+PIPE_JS = r"""
+const D=DATA, st=D.stages||[];
+const mins=m=>m==null?'–':m<90?Math.round(m)+' min':m<2880?(m/60).toFixed(1)+' h':(m/1440).toFixed(1)+' days';
+document.getElementById('flow').innerHTML=st.map((s,i)=>`<div class="stage ${s.built?'':'off'}"><span class="num">${i+1}</span><b>${s.name}</b>
+<div class="muted" style="min-height:40px">${s.what}</div><div class="big">${fmt(s.done)}</div><div class="muted">done</div>
+<div style="margin-top:6px"><b style="color:${s.waiting&&s.built&&s.oldest_wait_min>60?'#c4361d':'inherit'}">${fmt(s.waiting)}</b> <span class="muted">waiting</span></div>
+<div class="muted">${s.waiting?'oldest waited '+mins(s.oldest_wait_min):'nothing waiting'}</div>
+${s.built?'':'<div class="tag" style="margin:6px 0 0">not built yet</div>'}</div>`).join('');
+const H=D.history||{};const hours=[...new Set(Object.values(H).flat().map(r=>r.at))].sort();
+const val=(k,f)=>hours.map(h=>{const r=(H[k]||[]).find(x=>x.at===h);return r?r[f]:null;});
+chart('backlog',hours,st.map((s,i)=>({name:s.name,values:val(s.key,'waiting'),dash:s.built?'':'4 3'})),{xfmt:h=>h.slice(5,10)+' '+h.slice(11,13)+'h',note:'Saved every hour. Dashed lines are stages not built yet: the backlog they will start with.'});
+chart('donechart',hours,st.filter(s=>s.built).map(s=>({name:s.name,values:val(s.key,'done')})),{xfmt:h=>h.slice(5,10)+' '+h.slice(11,13)+'h'});
+const lag=D.fast_lag||[];chart('lag',lag.map(r=>r.t),[{name:'Average minutes',values:lag.map(r=>r.avg_min)},{name:'Slowest article',values:lag.map(r=>r.max_min),color:'#c4361d'}],{unit:' min',xfmt:h=>h.slice(5,10)+' '+h.slice(11)+'h',note:'Minutes from an article arriving to the fast path finishing it. Rises mean the fast path is falling behind.'});
+const sd=D.steps_daily||[];const steps=[...new Set(sd.map(r=>r.step))];const sdays=[...new Set(sd.map(r=>r.t))].sort();
+const pick=(rows,ts,step,f)=>ts.map(t=>{const r=rows.find(x=>x.t===t&&x.step===step);return r?r[f]:null;});
+chart('stepitems',sdays,steps.map(s=>({name:s,values:pick(sd,sdays,s,'items')})),{bars:true,xfmt:d=>d.slice(5)});
+chart('stepsecs',sdays,steps.map(s=>({name:s,values:pick(sd,sdays,s,'seconds')})),{bars:true,unit:' s',xfmt:d=>d.slice(5)});
+const sh=D.steps_hourly||[];const shours=[...new Set(sh.map(r=>r.t))].sort();
+chart('stephourly',shours,steps.map(s=>({name:s,values:pick(sh,shours,s,'seconds')})),{bars:true,stacked:true,unit:' s',xfmt:h=>h.slice(8,10)+' '+h.slice(11)+'h',note:'Seconds the worker spent on each step per hour. A tall bar is a busy hour; a step that keeps growing is the bottleneck.'});
+document.getElementById('steptable').innerHTML='<table><tr><th>Step</th><th class="n">Runs</th><th class="n">Items</th><th class="n">Seconds</th><th class="n">Items a minute</th><th class="n">Failed runs</th></tr>'+steps.map(s=>{const rs=sd.filter(r=>r.step===s);const runs=rs.reduce((a,r)=>a+r.runs,0),it=rs.reduce((a,r)=>a+r.items,0),sec=rs.reduce((a,r)=>a+r.seconds,0),f=rs.reduce((a,r)=>a+r.failed,0);return `<tr><td>${s}</td><td class="n">${fmt(runs)}</td><td class="n">${fmt(it)}</td><td class="n">${fmt(sec)}</td><td class="n">${sec>0?fmt(it/(sec/60)):'–'}</td><td class="n" style="color:${f?'#c4361d':'inherit'}">${f}</td></tr>`}).join('')+'</table>';
+const ss=D.slow_sources||[];hbars('slowsrc',ss.map(r=>({label:r.source_id,value:r.avg_s,sub:`worst ${r.max_s} s over ${r.fetches} fetches`})));
+"""
+
+
+@app.get("/pipeline", response_class=HTMLResponse)
+def pipeline_page(days: int = 7) -> str:
+    days = _days(days)
+    data = _ro(pipeline.all_pipeline, days) or {}
+    body = f"""{ui.range_picker("/pipeline", days)}
+<h2>Stages of analysis now</h2><p class="muted">What each stage has done, what is waiting for it, and how long the oldest waiting item has waited (red when over an hour).
+Dashed boxes are stages still to be built; they show the backlog they will start with.</p>
+<div class="flow" id="flow"></div>
+<h2>Waiting at each stage over time</h2><div id="backlog"></div>
+<h2>Done at each built stage over time</h2><div id="donechart"></div>
+<h2>Fast path delay</h2><div id="lag"></div>
+<div class="grid2"><div><h2>Items processed a day, by step</h2><div id="stepitems"></div></div>
+<div><h2>Time spent a day, by step</h2><div id="stepsecs"></div></div></div>
+<h2>Time spent per hour, last 3 days</h2><div id="stephourly"></div>
+<h2>Steps in this period</h2><div id="steptable"></div>
+<h2>Slowest sources to fetch</h2><p class="muted">Average seconds per fetch, including the polite pause.</p><div id="slowsrc"></div>"""
+    return ui.page("Pipeline", "/pipeline", body, data=data, script=PIPE_JS,
+                   sub="Stages of analysis, backlog and time taken")
+
+
+def copy_tag(r: dict) -> str:
+    return f'<span class="tag">+{r["copies"]} copies</span>' if r.get("copies") else ""
+
+
+def _mark(text: str, terms: list[str]) -> str:
+    out = html.escape(text or "")
+    for t in sorted(terms, key=len, reverse=True):
+        if t:
+            out = re.sub(re.escape(html.escape(t)), lambda m: f"<mark>{m.group(0)}</mark>", out, flags=re.I)
+    return out
+
+
+@app.get("/api/search")
+def api_search(q: str = "", lang: str = "", country: str = "", outlet: str = "", ownership: str = "", kind: str = "",
+               since: str = "", until: str = "", copies: bool = False, sort: str = "newest",
+               limit: int = Query(50, le=500), offset: int = 0) -> dict:
+    qq = search.Query(q, lang, country, outlet, ownership, kind, since, until, copies, sort, limit, offset)
+    return _ro(search.run, qq) or {"total": 0, "rows": [], "facets": {}}
+
+
+@app.get("/search", response_class=HTMLResponse)
+def search_page(q: str = "", lang: str = "", country: str = "", outlet: str = "", ownership: str = "", kind: str = "",
+                since: str = "", until: str = "", copies: bool = False, sort: str = "newest", page: int = 1) -> str:
+    e = html.escape
+    per = 50
+    qq = search.Query(q, lang, country.upper(), outlet, ownership, kind, since, until, copies, sort, per,
+                      (max(page, 1) - 1) * per)
+    res = _ro(search.run, qq) or {"total": 0, "rows": [], "facets": {}}
+    params = {"q": q, "lang": lang, "country": country.upper(), "outlet": outlet, "ownership": ownership, "kind": kind,
+              "since": since, "until": until, "copies": "1" if copies else "", "sort": sort}
+
+    def link(**change) -> str:
+        p = {**params, **change}
+        return "/search?" + urlencode({k: v for k, v in p.items() if v not in ("", None)})
+
+    srcs = source_rows()
+    langs = sorted({r["language"] for r in srcs if r["language"]})
+    outlets = sorted({(r["outlet"] or "", r["id"].split(".")[0]) for r in srcs})
+    sel = lambda name, cur, opts: f'<select name="{name}">' + "".join(  # noqa: E731
+        f'<option value="{e(v)}"{" selected" if v == cur else ""}>{e(t)}</option>' for v, t in opts) + "</select>"
+    form = f"""<form class="filters" method="get" style="gap:8px">
+<input name="q" value="{e(q)}" placeholder='Words, "a phrase", -leave out, start*' size="34" autofocus>
+{sel("lang", lang, [("", "All languages")] + [(l, l) for l in langs])}
+<input name="country" value="{e(country.upper())}" placeholder="Country (ISO3, e.g. UKR)" size="20">
+{sel("outlet", outlet, [("", "All outlets")] + [(i, n) for n, i in outlets])}
+{sel("ownership", ownership, [("", "Any owner"), ("independent", "Independent"), ("public", "Public broadcaster"), ("state", "State-controlled"), ("party", "Party or government"), ("unknown", "Unknown")])}
+{sel("kind", kind, [("", "Feeds and Telegram"), ("feeds", "Feeds only"), ("telegram", "Telegram only")])}
+<label class="muted">From <input type="date" name="since" value="{e(since)}"></label>
+<label class="muted">To <input type="date" name="until" value="{e(until)}"></label>
+<label class="muted"><input type="checkbox" name="copies" value="1"{" checked" if copies else ""}> include wire copies</label>
+{sel("sort", sort, [("newest", "Newest first"), ("oldest", "Oldest first"), ("best", "Best match")])}
+<button>Search</button> <a href="/search">Clear</a></form>"""
+    f = res.get("facets") or {}
+
+    def facet(title, key, param, label=lambda r: r["k"], value=lambda r: r["k"]):
+        rows = f.get(key) or []
+        if not rows:
+            return ""
+        return f'<div class="facet"><h3>{e(title)}</h3>' + "".join(
+            f'<a href="{e(link(**{param: value(r), "page": ""}))}"><span>{e(str(label(r)))}</span><span class="muted">{r["n"]:,}</span></a>'
+            for r in rows) + "</div>"
+
+    facets = (facet("Language", "language", "lang") + facet("Owner", "ownership", "ownership")
+              + facet("Countries named", "country", "country") + facet("Outlet", "outlet", "outlet", value=lambda r: r["id"]))
+    terms = res.get("terms") or []
+    items = "".join(
+        f'<div class="result"><div class="h"><a href="{e(r["url"] or "#")}" target="_blank" rel="noopener">{_mark(r["headline"], terms)}</a>'
+        f'{"<span class=tag>unchecked</span>" if r["unchecked"] else ""}{"<span class=tag>copy</span>" if r["wire_of"] else ""}'
+        f'{copy_tag(r)}'
+        f'{"<span class=tag>full text kept</span>" if r["keep_full"] else ""}</div>'
+        f'<div class="muted">{e(r["outlet"] or "")}<span class="tag own-{e(r["ownership"])}">{e(r["ownership"])}</span>'
+        f' &middot; {e(r["language"] or "")} &middot; {e(_ago(r["seen_at"]))} &middot; {e(r["countries"] or "")}</div>'
+        f'<div>{_mark((r["lead"] or "")[:320], terms)}</div></div>' for r in res["rows"])
+    total = res.get("total", 0)
+    pages = (total + per - 1) // per
+    nav = ""
+    if pages > 1:
+        nav = '<p class="filters">' + (f'<a class="btn" href="{e(link(page=page - 1))}">Newer</a>' if page > 1 else "") + \
+              f' <span class="muted">Page {page} of {pages}</span> ' + \
+              (f'<a class="btn" href="{e(link(page=page + 1))}">Older</a>' if page < pages else "") + "</p>"
+    err = f'<p class="s-refused">{e(res["error"])}</p>' if res.get("error") else ""
+    body = f"""{form}{err}
+<p><b>{total:,}</b> articles{" (wire copies left out)" if not copies else ""}.
+<span class="muted">Stories and storylines become searchable here once grouping is built.</span></p>
+<div id="matchdays"></div>
+<div class="cols"><div>{facets}</div><div>{items or '<p class="muted">No articles match.</p>'}{nav}</div></div>"""
+    days = f.get("day") or []
+    script = ("const md=DATA.day||[];if(md.length>1)chart('matchdays',md.map(r=>r.k),[{name:'Matching articles',values:md.map(r=>r.n)}],"
+              "{bars:true,height:150,xfmt:d=>d.slice(5),note:'How often this shows up, day by day.'});")
+    return ui.page("Search", "/search", body, data={"day": days}, script=script, sub="Find articles in any language")
+
+
 def main() -> None:
+
     import uvicorn
 
     config.load_env()
