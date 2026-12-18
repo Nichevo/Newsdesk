@@ -25,7 +25,7 @@ newsdesk-worker = "newsdesk.worker:main"
 newsdesk-check = "newsdesk.check:main"
 
 [tool.setuptools]
-packages = ["newsdesk"]
+packages = ["newsdesk", "newsdesk.data"]
 
 [tool.setuptools.package-data]
 newsdesk = ["data/*"]
