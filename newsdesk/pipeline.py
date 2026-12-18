@@ -23,7 +23,7 @@ STAGES = [
      "AND NOT EXISTS (SELECT 1 FROM translations t WHERE t.article_id=a.id)",
      "SELECT MIN(seen_at) FROM articles a WHERE a.language<>'en' AND a.wire_of IS NULL "
      "AND NOT EXISTS (SELECT 1 FROM translations t WHERE t.article_id=a.id)"),
-    ("group", "Grouped into stories", "Similar articles in any language joined into one story (overnight)", False,
+    ("group", "Grouped into stories", "Similar articles in any language joined into one story (trial; non-English after translation)", True,
      "SELECT COUNT(DISTINCT article_id) FROM story_articles",
      "SELECT COUNT(*) FROM articles a WHERE a.wire_of IS NULL AND NOT EXISTS "
      "(SELECT 1 FROM story_articles sa WHERE sa.article_id=a.id)",

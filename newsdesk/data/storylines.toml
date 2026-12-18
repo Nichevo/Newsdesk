@@ -1,0 +1,57 @@
+# Pilot storylines: watched from day one and used to check grouping by hand.
+# Each has a short title, the countries it must touch (a story needs at least one of them),
+# and a few plain descriptions. A story joins when it is close enough to any description or
+# to the stories already in the storyline. Edit freely; new keys are added on the next run.
+
+[ukraine]
+title = "Russia's war in Ukraine"
+kind = "war"
+themes = "conflict"
+countries = ["UKR", "RUS"]
+seeds = [
+  "Russia's war in Ukraine: fighting on the front line, Russian troops advance, Ukrainian forces hold, towns captured or retaken.",
+  "Russian drone and missile strikes on Kyiv and Ukrainian cities and power grid; Ukrainian drone attacks on Russian refineries.",
+  "Peace talks and ceasefire proposals between Russia and Ukraine; Western military aid to Ukraine and sanctions on Russia.",
+]
+
+[israel_gaza]
+title = "Israel, Gaza and the wider war"
+kind = "war"
+themes = "conflict"
+countries = ["ISR", "PSE"]
+seeds = [
+  "Israel and Hamas war in Gaza: Israeli strikes, casualties, hostages, ceasefire talks and humanitarian aid for Gaza.",
+  "Israeli military raids and settler violence in the West Bank; Palestinian Authority politics.",
+  "Ceasefire negotiations between Israel and Hamas mediated by Egypt, Qatar and the United States; Gaza reconstruction plans.",
+]
+
+[sudan]
+title = "Sudan's civil war"
+kind = "war"
+themes = "conflict,population"
+countries = ["SDN"]
+seeds = [
+  "Sudan civil war between the Sudanese army (SAF) and the Rapid Support Forces (RSF): fighting in Darfur, El Fasher, Khartoum and Kordofan.",
+  "Humanitarian crisis in Sudan: famine, displaced people, refugees fleeing to Chad and Egypt, aid access.",
+]
+
+[us_china_trade]
+title = "US tariffs and trade with China"
+kind = "trade dispute"
+themes = "economy,technology"
+countries = ["USA", "CHN"]
+seeds = [
+  "United States tariffs on Chinese goods and China's retaliation; US-China trade talks and trade truce.",
+  "US export controls on advanced chips to China; China's limits on rare earth exports.",
+]
+
+[migration]
+title = "Migration into Europe and the United States"
+kind = "migration"
+themes = "population,politics"
+countries = ["USA", "MEX", "GBR", "FRA", "DEU", "ITA", "ESP", "GRC", "POL", "NLD", "SWE", "LBY", "TUN"]
+seeds = [
+  "Migrants and asylum seekers crossing into Europe: small boats in the English Channel, Mediterranean crossings, migrant deaths at sea.",
+  "US immigration enforcement: deportations, ICE raids, the southern border with Mexico, asylum rules.",
+  "European Union migration and asylum policy, border controls and returns of migrants.",
+]

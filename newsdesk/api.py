@@ -3,7 +3,7 @@
 Reads the database read-only, so it never waits on the worker. worldmodel uses /summary;
 the Desk page (/) shows what is being collected, how each source is doing and the latest
 articles; /stats has charts over time, /pipeline the stages of analysis and their backlog,
-/search finds articles with filters. Story and storyline pages come with the grouping stage.
+/search finds articles with filters. /stories, /storylines and /stories/check show grouping (trial).
 """
 
 from __future__ import annotations
@@ -17,7 +17,7 @@ from datetime import datetime, timedelta, timezone
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
-from newsdesk import __version__, config, db, gdelt, geo, measure, pipeline, saved, search, stats, summary, ui, worker
+from newsdesk import __version__, config, db, gdelt, geo, measure, pipeline, saved, search, stats, stories, summary, ui, worker
 
 app = FastAPI(title="Newsdesk", version=__version__)
 
@@ -209,7 +209,7 @@ Refused = the site said no; it is left alone until you run check.bat for it.</p>
 <details><summary>Recent worker runs</summary><table><tr><th>Step</th><th>Started</th><th class="n">Done</th><th>Error</th></tr>{runs}</table></details>"""
     script = """document.getElementById('toggle').addEventListener('click',async ev=>{
   await fetch(ev.target.dataset.action,{method:'POST'});location.reload();});"""
-    return ui.page("Desk", "/", body, script=script, sub="Collecting and measuring. Grouping into stories comes next.")
+    return ui.page("Desk", "/", body, script=script, sub="Collecting, measuring and grouping into stories (trial).")
 
 
 def measure_rows() -> list[dict]:
@@ -531,7 +531,7 @@ def search_page(q: str = "", lang: str = "", country: str = "", outlet: str = ""
     note = '<p class="s-ok">Saved. It is listed on the left.</p>' if saved_note else ""
     body = f"""{form}{err}{note}
 <p><b>{total:,}</b> articles{" (wire copies left out)" if not copies else ""}.
-<span class="muted">Stories and storylines become searchable here once grouping is built.</span></p>
+<span class="muted">Stories: see the <a href="/stories">Stories</a> page.</span></p>
 {_save_form("search", _link_params({k: v for k, v in params.items() if k != "sort" or v != "newest"}), q)}
 <div id="matchdays"></div>
 <div class="cols"><div>{facets}</div><div>{items or '<p class="muted">No articles match.</p>'}{nav}</div></div>"""
@@ -780,6 +780,216 @@ def history_page(country: str = "", per: str = "week") -> str:
 <div id="unusual"></div>
 <p class="muted" style="font-size:12px">Source: GDELT 1.0 daily event files (gdeltproject.org), counts only. GDELT codes events automatically from news, so single days can be noisy; the long run is what matters.</p>"""
     return ui.page("History", "/history", body, data=data, script=HISTORY_JS, sub="How much news each country made, back to 2015")
+
+
+# ---------------------------------------------------------------------------------------------- stories (trial)
+
+TRIAL = ('<p class="muted" style="background:#fff7e0;border:1px solid #f0d78c;padding:6px 10px;border-radius:6px">'
+         'Trial: grouping is new and still being tuned. Stories are not used in the summary for worldmodel yet. '
+         'Non-English articles join stories once they are translated (mostly overnight).</p>')
+
+
+def _tabs(active: str) -> str:
+    tabs = [("/stories", "Stories"), ("/storylines", "Storylines"), ("/stories/check", "Check")]
+    return '<div class="filters" style="display:flex;gap:6px;margin:10px 0">' + "".join(
+        f'<a class="btn{" on" if h == active else ""}" href="{h}">{n}</a>' for h, n in tabs) + "</div>"
+
+
+def _tags(countries: str | None) -> str:
+    return "".join(f'<span class="tag">{html.escape(c)}</span>' for c in (countries or "").split(",") if c)
+
+
+@app.get("/api/stories")
+def api_stories(days: float = 2, min_outlets: int = 2, country: str = "", line: int = 0, q: str = "") -> dict:
+    return _ro(stories.list_stories, max(0.04, min(days, 90)), max(1, min_outlets), country.upper()[:3], line, q[:100]) or {"rows": []}
+
+
+@app.get("/stories", response_class=HTMLResponse)
+def stories_page(days: float = 2, min_outlets: int = 2, country: str = "", line: int = 0, q: str = "") -> str:
+    e = html.escape
+    d = api_stories(days, min_outlets, country, line, q)
+    sel = lambda v, cur: " selected" if v == cur else ""
+    form = f"""<form class="filters" method="get">
+<select name="days">{"".join(f'<option value="{v}"{sel(v, days)}>{n}</option>' for v, n in [(0.25, "Last 6 hours"), (1, "Last day"), (2, "Last 2 days"), (7, "Last week"), (30, "Last 30 days")])}</select>
+<select name="min_outlets">{"".join(f'<option value="{v}"{sel(v, min_outlets)}>{n}</option>' for v, n in [(1, "All stories"), (2, "2+ outlets"), (3, "3+ outlets"), (5, "5+ outlets"), (10, "10+ outlets")])}</select>
+<input name="country" value="{e(country)}" placeholder="Country (ISO3)" size="12">
+<input name="q" value="{e(q)}" placeholder="Words in the title" size="22">
+{f'<input type="hidden" name="line" value="{line}">' if line else ""}<button>Show</button> <a href="/stories">Clear</a></form>"""
+    rows = "".join(
+        f'<tr><td><a href="/story/{r["id"]}">{e(r["title"])}</a>{_tags(r["countries"])}'
+        f'{(" <span class=muted>&middot; <a href=/storyline/" + str(r["line_id"]) + ">" + e(r["line_title"]) + "</a></span>") if r["line_id"] else ""}</td>'
+        f'<td class="n">{r["outlets"]}</td><td class="n">{r["languages"]}</td><td class="n">{r["articles"]}</td>'
+        f'<td class="muted">{e(_ago(r["first_seen"]))}</td><td class="muted">{e(_ago(r["last_seen"]))}</td></tr>' for r in d["rows"])
+    tiles = (f'<div class="tiles"><div class="tile"><b>{d.get("all", 0):,}</b>stories in range</div>'
+             f'<div class="tile"><b>{d.get("multi", 0):,}</b>covered by 2+ outlets</div>'
+             f'<div class="tile"><b>{d.get("wide", 0):,}</b>covered by 5+ outlets</div></div>')
+    body = f"""{TRIAL}{_tabs("/stories")}{form}{tiles}
+<p><b>{d.get("total", 0):,}</b> stories match{" (first 150 shown)" if d.get("total", 0) > 150 else ""}, biggest first.</p>
+<table><tr><th>Story</th><th class="n">Outlets</th><th class="n">Languages</th><th class="n">Articles</th><th>First seen</th><th>Latest</th></tr>
+{rows or '<tr><td colspan=6 class="muted">No stories yet. They appear once the embedding model has made vectors (needs Ollama) and the group step has run.</td></tr>'}</table>"""
+    return ui.page("Stories", "/stories", body, sub="One event, many outlets (trial)")
+
+
+@app.get("/api/story/{sid}")
+def api_story(sid: int) -> dict:
+    d = _ro(stories.story, sid)
+    if d is None:
+        raise HTTPException(404, "No such story")
+    return d
+
+
+@app.get("/story/{sid}", response_class=HTMLResponse)
+def story_page(sid: int) -> HTMLResponse:
+    e = html.escape
+    d = api_story(sid)
+    if "merged_into" in d:
+        return RedirectResponse(f"/story/{d['merged_into']}", status_code=303)
+    st = d["story"]
+    mark = (d.get("mark") or {}).get("mark")
+    marks = "".join(
+        f'<button name="mark" value="{v}" class="{"btn on" if mark == v else ""}">{n}</button> '
+        for v, n in [("good", "Good: one event"), ("mixed", "Mixed: more than one event"), ("clear", "Clear mark")])
+    arts = "".join(
+        f'<div class="result"><div class="h"><a href="{e(a["url"] or "#")}" target="_blank" rel="noopener">{e(a["headline"])}</a>'
+        f'{"<span class=tag>copy</span>" if a["wire_of"] else ""}{"<span class=tag>unchecked</span>" if a["unchecked"] else ""}</div>'
+        f'<div class="muted">{e(a["outlet"] or "")}<span class="tag own-{e(a["ownership"] or "unknown")}">{e(a["ownership"] or "unknown")}</span>'
+        f' &middot; {e(a["language"] or "")} &middot; {e(_ago(a["seen_at"]))}'
+        f'{" &middot; closeness " + format(1 - a["distance"], ".2f") if a["distance"] is not None and not a["wire_of"] else ""}</div>'
+        f'{("<div class=en>EN: " + e(a["en"]) + "</div>") if a["en"] and a["language"] != "en" else ""}</div>' for a in d["articles"])
+    facts = lambda rows: ", ".join(f"{e(str(k))} {v}" for k, v in rows[:12])
+    line = f' &middot; storyline <a href="/storyline/{st["line_id"]}">{e(st["line_title"])}</a>' if st.get("line_id") else ""
+    body = f"""{TRIAL}{_tabs("")}<h2>{e(st["title"])}</h2>
+<p class="muted">{st["articles"]} articles from {st["outlets"]} outlets in {st["languages"]} languages &middot; {e(st["status"])}
+&middot; first seen {e(_ago(st["first_seen"]))}, latest {e(_ago(st["last_seen"]))}{line} {_tags(st["countries"])}</p>
+<form method="post" action="/story/{sid}/mark" class="filters">Is this one event? {marks}</form>
+<div id="hours"></div>
+<p class="muted">Languages: {facts(d["languages"])}<br>Owners: {facts(d["ownership"])}<br>Outlets based in: {facts(d["from"])}</p>
+<h2>Articles</h2>{arts}"""
+    script = ("const H=DATA.hours;if(H.length>1)chart('hours',H.map(r=>r[0]),[{name:'Articles',values:H.map(r=>r[1])}],"
+              "{bars:true,height:140,xfmt:d=>d.slice(5,10)+' '+d.slice(11)+'h',note:'Articles by hour (UTC).'});")
+    return HTMLResponse(ui.page(st["title"][:60], "/stories", body, data={"hours": d["hours"]}, script=script,
+                                sub="One story"))
+
+
+@app.post("/story/{sid}/mark")
+async def story_mark(sid: int, request: Request) -> RedirectResponse:
+    form = parse_qs((await request.body()).decode())
+    mark = (form.get("mark") or [""])[0]
+    title = ""
+    d = _ro(stories.story, sid)
+    if d and "story" in d:
+        title = d["story"]["title"]
+    stories.set_mark(sid, mark, title)
+    back = request.headers.get("referer") or f"/story/{sid}"
+    ok = back.startswith("http://127.0.0.1") or back.startswith("http://localhost")
+    return RedirectResponse(back if ok else f"/story/{sid}", status_code=303)
+
+
+@app.get("/api/storylines")
+def api_storylines(days: int = 30) -> dict:
+    return _ro(stories.list_storylines, max(7, min(days, 365))) or {"rows": [], "days": []}
+
+
+STORYLINES_JS = r"""
+document.querySelectorAll('[data-spark]').forEach(el=>{const i=+el.dataset.spark;el.innerHTML=spark(DATA.rows[i].per_day,DATA.rows[i].pilot?'#c4361d':'#1d2bd8');});
+"""
+
+
+@app.get("/storylines", response_class=HTMLResponse)
+def storylines_page(days: int = 30) -> str:
+    e = html.escape
+    d = api_storylines(days)
+    rows = "".join(
+        f'<tr><td><a href="/storyline/{r["id"]}">{e(r["title"])}</a>{" <span class=tag>pilot</span>" if r["pilot"] else ""}{_tags(r["countries"])}</td>'
+        f'<td data-spark="{i}"></td><td class="n">{r["stories"]}</td><td class="n">{r["articles"]:,}</td>'
+        f'<td class="muted">{e(_ago(r["last_seen"])) if r["last_seen"] else ""}</td></tr>' for i, r in enumerate(d["rows"]))
+    body = f"""{TRIAL}{_tabs("/storylines")}{ui.range_picker("/storylines", days)}
+<p class="muted">A storyline follows one situation over weeks or months: the five pilots, plus storylines started by stories that 4 or more outlets covered.</p>
+<table><tr><th>Storyline</th><th>Articles a day</th><th class="n">Stories</th><th class="n">Articles</th><th>Latest</th></tr>
+{rows or '<tr><td colspan=5 class="muted">None yet.</td></tr>'}</table>"""
+    return ui.page("Storylines", "/stories", body, data=d, script=STORYLINES_JS, sub="Situations followed over time (trial)")
+
+
+@app.get("/api/storyline/{lid}")
+def api_storyline(lid: int, days: int = 90) -> dict:
+    d = _ro(stories.storyline, lid, max(7, min(days, 730)))
+    if d is None:
+        raise HTTPException(404, "No such storyline")
+    return d
+
+
+STORYLINE_JS = r"""
+const L=DATA, f=d=>d.slice(5);
+chart('arts',L.days,[{name:'Articles',values:L.articles,color:'#1d2bd8'}],{bars:true,height:170,xfmt:f,note:'Articles a day in this storyline.'});
+chart('outs',L.days,[{name:'Outlets',values:L.outlets,color:'#1d7a35'}],{height:140,xfmt:f,note:'How many different outlets wrote about it each day: a sign of how widely it is followed.'});
+const C={independent:'#1d7a35',public:'#1d2bd8',state:'#c4361d',party:'#7a0f0f',unknown:'#8a8d99'};
+chart('own',L.days,Object.entries(L.ownership).map(([k,v])=>({name:k,values:v,color:C[k]||'#575a66'})),{height:170,xfmt:f,note:'Who is writing: articles a day by outlet owner.'});
+"""
+
+
+@app.get("/storyline/{lid}", response_class=HTMLResponse)
+def storyline_page(lid: int, days: int = 90) -> str:
+    e = html.escape
+    d = api_storyline(lid, days)
+    l = d["line"]
+    rows = "".join(
+        f'<tr><td><a href="/story/{s["id"]}">{e(s["title"])}</a>{_tags(s["countries"])}</td><td class="n">{s["outlets"]}</td>'
+        f'<td class="n">{s["articles"]}</td><td class="muted">{e((s["first_seen"] or "")[:10])}</td></tr>' for s in d["stories"])
+    body = f"""{TRIAL}{_tabs("/storylines")}<h2>{e(l["title"])}{" <span class=tag>pilot</span>" if l["pilot"] else ""}</h2>
+<p class="muted">{e(l.get("kind") or "")} {_tags(l["countries"])}</p>
+{ui.range_picker(f"/storyline/{lid}", days)}
+<div id="arts"></div><div id="outs"></div><div id="own"></div>
+<h2>Stories</h2><table><tr><th>Story</th><th class="n">Outlets</th><th class="n">Articles</th><th>Started</th></tr>
+{rows or '<tr><td colspan=4 class="muted">No stories yet.</td></tr>'}</table>"""
+    return ui.page(l["title"][:60], "/stories", body, data=d, script=STORYLINE_JS, sub="One storyline over time")
+
+
+@app.get("/api/stories/check")
+def api_stories_check(days: int = 14) -> dict:
+    s = config.load_settings()
+    return _ro(stories.check, s, max(1, min(days, 90))) or {}
+
+
+CHECK_JS = r"""
+const C=DATA, P=C.per_day||[];
+if(P.length){chart('recall',P.map(r=>r.day),[
+  {name:'Found among our stories (%)',values:P.map(r=>r.items?Math.round(100*(r.found||0)/r.items):0),color:'#1d2bd8'},
+  {name:'Found in our top 50 of the day (%)',values:P.map(r=>r.items?Math.round(100*(r.top50||0)/r.items):0),color:'#1d7a35'}],
+  {height:200,xfmt:d=>d.slice(5),note:'Share of Wikipedia Current events items for each day that match one of our stories. Target: 90% in the top 50.'});}
+"""
+
+
+@app.get("/stories/check", response_class=HTMLResponse)
+def stories_check_page(days: int = 14) -> str:
+    e = html.escape
+    c = api_stories_check(days)
+    pct = lambda a, b: f"{round(100 * a / b)}%" if b else "-"
+    marked = c.get("good", 0) + c.get("mixed", 0)
+    tiles = (f'<div class="tiles"><div class="tile"><b>{pct(c.get("found_n", 0), c.get("items", 0))}</b>Wikipedia items found</div>'
+             f'<div class="tile"><b>{pct(c.get("top50_n", 0), c.get("items", 0))}</b>found in our top 50 of the day</div>'
+             f'<div class="tile"><b>{pct(c.get("good", 0), marked)}</b>marked one event ({marked} marked)</div>'
+             f'<div class="tile"><b>{c.get("items", 0):,}</b>Wikipedia items, last {days} days</div></div>')
+    sample = "".join(
+        f'<tr><td><a href="/story/{s["id"]}">{e(s["title"])}</a>{_tags(s["countries"])}</td><td class="n">{s["outlets"]}</td>'
+        f'<td><form method="post" action="/story/{s["id"]}/mark" style="display:flex;gap:4px">'
+        f'<button name="mark" value="good">Good</button><button name="mark" value="mixed">Mixed</button></form></td></tr>'
+        for s in c.get("sample", []))
+    miss = "".join(
+        f'<tr><td class="muted">{e(m["day"][5:])}</td><td>{e(m["input"][:220])}</td>'
+        f'<td>{("<a href=/story/" + str(m["story_id"]) + ">" + e(m["title"] or "") + "</a>") if m["story_id"] else ""}</td>'
+        f'<td class="n">{m["sim"]:.2f}</td></tr>' for m in c.get("missed", []))
+    hit = "".join(
+        f'<tr><td class="muted">{e(m["day"][5:])}</td><td>{e(m["input"][:220])}</td>'
+        f'<td><a href="/story/{m["story_id"]}">{e(m["title"] or "")}</a></td><td class="n">{m["rank"]}</td><td class="n">{m["sim"]:.2f}</td></tr>'
+        for m in c.get("found", []))
+    body = f"""{TRIAL}{_tabs("/stories/check")}{ui.range_picker("/stories/check", days)}{tiles}
+<div id="recall"></div>
+<h2>Is each story one event?</h2><p class="muted">Ten random stories from the last 3 days that 3+ outlets covered. Your marks give the "one event" number and become test cases.</p>
+<table><tr><th>Story</th><th class="n">Outlets</th><th></th></tr>{sample or '<tr><td colspan=3 class="muted">Nothing to mark right now.</td></tr>'}</table>
+<h2>Missed: Wikipedia items with no close story</h2><p class="muted">The closest story is shown; closeness under {c.get("match_at", 0.7):.2f} counts as missed.</p>
+<table><tr><th>Day</th><th>Wikipedia item</th><th>Closest story</th><th class="n">Closeness</th></tr>{miss or '<tr><td colspan=4 class="muted">None.</td></tr>'}</table>
+<details><summary>Found ({c.get("found_n", 0)})</summary><table><tr><th>Day</th><th>Wikipedia item</th><th>Our story</th><th class="n">Rank</th><th class="n">Closeness</th></tr>{hit}</table></details>"""
+    return ui.page("Check", "/stories", body, data=c, script=CHECK_JS, sub="How well grouping finds what happened (trial)")
 
 
 def main() -> None:

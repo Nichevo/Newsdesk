@@ -41,6 +41,19 @@ DEFAULTS: dict = {
     "translate_per_run": 200,        # articles per run (newest first)
     "translate_batch": 10,           # articles per request to the model
     "ollama_url": "http://127.0.0.1:11434",
+    "group_on": True,                # group articles into stories and stories into storylines (trial: not used by the summary yet)
+    "embed_model": "",               # Ollama embedding model; empty = first installed of a preferred list (bge-m3, nomic-embed-text ...)
+    "embed_per_run": 2000,           # articles turned into vectors per run
+    "group_wait_hours": 36,          # non-English articles wait this long for their English version before grouping on the original
+    "group_join": 0.80,              # how close (0-1) an article must be to a story to join it
+    "group_window_days": 3,          # an article only joins stories seen within this many days of it
+    "group_close_days": 4,           # stories with nothing new for this many days are closed
+    "group_merge": 0.90,             # two stories this close are merged
+    "storyline_join": 0.75,          # how close a story must be to a storyline to join it
+    "storyline_seed_join": 0.62,     # how close a story must be to a pilot's description to join it
+    "storyline_new_outlets": 4,      # a story covered by this many outlets that fits no storyline starts a new one
+    "wiki_match": 0.70,              # a Wikipedia Current events item counts as found when a story is this close
+    "vector_keep_days": 90,          # article vectors older than this are dropped (story vectors are kept)
 }
 
 

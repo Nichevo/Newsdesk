@@ -4,12 +4,15 @@ A separate app that collects news from free sources, groups headlines into stori
 storylines, ranks what matters with its reasons shown, and pushes a short summary to
 [worldmodel](https://github.com/Nichevo/worldmodel), which presents it.
 
-**Status: stage 1, collect and measure.** About 100 outlets in 16 languages (each labelled
+**Status: stage 2 (trial), grouping.** On top of stage 1 (collect and measure), articles are
+grouped into stories and storylines; see *Grouping (trial)* below.
+
+Stage 1: About 100 outlets in 16 languages (each labelled
 independent, public broadcaster, state-controlled or party/government), public Telegram
 channels for fast war updates, and Wikipedia Current events as the yardstick for what we
 miss. New articles get wire-copy and country tags within minutes. Articles in stories above
-an interest level keep their full text. The Desk shows how every source is doing. Grouping
-into stories, scoring, the overnight path and the weekly report come next.
+an interest level keep their full text. The Desk shows how every source is doing. Scoring,
+the overnight path and the weekly report come next.
 
 ## On Windows
 
@@ -26,6 +29,21 @@ The source list is `newsdesk/data/sources.toml`. To change it without losing edi
 update, copy it to `var\sources.toml` and edit that copy.
 
 Optional keys (Guardian, NYT, Brave) go in `.env`; see `.env.example`.
+
+## Grouping (trial)
+
+- Each article gets a vector from a local embedding model in Ollama (first installed of
+  bge-m3, snowflake-arctic-embed2, multilingual-e5, nomic-embed-text ...; setting
+  `embed_model`). English text is used where there is some; other languages wait for their
+  translation for up to 36 hours. A multilingual model is better: `ollama pull bge-m3`.
+- Articles join the closest open story from the last 3 days, or start a new one. Stories
+  with 2+ outlets join a storyline: one of the five pilots in `data/storylines.toml` (copy
+  it to `var\storylines.toml` to edit) or one started by a story 4+ outlets covered.
+- The Stories > Check page compares our stories with Wikipedia Current events (found, and
+  found in our top 50 of the day) and lets you mark stories "one event" or "mixed".
+- Vectors are kept in `var\vectors.sqlite` (article vectors for 90 days).
+- `newsdesk-group --rebuild [--join 0.78]` makes all stories again from the kept vectors and
+  prints the check numbers, to compare settings. Stories are not in the summary yet.
 
 ## How it fits with worldmodel
 
@@ -51,6 +69,10 @@ Optional keys (Guardian, NYT, Brave) go in `.env`; see `.env.example`.
 | `newsdesk/fulltext.py` | Full text for stories above the interest level |
 | `newsdesk/measure.py` | Normal level per source, quiet sources |
 | `newsdesk/check.py` | `check.bat`: try every source once |
+| `newsdesk/translate.py` | Headlines and leads into English with the local model |
+| `newsdesk/gdelt.py` | GDELT daily history (counts per country) |
+| `newsdesk/group.py`, `data/storylines.toml` | Vectors, stories, storylines, Wikipedia check |
+| `newsdesk/stories.py` | Reading stories for the pages, good/mixed marks |
 | `newsdesk/api.py` | Local API and the Desk page |
 
 Tests: `pip install -e ".[test]"` then `pytest`.
