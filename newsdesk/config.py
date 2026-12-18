@@ -32,6 +32,11 @@ DEFAULTS: dict = {
     "full_text_gap_seconds": 20,     # wait between two pages from the same site
     "telegram_on": True,             # read public Telegram channels (fast war updates)
     "wikipedia_on": True,            # read Wikipedia Current events (used to measure what we miss)
+    "translate_on": True,            # put headlines and leads into English with the local model (when idle / quiet hours)
+    "translate_model": "",           # Ollama model to use; empty = first installed of a preferred list
+    "translate_per_run": 200,        # articles per run (newest first)
+    "translate_batch": 10,           # articles per request to the model
+    "ollama_url": "http://127.0.0.1:11434",
 }
 
 

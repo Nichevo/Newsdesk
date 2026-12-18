@@ -121,14 +121,17 @@ def _words(text: str) -> set[str]:
 
 
 def rising_words(con, top: int = 25, min_last24: int = 5) -> list[dict]:
-    """Words in English headlines from many outlets in the last 24 hours, compared with the 7 days before."""
+    """Words in English headlines (and English versions of others) from many outlets in the last 24 hours,
+    compared with the 7 days before."""
     now = datetime.now(timezone.utc)
     day_ago = (now - timedelta(hours=24)).isoformat(timespec="seconds")
     week = (now - timedelta(days=8)).isoformat(timespec="seconds")
     last, before, outlets = Counter(), Counter(), {}
     for r in con.execute(
-            "SELECT a.headline, a.seen_at, s.outlet_id FROM articles a JOIN sources s ON s.id=a.source_id "
-            "WHERE a.language='en' AND a.seen_at>=? AND a.wire_of IS NULL", (week,)):
+            "SELECT CASE WHEN a.language='en' THEN a.headline ELSE (SELECT t.text FROM translations t WHERE "
+            "t.article_id=a.id AND t.field='headline' ORDER BY t.made_at DESC LIMIT 1) END headline, a.seen_at, s.outlet_id "
+            "FROM articles a JOIN sources s ON s.id=a.source_id WHERE a.seen_at>=? AND a.wire_of IS NULL "
+            "AND (a.language='en' OR EXISTS (SELECT 1 FROM translations t WHERE t.article_id=a.id))", (week,)):
         ws = _words(r["headline"])
         if r["seen_at"] >= day_ago:
             last.update(ws)

@@ -57,6 +57,7 @@ mark{background:#fde7a6;padding:0 1px}.result{padding:9px 0;border-bottom:1px so
 .legend i{display:inline-block;width:14px;height:10px;margin-right:4px;vertical-align:middle}
 .cpanel h2{margin:0 0 4px}.cpanel .bar{display:flex;align-items:center;gap:6px;font-size:13px;margin:2px 0}
 .cpanel .bar b{display:inline-block;height:9px;background:#1d2bd8;border-radius:2px}
+.result .en{color:#3c3f4a;font-size:13.5px;margin:1px 0 2px}
 :root{--c0:#1d2bd8;--c1:#e8730c;--c2:#1d7a35;--c3:#c4361d;--c4:#7a3fc4;--c5:#0a8f8f}
 .saved{display:flex;align-items:center;gap:4px}.saved a{flex:1}.saved form{margin:0}
 .saved .x{border:0;background:none;color:#9aa0ad;cursor:pointer;font-size:15px;padding:0 3px}.saved .x:hover{color:#c4361d}
