@@ -2,8 +2,10 @@
 
 Steps are registered in STEPS with how often they run and whether they are heavy (heavy
 steps wait for an idle PC or quiet hours). Each run is noted in the runs table with its
-method version, so an improved method can re-run past months later. The skeleton has one
-step, the summary package; collecting, grouping, scoring and the rest are added later.
+method version, so an improved method can re-run past months later. Stage 1 collects and
+measures: sources, the fast path (copies and country tags), Wikipedia as a yardstick, full
+text for stories worth keeping, source health, tidying raw copies, and the summary package.
+Grouping, scoring and the overnight path come in the next stages.
 
 Stop with Ctrl+C. Pause from the Desk page (or by creating state/paused).
 """
@@ -18,7 +20,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Callable
 
-from newsdesk import config, db, summary
+from newsdesk import collect, config, db, fastpath, fulltext, measure, sources, summary, wikipedia
 
 log = logging.getLogger("newsdesk.worker")
 
@@ -33,6 +35,12 @@ class Step:
 
 
 STEPS: list[Step] = [
+    Step("collect", lambda con, s: collect.run(con, s), lambda s: s["collect_every_minutes"]),
+    Step("fast", lambda con, s: fastpath.run(con, s), lambda s: s["fast_every_minutes"]),
+    Step("wikipedia", lambda con, s: wikipedia.run(con, s), lambda s: 360),
+    Step("fulltext", lambda con, s: fulltext.run(con, s), lambda s: 30),
+    Step("measure", lambda con, s: measure.run(con, s), lambda s: 60),
+    Step("tidy", lambda con, s: collect.clean_raw(s), lambda s: 1440, heavy=True),
     Step("summary", lambda con, s: (summary.write(con), 1)[1], lambda s: s["summary_every_minutes"]),
 ]
 
@@ -134,6 +142,11 @@ def main() -> None:
     config.load_env()
     con = db.connect()
     db.migrate(con)
+    try:
+        print("Sources:", sources.sync(con))
+    except ValueError as exc:
+        print(f"The source list has a mistake: {exc}")
+        raise SystemExit(1)
     print(f"Newsdesk worker running. Data in {config.home()}. Ctrl+C to stop.")
     try:
         while True:

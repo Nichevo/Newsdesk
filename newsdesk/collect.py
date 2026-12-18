@@ -1,0 +1,280 @@
+"""The collector: fetches each due source politely and stores what is new.
+
+Polite means: one request at a time, a pause between requests to the same site, the feed's
+own ETag / Last-Modified honoured, and a site that refuses us (401, 403, 429, 451) is not
+asked again until the refusal is cleared on the Desk. Everything a source sent is kept as a
+raw copy under raw/<source>/<day>.jsonl.gz for `raw_keep_days`, so better methods can re-run.
+"""
+
+from __future__ import annotations
+
+import gzip
+import hashlib
+import html
+import json
+import logging
+import re
+import time
+from datetime import datetime, timedelta, timezone
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+
+import httpx
+
+from newsdesk import __version__, config
+
+log = logging.getLogger("newsdesk.collect")
+
+USER_AGENT = f"Newsdesk/{__version__} (personal news reader; low volume)"
+REFUSALS = {401, 403, 429, 451}
+SAME_SITE_GAP = 2.0  # seconds between two requests to the same site
+_last_hit: dict[str, float] = {}
+
+DROP_PARAMS = re.compile(r"^(utm_|fbclid|gclid|ocid|cmpid|at_|ns_|mc_|xtor|ref$|rss$|ito$|smid$|s_cid$)", re.I)
+
+
+def now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def client() -> httpx.Client:
+    return httpx.Client(timeout=25, follow_redirects=True,
+                        headers={"User-Agent": USER_AGENT, "Accept-Language": "*"})
+
+
+def url_key(url: str) -> str:
+    """The link without tracking bits, www, scheme or trailing slash, so repeats match."""
+    try:
+        p = urlsplit(url.strip())
+    except ValueError:
+        return url.strip()
+    host = (p.hostname or "").lower().removeprefix("www.").removeprefix("amp.").removeprefix("m.")
+    q = urlencode(sorted((k, v) for k, v in parse_qsl(p.query, keep_blank_values=True) if not DROP_PARAMS.match(k)))
+    path = re.sub(r"/amp/?$|/+$", "", p.path) or "/"
+    return urlunsplit(("", host, path, q, ""))[2:]
+
+
+def plain(text: str | None, limit: int = 2000) -> str:
+    """HTML to plain text, spaces tidied."""
+    if not text:
+        return ""
+    t = re.sub(r"<(script|style)[^>]*>.*?</\1>", " ", text, flags=re.S | re.I)
+    t = re.sub(r"<br\s*/?>|</p>", "\n", t, flags=re.I)
+    t = html.unescape(re.sub(r"<[^>]+>", " ", t))
+    if re.search(r"&(#\d+|#x[0-9a-fA-F]+|[a-zA-Z]+);", t):  # some feeds escape twice
+        t = html.unescape(t)
+    t = re.sub(r"[ \t\u00a0]+", " ", t)
+    t = re.sub(r"\s*\n\s*", "\n", t).strip()
+    return t[:limit]
+
+
+def polite_wait(url: str) -> None:
+    host = urlsplit(url).hostname or ""
+    gap = SAME_SITE_GAP - (time.monotonic() - _last_hit.get(host, -1e9))
+    if gap > 0:
+        time.sleep(gap)
+    _last_hit[host] = time.monotonic()
+
+
+def save_raw(source_id: str, record: dict) -> str:
+    day = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    p = config.path("raw", source_id.replace("/", "_"), f"{day}.jsonl.gz")
+    with gzip.open(p, "at", encoding="utf-8") as f:
+        f.write(json.dumps(record, ensure_ascii=False) + "\n")
+    return str(p.relative_to(config.home()))
+
+
+def iso(t) -> str | None:
+    """feedparser's time tuple (UTC) to ISO text; None if missing or in the far future."""
+    if not t:
+        return None
+    try:
+        d = datetime(*t[:6], tzinfo=timezone.utc)
+    except (TypeError, ValueError):
+        return None
+    if d > datetime.now(timezone.utc) + timedelta(hours=2):
+        return None
+    return d.isoformat(timespec="seconds")
+
+
+def parse_feed(content: bytes) -> list[dict]:
+    import feedparser
+
+    feed = feedparser.parse(content)
+    items = []
+    for e in feed.entries:
+        link = e.get("link") or ""
+        title = plain(e.get("title"), 500)
+        if not link or not title:
+            continue
+        image = None
+        for m in (e.get("media_content") or []) + (e.get("media_thumbnail") or []):
+            if m.get("url"):
+                image = m["url"]
+                break
+        if not image:
+            for l in e.get("links") or []:
+                if l.get("rel") == "enclosure" and str(l.get("type", "")).startswith("image"):
+                    image = l.get("href")
+                    break
+        body = ""
+        if e.get("content"):
+            body = plain(e["content"][0].get("value"), 20000)
+        items.append({
+            "url": link, "headline": title, "lead": plain(e.get("summary"), 1500),
+            "body": body if len(body) > 600 else "", "image": image,
+            "published_at": iso(e.get("published_parsed") or e.get("updated_parsed")),
+        })
+    return items
+
+
+def parse_telegram(page: str, handle: str) -> list[dict]:
+    """Posts from the public preview page t.me/s/<handle>."""
+    from lxml import html as lh
+
+    doc = lh.fromstring(page)
+    items = []
+    for m in doc.xpath('//div[contains(@class,"tgme_widget_message ") and @data-post]'):
+        post = m.get("data-post")
+        texts = m.xpath('.//div[contains(@class,"tgme_widget_message_text")]')
+        if not texts:
+            continue
+        for br in texts[0].xpath(".//br"):
+            br.tail = "\n" + (br.tail or "")
+        text = re.sub(r"[ \t]+", " ", texts[0].text_content()).strip()
+        if not text:
+            continue
+        when = m.xpath(".//time/@datetime")
+        first = text.split("\n", 1)[0]
+        items.append({
+            "url": f"https://t.me/{post}", "headline": first[:200] + ("..." if len(first) > 200 else ""),
+            "lead": text[:3000], "body": "", "image": None,
+            "published_at": datetime.fromisoformat(when[0]).astimezone(timezone.utc).isoformat(timespec="seconds")
+            if when else None,
+        })
+    return items
+
+
+def store(con, source: dict, items: list[dict]) -> int:
+    """Add new articles; returns how many were new."""
+    new = 0
+    unchecked = 1 if source["kind"] == "telegram" else 0
+    seen = now()
+    with con:
+        for it in items:
+            cur = con.execute(
+                "INSERT OR IGNORE INTO articles(source_id, url, url_key, language, published_at, seen_at, headline, lead, "
+                "body, image, unchecked) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                (source["id"], it["url"], url_key(it["url"]), source["language"], it.get("published_at") or seen, seen,
+                 it["headline"], it.get("lead") or None, it.get("body") or None, it.get("image"), unchecked))
+            if cur.rowcount:
+                new += 1
+                con.execute("INSERT INTO articles_fts(rowid, headline, lead, english) VALUES (?,?,?,'')",
+                            (cur.lastrowid, it["headline"], it.get("lead") or ""))
+    return new
+
+
+def fetch_source(con, http: httpx.Client, source: dict) -> dict:
+    """Fetch one source and store what is new. Returns a small report."""
+    started = now()
+    fid = con.execute("INSERT INTO fetches(source_id, started_at) VALUES (?,?)", (source["id"], started)).lastrowid
+    con.commit()
+    status, items, new, error = None, [], 0, None
+    try:
+        if source["kind"] == "telegram":
+            url = f"https://t.me/s/{source['address']}"
+            headers = {}
+        else:
+            url = source["address"]
+            headers = {k: v for k, v in (("If-None-Match", source.get("etag")),
+                                         ("If-Modified-Since", source.get("modified"))) if v}
+        polite_wait(url)
+        r = http.get(url, headers=headers)
+        status = r.status_code
+        if status == 304:
+            pass
+        elif status in REFUSALS:
+            error = f"refused ({status})"
+        elif status >= 400:
+            error = f"HTTP {status}"
+        else:
+            items = parse_telegram(r.text, source["address"]) if source["kind"] == "telegram" else parse_feed(r.content)
+            if not items:
+                error = "no items found (layout changed or not a feed?)"
+            save_raw(source["id"], {"at": started, "status": status, "url": str(r.url), "items": items})
+            new = store(con, source, items)
+        with con:
+            if status in REFUSALS:
+                con.execute("UPDATE sources SET last_try=?, refused_at=?, refused_why=? WHERE id=?",
+                            (started, started, error, source["id"]))
+            else:
+                ok = error is None
+                con.execute(
+                    "UPDATE sources SET last_try=?, last_ok=CASE WHEN ? THEN ? ELSE last_ok END, "
+                    "last_new=CASE WHEN ?>0 THEN ? ELSE last_new END, etag=COALESCE(?, etag), modified=COALESCE(?, modified) "
+                    "WHERE id=?",
+                    (started, ok, started, new, started, r.headers.get("ETag") if ok else None,
+                     r.headers.get("Last-Modified") if ok else None, source["id"]))
+    except (httpx.HTTPError, ValueError, OSError) as exc:
+        error = f"{type(exc).__name__}: {exc}"[:300]
+        with con:
+            con.execute("UPDATE sources SET last_try=? WHERE id=?", (started, source["id"]))
+    with con:
+        con.execute("UPDATE fetches SET finished_at=?, status=?, items=?, new_items=?, error=? WHERE id=?",
+                    (now(), status, len(items), new, error, fid))
+    newest = max((i["published_at"] for i in items if i.get("published_at")), default=None)
+    return {"source": source["id"], "status": status, "items": len(items), "new": new, "error": error, "newest": newest}
+
+
+def due_sources(con, s: dict, at: datetime | None = None) -> list[dict]:
+    at = at or datetime.now(timezone.utc)
+    kinds = ["rss"] + (["telegram"] if s.get("telegram_on", True) else [])
+    rows = con.execute(
+        f"SELECT * FROM sources WHERE on_=1 AND refused_at IS NULL AND kind IN ({','.join('?' * len(kinds))}) "
+        "ORDER BY COALESCE(last_try, '')", kinds).fetchall()
+    out = []
+    for r in rows:
+        last = datetime.fromisoformat(r["last_try"]) if r["last_try"] else None
+        if last is None or (at - last).total_seconds() >= r["every_minutes"] * 60 - 30:
+            out.append(dict(r))
+    return out
+
+
+def run(con, s: dict, limit_seconds: float = 240, http: httpx.Client | None = None) -> int:
+    """Fetch due sources until done or the time limit; returns new articles."""
+    from newsdesk import sources
+
+    sources.sync(con)
+    start, total = time.monotonic(), 0
+    own = http is None
+    http = http or client()
+    try:
+        for src in due_sources(con, s):
+            if time.monotonic() - start > limit_seconds:
+                break
+            rep = fetch_source(con, http, src)
+            total += rep["new"]
+            if rep["error"]:
+                log.info("%s: %s", src["id"], rep["error"])
+    finally:
+        if own:
+            http.close()
+    return total
+
+
+def clean_raw(s: dict) -> int:
+    """Delete raw copies older than raw_keep_days. Returns files deleted."""
+    root = config.home() / "raw"
+    if not root.exists():
+        return 0
+    cut = (datetime.now(timezone.utc) - timedelta(days=int(s["raw_keep_days"]))).strftime("%Y-%m-%d")
+    n = 0
+    for p in root.glob("*/*.jsonl.gz"):
+        if p.name[:10] < cut:
+            p.unlink(missing_ok=True)
+            n += 1
+    return n
+
+
+def sig(headline: str) -> str:
+    words = re.findall(r"\w{3,}", headline.lower())
+    return hashlib.sha1(" ".join(words).encode("utf-8")).hexdigest()[:16] if words else ""

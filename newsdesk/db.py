@@ -1,7 +1,8 @@
 """The news database: SQLite in WAL mode, so the worker writes while the API and pages read.
 
-Tables follow the plan (sources -> articles -> stories -> storylines, with scores, links,
-summaries and reports). The skeleton creates them empty; later steps fill them. Each schema
+Tables follow the design (outlets and sources -> articles -> stories -> storylines, with
+entities, events, claims, daily snapshots, forecasts, fixes and a test set). Vectors, the
+Parquet archive and raw copies live in files beside it, not in here. Each schema
 change adds a step to MIGRATIONS and never edits an old one.
 """
 
@@ -14,101 +15,274 @@ from pathlib import Path
 from newsdesk import config
 
 SCHEMA_V1 = """
-CREATE TABLE sources (
-  id TEXT PRIMARY KEY,           -- e.g. rnz, gdelt, tg_aurora
+-- Who is speaking ---------------------------------------------------------------
+CREATE TABLE outlets (
+  id TEXT PRIMARY KEY,           -- e.g. rnz, aljazeera_ar, tass
   name TEXT NOT NULL,
-  kind TEXT NOT NULL,            -- rss, api, telegram, wikipedia
-  address TEXT,
-  country TEXT,                  -- ISO3 the outlet is based in, if any
+  country TEXT,                  -- ISO3 where it is based
+  languages TEXT,                -- comma list, e.g. ar,en
+  ownership TEXT NOT NULL DEFAULT 'unknown',  -- independent, public, state, party, unknown
+  notes TEXT,
+  lean REAL,                     -- left (-3) to right (+3): average of its measured articles
+  lean_spread REAL,
+  establishment REAL,            -- against the establishment (-3) to the official line (+3), in its own country
+  establishment_spread REAL,
+  slant_by TEXT,                 -- measured, fix (set by hand on the Desk)
+  slant_at TEXT
+);
+CREATE TABLE sources (
+  id TEXT PRIMARY KEY,           -- one feed or channel, e.g. aljazeera_ar.all
+  outlet_id TEXT REFERENCES outlets(id),
+  kind TEXT NOT NULL,            -- rss, telegram, wikipedia
+  address TEXT NOT NULL,
   language TEXT,
-  on_ INTEGER NOT NULL DEFAULT 1
+  every_minutes INTEGER NOT NULL DEFAULT 60,
+  on_ INTEGER NOT NULL DEFAULT 1,
+  etag TEXT,
+  modified TEXT,
+  last_try TEXT,
+  last_ok TEXT,
+  last_new TEXT,                 -- last time it gave something new
+  refused_at TEXT,               -- set when the site said no; we stop until cleared
+  refused_why TEXT,
+  normal_per_day REAL,           -- median new items a day over the last 14 days
+  quiet_since TEXT               -- set when it goes much quieter than normal
 );
 CREATE TABLE fetches (
   id INTEGER PRIMARY KEY,
   source_id TEXT NOT NULL REFERENCES sources(id),
   started_at TEXT NOT NULL,
   finished_at TEXT,
+  status INTEGER,                -- HTTP status
+  items INTEGER DEFAULT 0,
   new_items INTEGER DEFAULT 0,
   error TEXT
 );
+CREATE INDEX fetches_source ON fetches(source_id, started_at);
+
+-- What was said ------------------------------------------------------------------
 CREATE TABLE articles (
   id INTEGER PRIMARY KEY,
   source_id TEXT NOT NULL REFERENCES sources(id),
   url TEXT,
-  url_key TEXT UNIQUE,           -- cleaned link, to drop copies
-  outlet TEXT,                   -- the outlet that wrote it (an aggregator's source)
-  outlet_country TEXT,
+  url_key TEXT UNIQUE,           -- cleaned link, to drop repeats
   language TEXT,
   published_at TEXT,
   seen_at TEXT NOT NULL,
   headline TEXT NOT NULL,
-  summary TEXT,
-  body TEXT,                     -- full text only where the source gives it freely
+  lead TEXT,                     -- first paragraph or summary the source gives
+  body TEXT,                     -- only where the source gives it freely; dropped when slimmed
   image TEXT,
-  unchecked INTEGER NOT NULL DEFAULT 0  -- 1 for claims such as Telegram posts
+  unchecked INTEGER NOT NULL DEFAULT 0,   -- 1 for posts such as Telegram channels
+  wire_of INTEGER REFERENCES articles(id),  -- the first article this is a copy of
+  sig TEXT,                      -- short fingerprint of headline + lead, for copies
+  cleaned INTEGER NOT NULL DEFAULT 0,     -- fast path done
+  keep_full INTEGER NOT NULL DEFAULT 0,   -- 1 when its story passed the interest level: full text kept, never slimmed
+  full_at TEXT,                  -- when the full page text was fetched
+  full_error TEXT,
+  slimmed INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX articles_published ON articles(published_at);
-CREATE TABLE article_tags (
+CREATE INDEX articles_seen ON articles(seen_at);
+CREATE INDEX articles_sig ON articles(sig);
+CREATE INDEX articles_cleaned ON articles(cleaned);
+CREATE INDEX articles_keep ON articles(keep_full, full_at);
+CREATE TABLE translations (
   article_id INTEGER NOT NULL REFERENCES articles(id),
-  kind TEXT NOT NULL,            -- country, place, person, org, kind, number
-  value TEXT NOT NULL,
-  PRIMARY KEY (article_id, kind, value)
+  field TEXT NOT NULL,           -- headline, lead
+  by TEXT NOT NULL,              -- gdelt, or the local model and its version
+  text TEXT NOT NULL,
+  made_at TEXT NOT NULL,
+  PRIMARY KEY (article_id, field, by)
 );
-CREATE TABLE vectors (
-  article_id INTEGER PRIMARY KEY REFERENCES articles(id),
-  model TEXT NOT NULL,
-  dims INTEGER NOT NULL,
-  data BLOB NOT NULL             -- float16 values
+CREATE VIRTUAL TABLE articles_fts USING fts5(headline, lead, english, content='', tokenize='unicode61 remove_diacritics 2');
+
+CREATE TABLE article_slants (
+  article_id INTEGER NOT NULL REFERENCES articles(id),
+  lean REAL,                     -- -3 left .. +3 right; NULL when the piece has no political angle
+  establishment REAL,            -- -3 against .. +3 official line
+  reasons TEXT,                  -- short quotes or cues the measure used
+  by TEXT NOT NULL,              -- model and prompt version
+  made_at TEXT NOT NULL,
+  PRIMARY KEY (article_id, by)
 );
+
+-- What it is about ---------------------------------------------------------------
+CREATE TABLE entities (
+  id TEXT PRIMARY KEY,           -- country:NZL, person:Q123, org:Q456, place:Q789
+  kind TEXT NOT NULL,            -- country, person, org, place, thing
+  name TEXT NOT NULL,
+  wikidata TEXT,
+  worldmodel_id TEXT             -- e.g. NZL, or a worldmodel indicator / war id
+);
+CREATE TABLE entity_names (
+  entity_id TEXT NOT NULL REFERENCES entities(id),
+  language TEXT NOT NULL,        -- en, ar, zh ... ; * = any language
+  name TEXT NOT NULL,
+  PRIMARY KEY (entity_id, language, name)
+);
+CREATE TABLE mentions (
+  article_id INTEGER NOT NULL REFERENCES articles(id),
+  entity_id TEXT NOT NULL REFERENCES entities(id),
+  role TEXT NOT NULL DEFAULT 'named',     -- named, actor, target, place
+  hits INTEGER NOT NULL DEFAULT 1,
+  by TEXT NOT NULL DEFAULT 'names',       -- names (word list), model, fix
+  PRIMARY KEY (article_id, entity_id, role)
+);
+CREATE INDEX mentions_entity ON mentions(entity_id);
+
+-- How it groups ------------------------------------------------------------------
 CREATE TABLE storylines (
   id INTEGER PRIMARY KEY,
   title TEXT NOT NULL,
-  first_day TEXT,
-  last_day TEXT,
-  open INTEGER NOT NULL DEFAULT 1,
-  watched INTEGER NOT NULL DEFAULT 0
+  kind TEXT,                     -- war, trade dispute, election, disaster ...
+  themes TEXT,                   -- comma list of the nine themes
+  countries TEXT,                -- comma list of ISO3
+  opened TEXT,
+  closed TEXT,
+  watched INTEGER NOT NULL DEFAULT 0,
+  pilot INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE stories (
   id INTEGER PRIMARY KEY,
-  storyline_id INTEGER REFERENCES storylines(id),
   title TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'open',    -- open, closed, merged
+  merged_into INTEGER REFERENCES stories(id),
   kind TEXT,
+  themes TEXT,
+  countries TEXT,
   first_seen TEXT,
-  last_seen TEXT
+  last_seen TEXT,
+  articles INTEGER NOT NULL DEFAULT 0,
+  outlets INTEGER NOT NULL DEFAULT 0,
+  languages INTEGER NOT NULL DEFAULT 0,
+  method_version INTEGER NOT NULL DEFAULT 1
 );
 CREATE TABLE story_articles (
   story_id INTEGER NOT NULL REFERENCES stories(id),
   article_id INTEGER NOT NULL REFERENCES articles(id),
+  distance REAL,
+  sampled INTEGER NOT NULL DEFAULT 1,     -- 0 once slimmed out of the sample
   PRIMARY KEY (story_id, article_id)
+);
+CREATE INDEX story_articles_article ON story_articles(article_id);
+CREATE TABLE storyline_stories (
+  storyline_id INTEGER NOT NULL REFERENCES storylines(id),
+  story_id INTEGER NOT NULL REFERENCES stories(id),
+  turning_point INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (storyline_id, story_id)
+);
+
+-- What happened ------------------------------------------------------------------
+CREATE TABLE events (
+  id INTEGER PRIMARY KEY,
+  story_id INTEGER REFERENCES stories(id),
+  actor TEXT,                    -- entity id or words
+  action TEXT NOT NULL,
+  target TEXT,
+  place TEXT,
+  day TEXT,
+  numbers TEXT,                  -- JSON list of {what, value, unit}
+  confidence REAL,
+  method_version INTEGER NOT NULL DEFAULT 1
+);
+CREATE TABLE claims (
+  id INTEGER PRIMARY KEY,
+  event_id INTEGER REFERENCES events(id),
+  story_id INTEGER REFERENCES stories(id),
+  what TEXT NOT NULL,
+  value REAL,
+  unit TEXT,
+  claimed_by TEXT,               -- outlet id or a named speaker
+  first_said TEXT,
+  article_id INTEGER REFERENCES articles(id),
+  status TEXT NOT NULL DEFAULT 'unconfirmed',  -- unconfirmed, confirmed, revised, denied
+  settled_by TEXT
+);
+
+-- How it changes -----------------------------------------------------------------
+CREATE TABLE snapshots (
+  storyline_id INTEGER NOT NULL REFERENCES storylines(id),
+  day TEXT NOT NULL,
+  size REAL,
+  lanes TEXT,                    -- JSON: perspective lane -> {articles, tone, says}
+  escalation REAL,
+  new_events INTEGER,
+  summary TEXT,
+  PRIMARY KEY (storyline_id, day)
 );
 CREATE TABLE scores (
   story_id INTEGER NOT NULL REFERENCES stories(id),
-  day TEXT NOT NULL,
+  at TEXT NOT NULL,
   total REAL NOT NULL,
   parts TEXT NOT NULL,           -- JSON: part -> points, with reasons
-  PRIMARY KEY (story_id, day)
+  provisional INTEGER NOT NULL DEFAULT 1,
+  PRIMARY KEY (story_id, at)
 );
+
+-- What comes next ----------------------------------------------------------------
+CREATE TABLE upcoming (
+  id INTEGER PRIMARY KEY,
+  storyline_id INTEGER REFERENCES storylines(id),
+  story_id INTEGER REFERENCES stories(id),
+  day TEXT NOT NULL,
+  what TEXT NOT NULL,
+  article_id INTEGER REFERENCES articles(id),
+  sent INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE forecasts (
+  id INTEGER PRIMARY KEY,
+  storyline_id INTEGER NOT NULL REFERENCES storylines(id),
+  made_at TEXT NOT NULL,
+  horizon_days INTEGER NOT NULL,
+  kind TEXT NOT NULL,            -- escalate, calm, end
+  chance REAL NOT NULL,
+  method TEXT NOT NULL,
+  outcome INTEGER,
+  scored_at TEXT
+);
+
+-- Ties and learning --------------------------------------------------------------
 CREATE TABLE links (
-  story_id INTEGER NOT NULL REFERENCES stories(id),
-  target_kind TEXT NOT NULL,     -- country, figure, event, crowd, place, forecast, war
+  owner_kind TEXT NOT NULL,      -- story, storyline
+  owner_id INTEGER NOT NULL,
+  target_kind TEXT NOT NULL,     -- country, figure, war, project, event
   target_id TEXT NOT NULL,       -- worldmodel's own id
   why TEXT,
   strength REAL,
-  PRIMARY KEY (story_id, target_kind, target_id)
+  PRIMARY KEY (owner_kind, owner_id, target_kind, target_id)
 );
-CREATE TABLE summaries (
+CREATE TABLE fixes (
   id INTEGER PRIMARY KEY,
-  story_id INTEGER REFERENCES stories(id),
-  storyline_id INTEGER REFERENCES storylines(id),
-  kind TEXT NOT NULL,            -- summary, changed, card
-  text TEXT NOT NULL,
-  model TEXT,
+  kind TEXT NOT NULL,            -- merge, split, country, not_news, ownership ...
+  target_kind TEXT NOT NULL,
+  target_id TEXT NOT NULL,
+  before TEXT,
+  after TEXT,
   made_at TEXT NOT NULL
 );
-CREATE TABLE reports (
-  week TEXT PRIMARY KEY,         -- 2026-W51
-  made_at TEXT NOT NULL,
-  body TEXT NOT NULL             -- JSON
+CREATE TABLE testset (
+  id INTEGER PRIMARY KEY,
+  kind TEXT NOT NULL,            -- wiki_current_events, fix, sample
+  day TEXT,
+  input TEXT NOT NULL,
+  expected TEXT,
+  from_fix INTEGER REFERENCES fixes(id),
+  key TEXT UNIQUE
+);
+
+-- Running ------------------------------------------------------------------------
+CREATE TABLE queue (
+  id INTEGER PRIMARY KEY,
+  kind TEXT NOT NULL,            -- translate, embed, extract, summary
+  target TEXT NOT NULL,
+  priority INTEGER NOT NULL DEFAULT 5,
+  prompt_version INTEGER NOT NULL DEFAULT 1,
+  state TEXT NOT NULL DEFAULT 'waiting',  -- waiting, done, failed
+  added_at TEXT NOT NULL,
+  done_at TEXT,
+  cache_key TEXT,
+  UNIQUE (kind, target, prompt_version)
 );
 CREATE TABLE runs (
   id INTEGER PRIMARY KEY,
@@ -118,6 +292,11 @@ CREATE TABLE runs (
   finished_at TEXT,
   done INTEGER DEFAULT 0,
   error TEXT
+);
+CREATE TABLE reports (
+  week TEXT PRIMARY KEY,         -- 2026-W51
+  made_at TEXT NOT NULL,
+  body TEXT NOT NULL             -- JSON
 );
 """
 
@@ -165,5 +344,6 @@ def opened(path: Path | None = None, readonly: bool = False):
 
 
 def counts(con: sqlite3.Connection) -> dict[str, int]:
-    names = [r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")]
+    names = [r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table' AND sql NOT LIKE "
+                                       "'CREATE VIRTUAL%' AND name NOT LIKE 'articles_fts%' ORDER BY name")]
     return {n: con.execute(f'SELECT COUNT(*) FROM "{n}"').fetchone()[0] for n in names}
