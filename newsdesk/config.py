@@ -32,6 +32,10 @@ DEFAULTS: dict = {
     "full_text_gap_seconds": 20,     # wait between two pages from the same site
     "telegram_on": True,             # read public Telegram channels (fast war updates)
     "wikipedia_on": True,            # read Wikipedia Current events (used to measure what we miss)
+    "gdelt_on": True,                # load GDELT daily history (counts per country) in quiet hours / idle time
+    "gdelt_from": "2015-01-01",      # how far back the GDELT history goes
+    "gdelt_days_per_run": 8,         # daily files fetched per run (about 5-20 MB each, counts kept, file dropped)
+    "gdelt_gap_seconds": 5,          # wait between two files
 }
 
 
