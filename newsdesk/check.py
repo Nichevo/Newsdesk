@@ -2,15 +2,20 @@
 
 Fetches each switched-on feed and Telegram channel one time, stores what it finds as usual,
 prints a short table and writes out/source-check.csv. Use it after editing the source list.
-A source that refused us before is tried again here (and cleared if it now answers).
+A source that refused us before is tried again here (and cleared if it now answers). A feed
+whose newest item is over two weeks old is reported as stale.
 """
 
 from __future__ import annotations
 
 import csv
 import sys
+from datetime import datetime, timedelta, timezone
 
 from newsdesk import collect, config, db, sources
+
+
+STALE_DAYS = 14  # a feed whose newest item is older than this is reported as stale
 
 
 def main() -> None:
@@ -35,12 +40,15 @@ def main() -> None:
                     con.execute("UPDATE sources SET refused_at=NULL, refused_why=NULL, etag=NULL, modified=NULL WHERE id=?",
                                 (r["id"],))
                 rep = collect.fetch_source(con, http, r)
+                stale = datetime.now(timezone.utc) - timedelta(days=STALE_DAYS)
+                if rep["error"] is None and rep["newest"] and datetime.fromisoformat(rep["newest"]) < stale:
+                    rep["error"] = f"stale: newest item is from {rep['newest'][:10]}"
                 ok = rep["error"] is None
                 good += ok
                 print(f"{i:3}/{len(rows)} {'ok ' if ok else 'BAD'} {r['language'] or '':3} {r['id']:<28} "
                       f"{rep['items']:4} items {rep['new']:4} new  {rep['error'] or ''}")
                 out.append({"source": r["id"], "outlet": r["outlet"], "language": r["language"], "ok": ok,
-                            "status": rep["status"], "items": rep["items"], "new": rep["new"], "error": rep["error"] or "",
+                            "status": rep["status"], "items": rep["items"], "new": rep["new"], "error": rep["error"] or "", "newest": rep["newest"] or "",
                             "address": r["address"]})
     p = config.path("out", "source-check.csv")
     with p.open("w", newline="", encoding="utf-8") as f:

@@ -151,7 +151,7 @@ name = "Kyiv Independent"
 country = "UKR"
 lang = "en"
 ownership = "independent"
-feeds = [["all", "https://kyivindependent.com/rss/"]]
+feeds = [["all", "https://kyivindependent.com/news-archive/rss/"]]
 [[outlet]]
 id = "meduza_en"
 name = "Meduza (English)"
@@ -183,6 +183,8 @@ ownership = "independent"
 feeds = [["all", "https://asia.nikkei.com/rss/feed/nar"]]
 [[outlet]]
 id = "times_of_israel"
+on = false
+why_off = "refused us (403), 2026-12-19"
 name = "Times of Israel"
 country = "ISR"
 lang = "en"
@@ -214,6 +216,8 @@ ownership = "public"
 feeds = [["all", "https://feeds.bbci.co.uk/arabic/rss.xml"]]
 [[outlet]]
 id = "alarabiya"
+on = false
+why_off = "refused us (403), 2026-12-19"
 name = "Al Arabiya"
 country = "SAU"
 lang = "ar"
@@ -361,7 +365,7 @@ name = "teleSUR"
 country = "VEN"
 lang = "es"
 ownership = "state"
-feeds = [["all", "https://www.telesurtv.net/rss/RssPortada.xml"]]
+feeds = [["all", "https://www.telesurtv.net/feed/"]]
 [[outlet]]
 id = "rt_es"
 name = "RT en Espanol"
@@ -482,6 +486,8 @@ ownership = "public"
 feeds = [["all", "https://feeds.bbci.co.uk/portuguese/rss.xml"]]
 [[outlet]]
 id = "rtp"
+on = false
+why_off = "feed address gone (404), no replacement found"
 name = "RTP"
 country = "PRT"
 lang = "pt"
@@ -527,14 +533,23 @@ lang = "hi"
 ownership = "independent"
 feeds = [["world", "https://www.amarujala.com/rss/world-news.xml"]]
 [[outlet]]
-id = "navbharat"
-name = "Navbharat Times"
+id = "aaj_tak"
+name = "Aaj Tak"
 country = "IND"
 lang = "hi"
 ownership = "independent"
-feeds = [["all", "https://navbharattimes.indiatimes.com/rssfeedsdefault.cms"]]
+feeds = [["home", "https://www.aajtak.in/rssfeeds/?id=home"]]
+[[outlet]]
+id = "bhaskar"
+name = "Dainik Bhaskar"
+country = "IND"
+lang = "hi"
+ownership = "independent"
+feeds = [["world", "https://www.bhaskar.com/rss-v1--category-1125.xml"]]
 [[outlet]]
 id = "dw_hi"
+on = false
+why_off = "feed is empty"
 name = "DW (Hindi)"
 country = "DEU"
 lang = "hi"
@@ -588,6 +603,8 @@ ownership = "public"
 feeds = [["all", "https://feeds.bbci.co.uk/persian/rss.xml"]]
 [[outlet]]
 id = "tasnim"
+on = false
+why_off = "site not reachable from New Zealand (name lookup fails)"
 name = "Tasnim"
 country = "IRN"
 lang = "fa"
@@ -619,6 +636,8 @@ ownership = "state"
 feeds = [["world", "https://www.antaranews.com/rss/dunia.xml"]]
 [[outlet]]
 id = "tempo"
+on = false
+why_off = "refused us (403), 2026-12-19"
 name = "Tempo"
 country = "IDN"
 lang = "id"
@@ -709,6 +728,8 @@ ownership = "independent"
 feeds = [["all", "https://www.israelhayom.co.il/rss.xml"]]
 [[outlet]]
 id = "maariv"
+on = false
+why_off = "refused us (403), 2026-12-19"
 name = "Maariv"
 country = "ISR"
 lang = "he"

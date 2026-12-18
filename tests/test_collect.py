@@ -162,3 +162,7 @@ def test_full_text_kept_for_stories_above_the_interest_level(monkeypatch):
     kept = con.execute("SELECT keep_full, body FROM articles WHERE headline LIKE 'Ceasefire%'").fetchall()
     assert all(k["keep_full"] == 1 and "Geneva" in (k["body"] or "") for k in kept)
     assert con.execute("SELECT keep_full FROM articles WHERE headline LIKE 'New Zealand%'").fetchone()[0] == 0
+
+
+def test_double_escaped_titles_are_cleaned():
+    assert collect.plain("It&amp;#039;s here") == "It's here"

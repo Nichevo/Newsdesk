@@ -60,6 +60,8 @@ def plain(text: str | None, limit: int = 2000) -> str:
     t = re.sub(r"<(script|style)[^>]*>.*?</\1>", " ", text, flags=re.S | re.I)
     t = re.sub(r"<br\s*/?>|</p>", "\n", t, flags=re.I)
     t = html.unescape(re.sub(r"<[^>]+>", " ", t))
+    if re.search(r"&(#\d+|#x[0-9a-fA-F]+|[a-zA-Z]+);", t):  # some feeds escape twice
+        t = html.unescape(t)
     t = re.sub(r"[ \t\u00a0]+", " ", t)
     t = re.sub(r"\s*\n\s*", "\n", t).strip()
     return t[:limit]
@@ -219,7 +221,8 @@ def fetch_source(con, http: httpx.Client, source: dict) -> dict:
     with con:
         con.execute("UPDATE fetches SET finished_at=?, status=?, items=?, new_items=?, error=? WHERE id=?",
                     (now(), status, len(items), new, error, fid))
-    return {"source": source["id"], "status": status, "items": len(items), "new": new, "error": error}
+    newest = max((i["published_at"] for i in items if i.get("published_at")), default=None)
+    return {"source": source["id"], "status": status, "items": len(items), "new": new, "error": error, "newest": newest}
 
 
 def due_sources(con, s: dict, at: datetime | None = None) -> list[dict]:
