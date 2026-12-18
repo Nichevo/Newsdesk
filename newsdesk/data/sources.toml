@@ -1049,6 +1049,185 @@ lang = "no"
 ownership = "public"
 notes = "Norway's public broadcaster"
 feeds = [["top", "https://www.nrk.no/toppsaker.rss"]]
+[[outlet]]
+id = "ecns"
+name = "ECNS (China News Service English)"
+country = "CHN"
+lang = "en"
+ownership = "state"
+feeds = [["all", "https://www.ecns.cn/rss/rss.xml"]]
+[[outlet]]
+id = "sixthtone"
+name = "Sixth Tone"
+country = "CHN"
+lang = "en"
+ownership = "state"
+notes = "owned by Shanghai United Media Group"
+feeds = [["all", "https://api.sixthtone.com/cont/output/rssApi"]]
+[[outlet]]
+id = "pnn"
+name = "PNN (Palestine News Network)"
+country = "PSE"
+lang = "en"
+ownership = "independent"
+feeds = [["all", "https://english.pnn.ps/feed"]]
+[[outlet]]
+id = "palinfo"
+name = "Palestinian Information Center"
+country = "PSE"
+lang = "en"
+ownership = "party"
+notes = "close to Hamas"
+feeds = [["all", "https://english.palinfo.com/feed/"]]
+[[outlet]]
+id = "alquds"
+name = "Al-Quds"
+country = "PSE"
+lang = "ar"
+ownership = "independent"
+feeds = [["all", "https://alquds.com/ar/feed"]]
+[[outlet]]
+id = "almanar"
+name = "Al-Manar"
+country = "LBN"
+lang = "en"
+ownership = "party"
+notes = "Hezbollah's channel"
+feeds = [["all", "https://english.almanar.com.lb/rss"]]
+[[outlet]]
+id = "annahar"
+name = "An-Nahar"
+country = "LBN"
+lang = "ar"
+ownership = "independent"
+feeds = [["all", "https://www.annahar.com/rss"]]
+[[outlet]]
+id = "iraqinews"
+name = "Iraqi News"
+country = "IRQ"
+lang = "en"
+ownership = "independent"
+feeds = [["all", "https://www.iraqinews.com/feed/"]]
+[[outlet]]
+id = "baghdadtoday"
+name = "Baghdad Today"
+country = "IRQ"
+lang = "ar"
+ownership = "independent"
+feeds = [["all", "https://baghdadtoday.news/rss"]]
+[[outlet]]
+id = "yemenmonitor"
+name = "Yemen Monitor"
+country = "YEM"
+lang = "ar"
+ownership = "independent"
+feeds = [["all", "https://www.yemenmonitor.com/feed"]]
+[[outlet]]
+id = "aawsat_en"
+name = "Asharq Al-Awsat (English)"
+country = "SAU"
+lang = "en"
+ownership = "state"
+notes = "Saudi-owned (SRMG), close to the government; edited in London"
+feeds = [["all", "https://english.aawsat.com/feed"]]
+[[outlet]]
+id = "aawsat"
+name = "Asharq Al-Awsat"
+country = "SAU"
+lang = "ar"
+ownership = "state"
+notes = "Saudi-owned (SRMG), close to the government; edited in London"
+feeds = [["all", "https://aawsat.com/feed"]]
+[[outlet]]
+id = "vrt"
+name = "VRT NWS"
+country = "BEL"
+lang = "nl"
+ownership = "public"
+notes = "Flemish public broadcaster"
+feeds = [["all", "https://www.vrt.be/vrtnws/nl.rss.articles.xml"]]
+[[outlet]]
+id = "rtbf"
+name = "RTBF"
+country = "BEL"
+lang = "fr"
+ownership = "public"
+notes = "French-speaking Belgian public broadcaster"
+feeds = [["top", "https://rss.rtbf.be/article/rss/highlight_rtbf_info.xml"]]
+[[outlet]]
+id = "politico_eu"
+name = "Politico Europe"
+country = "BEL"
+lang = "en"
+ownership = "independent"
+notes = "Brussels-based, covers the EU"
+feeds = [["all", "https://www.politico.eu/feed/"]]
+[[outlet]]
+id = "belta"
+name = "BelTA"
+country = "BLR"
+lang = "ru"
+ownership = "state"
+notes = "Belarus state news agency"
+feeds = [["all", "https://belta.by/rss/"]]
+[[outlet]]
+id = "charter97"
+name = "Charter 97"
+country = "BLR"
+lang = "ru"
+ownership = "independent"
+notes = "Belarusian opposition outlet working from exile"
+feeds = [["all", "https://charter97.org/rss.php"]]
+[[outlet]]
+id = "studiotamani"
+name = "Studio Tamani"
+country = "MLI"
+lang = "fr"
+ownership = "independent"
+feeds = [["all", "https://www.studiotamani.org/feed"]]
+[[outlet]]
+id = "malijet"
+name = "Malijet"
+country = "MLI"
+lang = "fr"
+ownership = "independent"
+feeds = [["all", "https://malijet.com/rss"]]
+[[outlet]]
+id = "maliactu"
+name = "Mali Actu"
+country = "MLI"
+lang = "fr"
+ownership = "independent"
+feeds = [["all", "https://maliactu.net/feed/"]]
+[[outlet]]
+id = "kathmandupost"
+name = "The Kathmandu Post"
+country = "NPL"
+lang = "en"
+ownership = "independent"
+notes = "items are undated; seen time is used"
+feeds = [["all", "https://kathmandupost.com/rss"]]
+[[outlet]]
+id = "onlinekhabar_en"
+name = "Onlinekhabar English"
+country = "NPL"
+lang = "en"
+ownership = "independent"
+feeds = [["all", "https://english.onlinekhabar.com/feed"]]
+[[outlet]]
+id = "nepalitimes"
+name = "Nepali Times"
+country = "NPL"
+lang = "en"
+ownership = "independent"
+feeds = [["all", "https://nepalitimes.com/feed"]]
+[[outlet]]
+id = "onlinekhabar"
+name = "Onlinekhabar"
+country = "NPL"
+lang = "ne"
+ownership = "independent"
+feeds = [["all", "https://www.onlinekhabar.com/feed"]]
 
 # ---------------- Telegram (fast war updates; never count toward a story's size) ----------------
 # Read from the public web preview t.me/s/<channel>. Handles not yet confirmed: check.bat reports.
@@ -1070,6 +1249,52 @@ ownership = "public"
 every = 15
 on = false
 feeds = [["posts", "rnzpacific"]]
+[[outlet]]
+id = "tg_qudsn_en"
+name = "Quds News Network (Telegram)"
+kind = "telegram"
+country = "PSE"
+lang = "en"
+ownership = "independent"
+every = 15
+feeds = [["posts", "QudsNen"]]
+[[outlet]]
+id = "tg_qudsn"
+name = "Quds News Network Arabic (Telegram)"
+kind = "telegram"
+country = "PSE"
+lang = "ar"
+ownership = "independent"
+every = 15
+feeds = [["posts", "QudsN"]]
+[[outlet]]
+id = "tg_lbci"
+name = "LBCI News (Telegram)"
+kind = "telegram"
+country = "LBN"
+lang = "ar"
+ownership = "independent"
+every = 15
+feeds = [["posts", "LBCI_NEWS"]]
+[[outlet]]
+id = "tg_kurdistan24"
+name = "Kurdistan24 (Telegram)"
+kind = "telegram"
+country = "IRQ"
+lang = "en"
+ownership = "party"
+notes = "run by a party (KDP)"
+every = 15
+feeds = [["posts", "Kurdistan24English"]]
+[[outlet]]
+id = "tg_nexta"
+name = "NEXTA (Telegram)"
+kind = "telegram"
+country = "BLR"
+lang = "ru"
+ownership = "independent"
+every = 15
+feeds = [["posts", "nexta_live"]]
 
 # ---------------- Reference (used to measure how well we find the big stories) ----------------
 [[outlet]]
