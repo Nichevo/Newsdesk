@@ -9,7 +9,7 @@ from __future__ import annotations
 import html
 import json
 
-PAGES = [("/", "Desk"), ("/stats", "Stats"), ("/pipeline", "Pipeline"), ("/search", "Search"), ("/compare", "Compare"), ("/map", "Map")]
+PAGES = [("/", "Desk"), ("/stats", "Stats"), ("/pipeline", "Pipeline"), ("/search", "Search"), ("/compare", "Compare"), ("/map", "Map"), ("/history", "History")]
 
 STYLE = """
 *{box-sizing:border-box}
@@ -79,10 +79,11 @@ function chart(host,x,series,opts={}){
   if(series.length>1&&!opts.noLegend)legend(host,series);
   const W=Math.max(320,Math.round(host.clientWidth||760)),H=opts.height||220,L=48,R=12,T=10,B=26,iw=W-L-R,ih=H-T-B;
   let max=0;x.forEach((_,i)=>{if(opts.stacked){let t=0;series.forEach(s=>t+=(s.values[i]||0));max=Math.max(max,t);}else series.forEach(s=>max=Math.max(max,s.values[i]||0));});
-  max=niceMax(max);const wrap=document.createElement('div');wrap.className='chart';host.appendChild(wrap);
+  let min=0;if(!opts.stacked&&!opts.bars)series.forEach(s=>s.values.forEach(v=>{if(v!=null&&v<min)min=v;}));
+  if(min<0){const m=niceMax(Math.max(-min,max));min=-m;max=max>0?m:0;}else max=niceMax(max);const span=(max-min)||1;const wrap=document.createElement('div');wrap.className='chart';host.appendChild(wrap);
   const svg=el('svg',{viewBox:`0 0 ${W} ${H}`});wrap.appendChild(svg);
-  for(let k=0;k<=4;k++){const y=T+ih-ih*k/4;svg.appendChild(el('line',{x1:L,x2:W-R,y1:y,y2:y,stroke:'#e6e8ee'}));svg.appendChild(el('text',{x:L-6,y:y+4,'text-anchor':'end','font-size':11,fill:'#575a66'},fmt(max*k/4)));}
-  const n=x.length,bw=iw/n,X=i=>L+bw*i+bw/2,Y=v=>T+ih-ih*(v/max);
+  for(let k=0;k<=4;k++){const y=T+ih-ih*k/4;svg.appendChild(el('line',{x1:L,x2:W-R,y1:y,y2:y,stroke:'#e6e8ee'}));svg.appendChild(el('text',{x:L-6,y:y+4,'text-anchor':'end','font-size':11,fill:'#575a66'},fmt(min+span*k/4)));}
+  const n=x.length,bw=iw/n,X=i=>L+bw*i+bw/2,Y=v=>T+ih-ih*((v-min)/span);
   const every=Math.max(1,Math.ceil(n/Math.max(3,Math.floor(W/80))));
   x.forEach((lab,i)=>{if(i%every===0||i===n-1)svg.appendChild(el('text',{x:X(i),y:H-8,'text-anchor':'middle','font-size':11,fill:'#575a66'},opts.xfmt?opts.xfmt(lab):lab));});
   if(opts.bars){x.forEach((_,i)=>{let base=0;series.forEach((s,j)=>{const v=s.values[i]||0;if(!v)return;const w=opts.stacked?bw*0.75:bw*0.75/series.length;const x0=opts.stacked?X(i)-w/2:X(i)-bw*0.375+w*j;const y0=opts.stacked?Y(base+v):Y(v);const h=opts.stacked?Y(base)-Y(base+v):Y(0)-Y(v);svg.appendChild(el('rect',{x:x0,y:y0,width:Math.max(w,1),height:Math.max(h,0.5),fill:s.color}));if(opts.stacked)base+=v;});});}
