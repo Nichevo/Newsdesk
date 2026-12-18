@@ -6,6 +6,7 @@ Data lives under NEWSDESK_HOME (setup.bat sets it to this folder's var\\), else 
     settings.json    your changes to the settings below (only the ones you changed)
     out/             the summary package worldmodel reads
     in/              what worldmodel sends: names to look for, figure moves
+    raw/             what each source sent, by source and day (deleted after raw_keep_days)
     state/           worker heartbeat and pause flag
 """
 
@@ -18,12 +19,19 @@ from pathlib import Path
 API_PORT = 8020
 
 DEFAULTS: dict = {
-    "collect_every_minutes": 60,     # how often the worker looks for due work
+    "collect_every_minutes": 5,      # how often the collector looks for due sources (each has its own timetable)
     "summary_every_minutes": 60,     # how often the summary package is written for worldmodel
     "worldmodel_url": "http://127.0.0.1:8000",  # where worldmodel's API answers (for the names list)
     "wait_for_idle": True,           # heavy steps wait until the PC is idle or quiet hours
     "quiet_hours_from": 1,           # quiet hours, local time (heavy steps may run then)
     "quiet_hours_to": 6,
+    "fast_every_minutes": 5,         # fast path: clean new articles, find copies, tag countries
+    "raw_keep_days": 90,             # raw copies of what sources sent; older days are deleted
+    "keep_full_score": 60,           # stories at or above this interest score keep full article text, never slimmed
+    "full_text_per_day": 300,        # most full pages fetched a day (polite)
+    "full_text_gap_seconds": 20,     # wait between two pages from the same site
+    "telegram_on": True,             # read public Telegram channels (fast war updates)
+    "wikipedia_on": True,            # read Wikipedia Current events (used to measure what we miss)
 }
 
 

@@ -16,9 +16,24 @@ def test_health_and_summary_before_and_after_worker():
 
 
 def test_desk_page_and_pause_button():
-    assert "No database yet" in client.get("/").text
+    assert "No sources yet" in client.get("/").text
     client.post("/pause")
     assert client.get("/status").json()["paused"] is True
     assert "Resume" in client.get("/").text
     client.post("/resume")
     assert client.get("/status").json()["paused"] is False
+
+
+def test_desk_shows_sources_and_articles():
+    from newsdesk import sources
+    with db.opened() as con:
+        db.migrate(con)
+        sources.sync(con)
+        con.execute("INSERT INTO articles(source_id, url, url_key, language, published_at, seen_at, headline) "
+                    "VALUES ('tass.all', 'https://tass.ru/x', 'tass.ru/x', 'ru', '2026-12-18T00:00:00+00:00', "
+                    "'2026-12-18T00:00:00+00:00', 'Заголовок <b>')")
+        con.commit()
+    page = client.get("/").text
+    assert "TASS" in page and "never tried" in page and "Заголовок &lt;b&gt;" in page
+    assert client.get("/api/articles", params={"lang": "ru"}).json()[0]["outlet"] == "TASS"
+    assert any(r["id"] == "bbc.world" for r in client.get("/api/sources").json())

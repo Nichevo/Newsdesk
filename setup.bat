@@ -18,11 +18,13 @@ call "%~dp0update.bat" || goto :fail
 echo.
 echo Setup done. Data will be kept in %~dp0var
 echo Start Newsdesk with: start.bat
-echo. & pause
+echo.
+if not defined ND_NO_PAUSE pause
 exit /b 0
 
 :fail
 echo.
 echo Setup stopped; see the message above.
-echo. & pause
+echo.
+if not defined ND_NO_PAUSE pause
 exit /b 1

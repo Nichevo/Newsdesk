@@ -1,0 +1,747 @@
+# Newsdesk sources: who speaks, in which language, and where their feeds are.
+#
+# ownership: independent | public (public broadcaster, editorially separate) |
+#            state (state-controlled) | party (run by a party or government body) | unknown
+# Each feed line is [name, address]; the source id becomes <outlet>.<name>.
+# every = minutes between checks (default 60). on = false keeps it listed but unchecked.
+# Edit freely: the worker re-reads this file each start. Addresses still to be confirmed live
+# are checked by `newsdesk-check` (check.bat), which reports any that fail.
+
+# ---------------- English ----------------
+[[outlet]]
+id = "rnz"
+name = "RNZ"
+country = "NZL"
+lang = "en"
+ownership = "public"
+every = 30
+feeds = [["world", "https://www.rnz.co.nz/rss/world.xml"], ["nz", "https://www.rnz.co.nz/rss/national.xml"], ["pacific", "https://www.rnz.co.nz/rss/pacific.xml"]]
+[[outlet]]
+id = "bbc"
+name = "BBC News"
+country = "GBR"
+lang = "en"
+ownership = "public"
+every = 30
+feeds = [["world", "https://feeds.bbci.co.uk/news/world/rss.xml"], ["business", "https://feeds.bbci.co.uk/news/business/rss.xml"]]
+[[outlet]]
+id = "guardian"
+name = "The Guardian"
+country = "GBR"
+lang = "en"
+ownership = "independent"
+every = 30
+feeds = [["world", "https://www.theguardian.com/world/rss"], ["business", "https://www.theguardian.com/business/rss"], ["environment", "https://www.theguardian.com/environment/rss"]]
+[[outlet]]
+id = "nyt"
+name = "New York Times"
+country = "USA"
+lang = "en"
+ownership = "independent"
+feeds = [["world", "https://rss.nytimes.com/services/xml/rss/nyt/World.xml"], ["business", "https://rss.nytimes.com/services/xml/rss/nyt/Business.xml"]]
+[[outlet]]
+id = "npr"
+name = "NPR"
+country = "USA"
+lang = "en"
+ownership = "public"
+feeds = [["world", "https://feeds.npr.org/1004/rss.xml"]]
+[[outlet]]
+id = "fox"
+name = "Fox News"
+country = "USA"
+lang = "en"
+ownership = "independent"
+feeds = [["world", "https://moxie.foxnews.com/google-publisher/world.xml"]]
+[[outlet]]
+id = "abc_au"
+name = "ABC News (Australia)"
+country = "AUS"
+lang = "en"
+ownership = "public"
+feeds = [["latest", "https://www.abc.net.au/news/feed/51120/rss.xml"]]
+[[outlet]]
+id = "aljazeera_en"
+name = "Al Jazeera English"
+country = "QAT"
+lang = "en"
+ownership = "state"
+every = 30
+feeds = [["all", "https://www.aljazeera.com/xml/rss/all.xml"]]
+[[outlet]]
+id = "dw_en"
+name = "DW (English)"
+country = "DEU"
+lang = "en"
+ownership = "public"
+feeds = [["world", "https://rss.dw.com/rdf/rss-en-world"]]
+[[outlet]]
+id = "france24_en"
+name = "France 24 (English)"
+country = "FRA"
+lang = "en"
+ownership = "public"
+feeds = [["all", "https://www.france24.com/en/rss"]]
+[[outlet]]
+id = "un_news"
+name = "UN News"
+lang = "en"
+ownership = "public"
+notes = "United Nations"
+feeds = [["all", "https://news.un.org/feed/subscribe/en/news/all/rss.xml"]]
+[[outlet]]
+id = "cgtn"
+name = "CGTN"
+country = "CHN"
+lang = "en"
+ownership = "state"
+feeds = [["world", "https://www.cgtn.com/subscribe/rss/section/world.xml"]]
+[[outlet]]
+id = "globaltimes"
+name = "Global Times"
+country = "CHN"
+lang = "en"
+ownership = "party"
+feeds = [["all", "https://www.globaltimes.cn/rss/outbrain.xml"]]
+[[outlet]]
+id = "tass_en"
+name = "TASS (English)"
+country = "RUS"
+lang = "en"
+ownership = "state"
+feeds = [["all", "https://tass.com/rss/v2.xml"]]
+[[outlet]]
+id = "scmp"
+name = "South China Morning Post"
+country = "HKG"
+lang = "en"
+ownership = "independent"
+feeds = [["world", "https://www.scmp.com/rss/91/feed"], ["china", "https://www.scmp.com/rss/4/feed"]]
+[[outlet]]
+id = "the_hindu"
+name = "The Hindu"
+country = "IND"
+lang = "en"
+ownership = "independent"
+feeds = [["world", "https://www.thehindu.com/news/international/feeder/default.rss"], ["india", "https://www.thehindu.com/news/national/feeder/default.rss"]]
+[[outlet]]
+id = "dawn"
+name = "Dawn"
+country = "PAK"
+lang = "en"
+ownership = "independent"
+feeds = [["home", "https://www.dawn.com/feeds/home"]]
+[[outlet]]
+id = "premium_times"
+name = "Premium Times"
+country = "NGA"
+lang = "en"
+ownership = "independent"
+feeds = [["all", "https://www.premiumtimesng.com/feed"]]
+[[outlet]]
+id = "allafrica"
+name = "AllAfrica"
+lang = "en"
+ownership = "independent"
+notes = "gathers many African outlets"
+feeds = [["latest", "https://allafrica.com/tools/headlines/rdf/latest/headlines.rdf"]]
+[[outlet]]
+id = "kyiv_independent"
+name = "Kyiv Independent"
+country = "UKR"
+lang = "en"
+ownership = "independent"
+feeds = [["all", "https://kyivindependent.com/rss/"]]
+[[outlet]]
+id = "meduza_en"
+name = "Meduza (English)"
+country = "RUS"
+lang = "en"
+ownership = "independent"
+notes = "Russian outlet working from exile"
+feeds = [["all", "https://meduza.io/rss/en/all"]]
+[[outlet]]
+id = "yonhap_en"
+name = "Yonhap (English)"
+country = "KOR"
+lang = "en"
+ownership = "public"
+feeds = [["all", "https://en.yna.co.kr/RSS/news.xml"]]
+[[outlet]]
+id = "straits_times"
+name = "The Straits Times"
+country = "SGP"
+lang = "en"
+ownership = "independent"
+feeds = [["world", "https://www.straitstimes.com/news/world/rss.xml"], ["asia", "https://www.straitstimes.com/news/asia/rss.xml"]]
+[[outlet]]
+id = "nikkei_asia"
+name = "Nikkei Asia"
+country = "JPN"
+lang = "en"
+ownership = "independent"
+feeds = [["all", "https://asia.nikkei.com/rss/feed/nar"]]
+[[outlet]]
+id = "times_of_israel"
+name = "Times of Israel"
+country = "ISR"
+lang = "en"
+ownership = "independent"
+feeds = [["all", "https://www.timesofisrael.com/feed/"]]
+[[outlet]]
+id = "cnbc"
+name = "CNBC"
+country = "USA"
+lang = "en"
+ownership = "independent"
+feeds = [["world", "https://www.cnbc.com/id/100727362/device/rss/rss.html"], ["economy", "https://www.cnbc.com/id/20910258/device/rss/rss.html"]]
+
+# ---------------- Arabic ----------------
+[[outlet]]
+id = "aljazeera_ar"
+name = "Al Jazeera (Arabic)"
+country = "QAT"
+lang = "ar"
+ownership = "state"
+every = 30
+feeds = [["all", "https://www.aljazeera.net/aljazeerarss/a7c186be-1baa-4bd4-9d80-a84db769f779/73d0e1b4-532f-45ef-b135-bfdff8b8cab9"]]
+[[outlet]]
+id = "bbc_ar"
+name = "BBC Arabic"
+country = "GBR"
+lang = "ar"
+ownership = "public"
+feeds = [["all", "https://feeds.bbci.co.uk/arabic/rss.xml"]]
+[[outlet]]
+id = "alarabiya"
+name = "Al Arabiya"
+country = "SAU"
+lang = "ar"
+ownership = "state"
+feeds = [["all", "https://www.alarabiya.net/feed/rss2/ar.xml"]]
+[[outlet]]
+id = "france24_ar"
+name = "France 24 (Arabic)"
+country = "FRA"
+lang = "ar"
+ownership = "public"
+feeds = [["all", "https://www.france24.com/ar/rss"]]
+[[outlet]]
+id = "rt_ar"
+name = "RT Arabic"
+country = "RUS"
+lang = "ar"
+ownership = "state"
+feeds = [["all", "https://arabic.rt.com/rss/"]]
+[[outlet]]
+id = "dw_ar"
+name = "DW (Arabic)"
+country = "DEU"
+lang = "ar"
+ownership = "public"
+feeds = [["all", "https://rss.dw.com/rdf/rss-ar-all"]]
+
+# ---------------- Chinese ----------------
+[[outlet]]
+id = "peoples_daily"
+name = "People's Daily"
+country = "CHN"
+lang = "zh"
+ownership = "party"
+feeds = [["world", "http://www.people.com.cn/rss/world.xml"]]
+[[outlet]]
+id = "chinanews"
+name = "China News Service"
+country = "CHN"
+lang = "zh"
+ownership = "state"
+feeds = [["world", "https://www.chinanews.com.cn/rss/world.xml"]]
+[[outlet]]
+id = "bbc_zh"
+name = "BBC Chinese"
+country = "GBR"
+lang = "zh"
+ownership = "public"
+feeds = [["all", "https://feeds.bbci.co.uk/zhongwen/simp/rss.xml"]]
+[[outlet]]
+id = "rfi_zh"
+name = "RFI (Chinese)"
+country = "FRA"
+lang = "zh"
+ownership = "public"
+feeds = [["all", "https://www.rfi.fr/cn/rss"]]
+[[outlet]]
+id = "dw_zh"
+name = "DW (Chinese)"
+country = "DEU"
+lang = "zh"
+ownership = "public"
+feeds = [["all", "https://rss.dw.com/rdf/rss-chi-all"]]
+
+# ---------------- Russian ----------------
+[[outlet]]
+id = "tass"
+name = "TASS"
+country = "RUS"
+lang = "ru"
+ownership = "state"
+every = 30
+feeds = [["all", "https://tass.ru/rss/v2.xml"]]
+[[outlet]]
+id = "ria"
+name = "RIA Novosti"
+country = "RUS"
+lang = "ru"
+ownership = "state"
+feeds = [["all", "https://ria.ru/export/rss2/archive/index.xml"]]
+[[outlet]]
+id = "kommersant"
+name = "Kommersant"
+country = "RUS"
+lang = "ru"
+ownership = "independent"
+notes = "privately owned, works under Russian press laws"
+feeds = [["news", "https://www.kommersant.ru/RSS/news.xml"]]
+[[outlet]]
+id = "meduza"
+name = "Meduza"
+country = "RUS"
+lang = "ru"
+ownership = "independent"
+notes = "works from exile"
+feeds = [["all", "https://meduza.io/rss/all"]]
+[[outlet]]
+id = "bbc_ru"
+name = "BBC Russian"
+country = "GBR"
+lang = "ru"
+ownership = "public"
+feeds = [["all", "https://feeds.bbci.co.uk/russian/rss.xml"]]
+[[outlet]]
+id = "novaya_eu"
+name = "Novaya Gazeta Europe"
+country = "RUS"
+lang = "ru"
+ownership = "independent"
+notes = "works from exile"
+feeds = [["all", "https://novayagazeta.eu/feed/rss"]]
+
+# ---------------- Spanish ----------------
+[[outlet]]
+id = "elpais"
+name = "El Pais"
+country = "ESP"
+lang = "es"
+ownership = "independent"
+feeds = [["world", "https://feeds.elpais.com/mrss-s/pages/ep/site/elpais.com/section/internacional/portada"]]
+[[outlet]]
+id = "bbc_es"
+name = "BBC Mundo"
+country = "GBR"
+lang = "es"
+ownership = "public"
+feeds = [["all", "https://feeds.bbci.co.uk/mundo/rss.xml"]]
+[[outlet]]
+id = "clarin"
+name = "Clarin"
+country = "ARG"
+lang = "es"
+ownership = "independent"
+feeds = [["world", "https://www.clarin.com/rss/mundo/"]]
+[[outlet]]
+id = "infobae"
+name = "Infobae"
+country = "ARG"
+lang = "es"
+ownership = "independent"
+feeds = [["all", "https://www.infobae.com/arc/outboundfeeds/rss/?outputType=xml"]]
+[[outlet]]
+id = "telesur"
+name = "teleSUR"
+country = "VEN"
+lang = "es"
+ownership = "state"
+feeds = [["all", "https://www.telesurtv.net/rss/RssPortada.xml"]]
+[[outlet]]
+id = "rt_es"
+name = "RT en Espanol"
+country = "RUS"
+lang = "es"
+ownership = "state"
+feeds = [["all", "https://actualidad.rt.com/feeds/all.rss"]]
+[[outlet]]
+id = "france24_es"
+name = "France 24 (Spanish)"
+country = "FRA"
+lang = "es"
+ownership = "public"
+feeds = [["all", "https://www.france24.com/es/rss"]]
+
+# ---------------- French ----------------
+[[outlet]]
+id = "lemonde"
+name = "Le Monde"
+country = "FRA"
+lang = "fr"
+ownership = "independent"
+feeds = [["world", "https://www.lemonde.fr/international/rss_full.xml"]]
+[[outlet]]
+id = "lefigaro"
+name = "Le Figaro"
+country = "FRA"
+lang = "fr"
+ownership = "independent"
+feeds = [["world", "https://www.lefigaro.fr/rss/figaro_international.xml"]]
+[[outlet]]
+id = "rfi"
+name = "RFI"
+country = "FRA"
+lang = "fr"
+ownership = "public"
+feeds = [["all", "https://www.rfi.fr/fr/rss"]]
+[[outlet]]
+id = "jeune_afrique"
+name = "Jeune Afrique"
+country = "FRA"
+lang = "fr"
+ownership = "independent"
+feeds = [["all", "https://www.jeuneafrique.com/feed/"]]
+[[outlet]]
+id = "radio_canada"
+name = "Radio-Canada"
+country = "CAN"
+lang = "fr"
+ownership = "public"
+feeds = [["world", "https://ici.radio-canada.ca/rss/96"]]
+
+# ---------------- German ----------------
+[[outlet]]
+id = "tagesschau"
+name = "Tagesschau"
+country = "DEU"
+lang = "de"
+ownership = "public"
+feeds = [["all", "https://www.tagesschau.de/xml/rss2"]]
+[[outlet]]
+id = "spiegel"
+name = "Der Spiegel"
+country = "DEU"
+lang = "de"
+ownership = "independent"
+feeds = [["world", "https://www.spiegel.de/ausland/index.rss"]]
+[[outlet]]
+id = "faz"
+name = "FAZ"
+country = "DEU"
+lang = "de"
+ownership = "independent"
+feeds = [["world", "https://www.faz.net/rss/aktuell/politik/ausland/"]]
+[[outlet]]
+id = "nzz"
+name = "NZZ"
+country = "CHE"
+lang = "de"
+ownership = "independent"
+feeds = [["world", "https://www.nzz.ch/international.rss"]]
+[[outlet]]
+id = "zeit"
+name = "Die Zeit"
+country = "DEU"
+lang = "de"
+ownership = "independent"
+feeds = [["politics", "https://newsfeed.zeit.de/politik/index"]]
+
+# ---------------- Portuguese ----------------
+[[outlet]]
+id = "folha"
+name = "Folha de S.Paulo"
+country = "BRA"
+lang = "pt"
+ownership = "independent"
+feeds = [["world", "https://feeds.folha.uol.com.br/mundo/rss091.xml"]]
+[[outlet]]
+id = "g1"
+name = "G1 Globo"
+country = "BRA"
+lang = "pt"
+ownership = "independent"
+feeds = [["world", "https://g1.globo.com/rss/g1/mundo/"]]
+[[outlet]]
+id = "agencia_brasil"
+name = "Agencia Brasil"
+country = "BRA"
+lang = "pt"
+ownership = "state"
+feeds = [["world", "https://agenciabrasil.ebc.com.br/rss/internacional/feed.xml"]]
+[[outlet]]
+id = "bbc_pt"
+name = "BBC News Brasil"
+country = "GBR"
+lang = "pt"
+ownership = "public"
+feeds = [["all", "https://feeds.bbci.co.uk/portuguese/rss.xml"]]
+[[outlet]]
+id = "rtp"
+name = "RTP"
+country = "PRT"
+lang = "pt"
+ownership = "public"
+feeds = [["world", "https://www.rtp.pt/noticias/rss/mundo"]]
+
+# ---------------- Japanese ----------------
+[[outlet]]
+id = "nhk"
+name = "NHK"
+country = "JPN"
+lang = "ja"
+ownership = "public"
+feeds = [["world", "https://www3.nhk.or.jp/rss/news/cat6.xml"], ["politics", "https://www3.nhk.or.jp/rss/news/cat4.xml"]]
+[[outlet]]
+id = "asahi"
+name = "Asahi Shimbun"
+country = "JPN"
+lang = "ja"
+ownership = "independent"
+feeds = [["all", "https://www.asahi.com/rss/asahi/newsheadlines.rdf"]]
+[[outlet]]
+id = "bbc_ja"
+name = "BBC Japanese"
+country = "GBR"
+lang = "ja"
+ownership = "public"
+feeds = [["all", "https://feeds.bbci.co.uk/japanese/rss.xml"]]
+
+# ---------------- Hindi ----------------
+[[outlet]]
+id = "bbc_hi"
+name = "BBC Hindi"
+country = "GBR"
+lang = "hi"
+ownership = "public"
+feeds = [["all", "https://feeds.bbci.co.uk/hindi/rss.xml"]]
+[[outlet]]
+id = "amar_ujala"
+name = "Amar Ujala"
+country = "IND"
+lang = "hi"
+ownership = "independent"
+feeds = [["world", "https://www.amarujala.com/rss/world-news.xml"]]
+[[outlet]]
+id = "navbharat"
+name = "Navbharat Times"
+country = "IND"
+lang = "hi"
+ownership = "independent"
+feeds = [["all", "https://navbharattimes.indiatimes.com/rssfeedsdefault.cms"]]
+[[outlet]]
+id = "dw_hi"
+name = "DW (Hindi)"
+country = "DEU"
+lang = "hi"
+ownership = "public"
+feeds = [["all", "https://rss.dw.com/rdf/rss-hi-all"]]
+
+# ---------------- Turkish ----------------
+[[outlet]]
+id = "anadolu"
+name = "Anadolu Agency"
+country = "TUR"
+lang = "tr"
+ownership = "state"
+feeds = [["world", "https://www.aa.com.tr/tr/rss/default?cat=dunya"]]
+[[outlet]]
+id = "trt_haber"
+name = "TRT Haber"
+country = "TUR"
+lang = "tr"
+ownership = "state"
+feeds = [["world", "https://www.trthaber.com/dunya_articles.rss"]]
+[[outlet]]
+id = "bbc_tr"
+name = "BBC Turkce"
+country = "GBR"
+lang = "tr"
+ownership = "public"
+feeds = [["all", "https://feeds.bbci.co.uk/turkce/rss.xml"]]
+[[outlet]]
+id = "cumhuriyet"
+name = "Cumhuriyet"
+country = "TUR"
+lang = "tr"
+ownership = "independent"
+feeds = [["latest", "https://www.cumhuriyet.com.tr/rss/son_dakika.xml"]]
+[[outlet]]
+id = "dw_tr"
+name = "DW (Turkish)"
+country = "DEU"
+lang = "tr"
+ownership = "public"
+feeds = [["all", "https://rss.dw.com/rdf/rss-tur-all"]]
+
+# ---------------- Persian ----------------
+[[outlet]]
+id = "bbc_fa"
+name = "BBC Persian"
+country = "GBR"
+lang = "fa"
+ownership = "public"
+feeds = [["all", "https://feeds.bbci.co.uk/persian/rss.xml"]]
+[[outlet]]
+id = "tasnim"
+name = "Tasnim"
+country = "IRN"
+lang = "fa"
+ownership = "state"
+notes = "close to the Revolutionary Guards"
+feeds = [["all", "https://www.tasnimnews.com/fa/rss/feed/0/7/0/"]]
+[[outlet]]
+id = "mehr"
+name = "Mehr News"
+country = "IRN"
+lang = "fa"
+ownership = "state"
+feeds = [["all", "https://www.mehrnews.com/rss"]]
+[[outlet]]
+id = "dw_fa"
+name = "DW (Persian)"
+country = "DEU"
+lang = "fa"
+ownership = "public"
+feeds = [["all", "https://rss.dw.com/rdf/rss-per-all"]]
+
+# ---------------- Indonesian ----------------
+[[outlet]]
+id = "antara"
+name = "Antara"
+country = "IDN"
+lang = "id"
+ownership = "state"
+feeds = [["world", "https://www.antaranews.com/rss/dunia.xml"]]
+[[outlet]]
+id = "tempo"
+name = "Tempo"
+country = "IDN"
+lang = "id"
+ownership = "independent"
+feeds = [["world", "https://rss.tempo.co/dunia"]]
+[[outlet]]
+id = "cnn_id"
+name = "CNN Indonesia"
+country = "IDN"
+lang = "id"
+ownership = "independent"
+feeds = [["world", "https://www.cnnindonesia.com/internasional/rss"]]
+[[outlet]]
+id = "bbc_id"
+name = "BBC Indonesia"
+country = "GBR"
+lang = "id"
+ownership = "public"
+feeds = [["all", "https://feeds.bbci.co.uk/indonesia/rss.xml"]]
+
+# ---------------- Korean ----------------
+[[outlet]]
+id = "yonhap"
+name = "Yonhap"
+country = "KOR"
+lang = "ko"
+ownership = "public"
+feeds = [["world", "https://www.yna.co.kr/rss/international.xml"], ["north_korea", "https://www.yna.co.kr/rss/northkorea.xml"]]
+[[outlet]]
+id = "hankyoreh"
+name = "Hankyoreh"
+country = "KOR"
+lang = "ko"
+ownership = "independent"
+feeds = [["world", "https://www.hani.co.kr/rss/international/"]]
+[[outlet]]
+id = "bbc_ko"
+name = "BBC Korean"
+country = "GBR"
+lang = "ko"
+ownership = "public"
+feeds = [["all", "https://feeds.bbci.co.uk/korean/rss.xml"]]
+
+# ---------------- Ukrainian ----------------
+[[outlet]]
+id = "pravda_ua"
+name = "Ukrainska Pravda"
+country = "UKR"
+lang = "uk"
+ownership = "independent"
+feeds = [["all", "https://www.pravda.com.ua/rss/"]]
+[[outlet]]
+id = "ukrinform"
+name = "Ukrinform"
+country = "UKR"
+lang = "uk"
+ownership = "state"
+feeds = [["latest", "https://www.ukrinform.ua/rss/block-lastnews"]]
+[[outlet]]
+id = "suspilne"
+name = "Suspilne"
+country = "UKR"
+lang = "uk"
+ownership = "public"
+feeds = [["all", "https://suspilne.media/rss/all.rss"]]
+[[outlet]]
+id = "bbc_uk"
+name = "BBC Ukrainian"
+country = "GBR"
+lang = "uk"
+ownership = "public"
+feeds = [["all", "https://feeds.bbci.co.uk/ukrainian/rss.xml"]]
+
+# ---------------- Hebrew ----------------
+[[outlet]]
+id = "ynet"
+name = "Ynet"
+country = "ISR"
+lang = "he"
+ownership = "independent"
+feeds = [["all", "https://www.ynet.co.il/Integration/StoryRss2.xml"]]
+[[outlet]]
+id = "israel_hayom"
+name = "Israel Hayom"
+country = "ISR"
+lang = "he"
+ownership = "independent"
+feeds = [["all", "https://www.israelhayom.co.il/rss.xml"]]
+[[outlet]]
+id = "maariv"
+name = "Maariv"
+country = "ISR"
+lang = "he"
+ownership = "independent"
+feeds = [["latest", "https://www.maariv.co.il/Rss/RssFeedsMivzakiChadashot"]]
+
+# ---------------- Telegram (fast war updates; never count toward a story's size) ----------------
+# Read from the public web preview t.me/s/<channel>. Handles not yet confirmed: check.bat reports.
+[[outlet]]
+id = "tg_aurora"
+name = "Aurora Intel (Telegram)"
+kind = "telegram"
+lang = "en"
+ownership = "independent"
+every = 15
+feeds = [["posts", "AuroraIntel"]]
+[[outlet]]
+id = "tg_rnzpacific"
+name = "RNZ Pacific (Telegram)"
+kind = "telegram"
+country = "NZL"
+lang = "en"
+ownership = "public"
+every = 15
+on = false
+feeds = [["posts", "rnzpacific"]]
+
+# ---------------- Reference (used to measure how well we find the big stories) ----------------
+[[outlet]]
+id = "wikipedia"
+name = "Wikipedia Current events"
+kind = "wikipedia"
+lang = "en"
+ownership = "independent"
+every = 360
+feeds = [["current_events", "Portal:Current_events"]]
