@@ -5,11 +5,12 @@ rem start.bat --quiet starts both minimised and does not open the browser (used 
 cd /d "%~dp0"
 call "%~dp0scripts\find-conda.bat" || exit /b 1
 call "%CONDA_BAT%" activate newsdesk || (echo Run setup.bat first. & exit /b 1)
+set "CURL=%SystemRoot%\System32\curl.exe"
+"%CURL%" -s -o nul http://127.0.0.1:8020/health 2>nul && (echo Newsdesk is already running. & exit /b 0)
 set "ND_MIN="
 if /i "%~1"=="--quiet" set "ND_MIN=/min"
 start "Newsdesk worker" %ND_MIN% cmd /k newsdesk-worker
 start "Newsdesk API" %ND_MIN% cmd /k newsdesk-api
-set "CURL=%SystemRoot%\System32\curl.exe"
 echo Waiting for the Desk to start...
 for /l %%n in (1,1,30) do (
   "%CURL%" -s -o nul http://127.0.0.1:8020/health 2>nul && goto ready
