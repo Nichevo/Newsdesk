@@ -19,7 +19,7 @@ goto :packages
 echo Not linked to GitHub yet, so no code to fetch.
 :packages
 echo Installing Python packages...
-python -m pip install -q -e . || goto :fail
+python -m pip install -q -e ".[test]" || goto :fail
 python -c "from newsdesk import db; c=db.connect(); print('Database at version', db.migrate(c))" || goto :fail
 echo Up to date.
 if not defined ND_NO_PAUSE pause
