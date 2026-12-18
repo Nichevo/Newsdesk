@@ -19,8 +19,8 @@ from pathlib import Path
 from newsdesk import config
 
 COUNTRIES = Path(__file__).parent / "data" / "countries.json"
-STEM_LANGS = {"ru", "uk", "tr", "de", "id"}
-ANYWHERE_LANGS = {"zh", "ja", "ko", "ar", "fa", "he", "hi"}
+STEM_LANGS = {"ru", "uk", "tr", "de", "id", "pl", "sr", "ro"}
+ANYWHERE_LANGS = {"zh", "ja", "ko", "ar", "fa", "he", "hi", "bn"}
 DROP = {"English"}  # usually the language, not the country
 
 
