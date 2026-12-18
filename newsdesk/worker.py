@@ -5,7 +5,8 @@ steps wait for an idle PC or quiet hours). Each run is noted in the runs table w
 method version, so an improved method can re-run past months later. Stage 1 collects and
 measures: sources, the fast path (copies and country tags), Wikipedia as a yardstick, full
 text for stories worth keeping, source health, tidying raw copies, and the summary package.
-Grouping, scoring and the overnight path come in the next stages.
+Stage 2 (trial) groups articles into stories and storylines.
+Scoring and the overnight path come next.
 
 Stop with Ctrl+C. Pause from the Desk page (or by creating state/paused).
 """
@@ -20,7 +21,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Callable
 
-from newsdesk import collect, config, db, fastpath, fulltext, gdelt, measure, pipeline, sources, summary, translate, wikipedia
+from newsdesk import collect, config, db, fastpath, fulltext, gdelt, group, measure, pipeline, sources, summary, translate, wikipedia
 
 log = logging.getLogger("newsdesk.worker")
 
@@ -43,6 +44,8 @@ STEPS: list[Step] = [
     Step("pipeline", lambda con, s: pipeline.snapshot(con, s), lambda s: 60),
     Step("gdelt", lambda con, s: gdelt.run(con, s), lambda s: 5, heavy=True),
     Step("translate", lambda con, s: translate.run(con, s), lambda s: 5, heavy=True),
+    Step("embed", lambda con, s: group.embed(con, s), lambda s: 10),
+    Step("group", lambda con, s: group.run(con, s), lambda s: 15),
     Step("tidy", lambda con, s: collect.clean_raw(s), lambda s: 1440, heavy=True),
     Step("summary", lambda con, s: (summary.write(con), 1)[1], lambda s: s["summary_every_minutes"]),
 ]

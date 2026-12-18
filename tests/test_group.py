@@ -1,0 +1,172 @@
+import json
+from datetime import datetime, timedelta, timezone
+
+import httpx
+import numpy as np
+from fastapi.testclient import TestClient
+
+from newsdesk import db, fastpath, group, pipeline, sources, stories
+from newsdesk.api import app
+
+TOPICS = {"kyiv": 0, "sudan": 1, "japan": 2, "tariff": 3}
+DIM = 32
+
+
+def fake_embedder(model="nomic-embed-text:latest"):
+    rnd = np.random.default_rng(7)
+    calls = []
+
+    def handler(req):
+        if req.url.path == "/api/tags":
+            return httpx.Response(200, json={"models": [{"name": "qwen3.6:35b"}, {"name": model}]})
+        body = json.loads(req.content)
+        calls.append(body)
+        out = []
+        for text in body["input"]:
+            low = text.lower()
+            base = np.zeros(DIM)
+            hit = [i for k, i in TOPICS.items() if k in low]
+            if hit:
+                base[hit[0]] = 1.0
+            else:
+                base = rnd.normal(size=DIM)
+                base /= np.linalg.norm(base)
+            out.append((base + rnd.normal(scale=0.04, size=DIM)).tolist())
+        return httpx.Response(200, json={"embeddings": out})
+
+    return httpx.Client(transport=httpx.MockTransport(handler)), calls
+
+
+TAILS = ["", "officials say", "latest", "live updates", "what we know", "reports", "explained", "in pictures"]
+ARTICLES = [  # (topic headline, how many outlets)
+    ("Russian drones strike Kyiv overnight as Ukraine power grid hit", 5),
+    ("Sudan: RSF attack on El Fasher kills dozens", 3),
+    ("Strong earthquake hits northern Japan, tsunami warning issued", 6),
+    ("United States raises tariffs on China, Beijing vows response", 4),
+]
+
+
+def setup_news():
+    now = datetime.now(timezone.utc)
+    with db.opened() as con:
+        db.migrate(con)
+        sources.sync(con)
+        en = [r["id"] for r in con.execute(
+            "SELECT s.id FROM sources s WHERE s.on_=1 AND s.kind='rss' AND s.language='en' GROUP BY s.outlet_id ORDER BY s.id LIMIT 8")]
+        ru = con.execute("SELECT id FROM sources WHERE on_=1 AND kind='rss' AND language='ru' LIMIT 1").fetchone()[0]
+        n = 0
+        with con:
+            for h, outlets in ARTICLES:
+                for k in range(outlets):
+                    t = (now - timedelta(hours=10 - k)).isoformat(timespec="seconds")
+                    n += 1
+                    con.execute("INSERT INTO articles(source_id, url, url_key, language, published_at, seen_at, headline, lead) "
+                                "VALUES (?,?,?,?,?,?,?,?)", (en[k], f"https://x/{n}", f"x/{n}", "en", t, t, f"{h} {TAILS[k]}".strip(), "Detail"))
+            # a Russian article: waits for its translation, then joins the Kyiv story
+            t = (now - timedelta(hours=3)).isoformat(timespec="seconds")
+            cur = con.execute("INSERT INTO articles(source_id, url, url_key, language, published_at, seen_at, headline, lead) "
+                              "VALUES (?,?,?,?,?,?,?,?)", (ru, "https://x/ru", "x/ru", "ru", t, t, "Удар по Киеву", ""))
+            ru_id = cur.lastrowid
+            # Wikipedia items: one we have, one we do not
+            day = now.date().isoformat()
+            for key, text in [("wce:a", "Russian drones hit Kyiv, damaging the Ukraine power grid."),
+                              ("wce:b", "A volcano erupts on the Reykjanes peninsula in Iceland.")]:
+                con.execute("INSERT INTO testset(kind, day, input, expected, key) VALUES ('wiki_current_events',?,?,?,?)",
+                            (day, text, "{}", key))
+        fastpath.run(con, {})
+    return ru_id
+
+
+S = {"group_on": True, "embed_per_run": 1000}
+
+
+def test_vectors_stories_storylines_and_check():
+    ru_id = setup_news()
+    c, calls = fake_embedder()
+    with db.opened() as con:
+        assert group.embed(con, S, c) == 18          # the Russian article waits for its English version
+        assert group.meta(con, "model") == "nomic-embed-text:latest"
+        assert calls[0]["input"][0].startswith("clustering: ")
+        assert group.cluster(con, S) == 18
+        rows = con.execute("SELECT title, articles, outlets, countries FROM stories WHERE status='open' ORDER BY articles DESC").fetchall()
+        assert [r["articles"] for r in rows] == [6, 5, 4, 3]
+        assert any("UKR" in r["countries"] for r in rows)
+        # translated later: it joins the Kyiv story
+        con.execute("INSERT INTO translations(article_id, field, by, text, made_at) VALUES (?,?,?,?,?)",
+                    (ru_id, "headline", "test", "Strike on Kyiv", "2026-01-01"))
+        con.commit()
+        assert group.embed(con, S, c) == 1
+        assert group.cluster(con, S) == 1
+        kyiv = con.execute("SELECT st.id, st.articles, st.languages FROM stories st JOIN story_articles sa ON sa.story_id=st.id "
+                           "WHERE sa.article_id=?", (ru_id,)).fetchone()
+        assert kyiv["articles"] == 6 and kyiv["languages"] == 2
+        lines = {r["key"]: r["id"] for r in con.execute("SELECT key, id FROM storylines WHERE pilot=1")}
+        assert set(lines) == {"ukraine", "israel_gaza", "sudan", "us_china_trade", "migration"}
+        inline = {r[0]: r[1] for r in con.execute("SELECT story_id, storyline_id FROM storyline_stories")}
+        assert inline[kyiv["id"]] == lines["ukraine"]
+        sudan = con.execute("SELECT id FROM stories WHERE title LIKE 'Sudan%'").fetchone()[0]
+        assert inline[sudan] == lines["sudan"]
+        japan = con.execute("SELECT id FROM stories WHERE title LIKE '%Japan%'").fetchone()[0]
+        made = con.execute("SELECT pilot, title FROM storylines WHERE id=?", (inline[japan],)).fetchone()
+        assert made["pilot"] == 0 and "Japan" in made["title"]   # 6 outlets, fits no pilot: a new storyline
+        w = {r["key"]: r for r in con.execute("SELECT * FROM wiki_matches")}
+        assert w["wce:a"]["sim"] > 0.9 and w["wce:a"]["story_id"] == kyiv["id"]
+        assert w["wce:b"]["sim"] < 0.7
+        rep = group.report(con, {})
+        assert rep["recall"] == 0.5 and rep["stories"] == 4
+        again = group.rebuild(con, S)
+        assert again["stories"] == 4 and again["articles_placed"] == 19 and again["recall"] == 0.5
+
+
+def test_wire_copy_follows_original_and_merge():
+    setup_news()
+    c, _ = fake_embedder()
+    with db.opened() as con:
+        first = con.execute("SELECT id, source_id FROM articles WHERE headline LIKE 'Sudan%' ORDER BY id LIMIT 1").fetchone()
+        other = con.execute("SELECT id FROM sources WHERE language='en' AND kind='rss' AND id<>? ORDER BY id DESC LIMIT 1",
+                            (first["source_id"],)).fetchone()[0]
+        with con:
+            cur = con.execute("INSERT INTO articles(source_id, url, url_key, language, published_at, seen_at, headline, wire_of, cleaned) "
+                              "VALUES (?,?,?,?,?,?,?,?,1)", (other, "https://x/w", "x/w", "en", "2026-12-18T00:00:00+00:00",
+                                                             "2026-12-18T00:00:00+00:00", "Sudan copy", first["id"]))
+        group.embed(con, S, c)
+        group.cluster(con, S)
+        sid = con.execute("SELECT story_id FROM story_articles WHERE article_id=?", (cur.lastrowid,)).fetchone()[0]
+        assert sid == con.execute("SELECT story_id FROM story_articles WHERE article_id=?", (first["id"],)).fetchone()[0]
+        assert not con.execute("SELECT 1 FROM vec.avec WHERE article_id=?", (cur.lastrowid,)).fetchone()  # copies get no vector
+
+
+def test_no_model_does_nothing():
+    setup_news()
+
+    def handler(req):
+        return httpx.Response(200, json={"models": [{"name": "qwen3.6:35b"}]})
+
+    with db.opened() as con:
+        assert group.embed(con, S, httpx.Client(transport=httpx.MockTransport(handler))) == 0
+        assert group.cluster(con, S) == 0
+
+
+def test_pages_and_marks():
+    setup_news()
+    c, _ = fake_embedder()
+    with db.opened() as con:
+        group.embed(con, S, c)
+        group.cluster(con, S)
+        sid = con.execute("SELECT id FROM stories ORDER BY articles DESC LIMIT 1").fetchone()[0]
+        lid = con.execute("SELECT id FROM storylines WHERE key='ukraine'").fetchone()[0]
+        p = pipeline.all_pipeline(con, 7)
+    assert {x["key"]: x for x in p["stages"]}["group"]["built"] is True
+    web = TestClient(app)
+    r = web.get("/stories?days=2&min_outlets=1")
+    assert r.status_code == 200 and "earthquake hits northern Japan" in r.text and "Trial" in r.text
+    assert web.get(f"/story/{sid}").status_code == 200
+    assert web.get("/storylines").status_code == 200 and "Russia&#x27;s war in Ukraine" in web.get("/storylines").text
+    assert web.get(f"/storyline/{lid}").status_code == 200
+    r = web.get("/stories/check")
+    assert r.status_code == 200 and "50%" in r.text and "volcano" in r.text
+    r = web.post(f"/story/{sid}/mark", data={"mark": "good"}, follow_redirects=False)
+    assert r.status_code == 303
+    assert stories.load_marks()[str(sid)]["mark"] == "good"
+    assert web.get("/api/stories/check").json()["good"] == 1
+    assert web.get("/story/999999").status_code == 404

@@ -1,0 +1,183 @@
+"""Reading stories and storylines for the Desk pages (the worker makes them, see group.py).
+
+Marks: on the Check page a story can be marked "good" (one event) or "mixed" (more than one
+event lumped together). Marks go to state/story_marks.json (the worker is the only writer of
+the database); they give the purity number and become test cases for later methods.
+"""
+
+from __future__ import annotations
+
+import json
+import random
+from datetime import datetime, timedelta, timezone
+
+from newsdesk import config
+
+
+def _since(days: float) -> str:
+    return (datetime.now(timezone.utc) - timedelta(days=days)).isoformat(timespec="seconds")
+
+
+def marks_path():
+    return config.path("state", "story_marks.json")
+
+
+def load_marks() -> dict[str, dict]:
+    p = marks_path()
+    if not p.exists():
+        return {}
+    try:
+        return json.loads(p.read_text(encoding="utf-8"))
+    except ValueError:
+        return {}
+
+
+def set_mark(sid: int, mark: str, title: str = "") -> None:
+    m = load_marks()
+    if mark == "clear":
+        m.pop(str(sid), None)
+    elif mark in ("good", "mixed"):
+        m[str(sid)] = {"mark": mark, "title": title[:200], "at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
+    p = marks_path()
+    tmp = p.with_suffix(".tmp")
+    tmp.write_text(json.dumps(m, ensure_ascii=False, indent=1), encoding="utf-8")
+    tmp.replace(p)
+
+
+def list_stories(con, days: float = 2, min_outlets: int = 2, country: str = "", line: int = 0, q: str = "",
+                 limit: int = 150) -> dict:
+    where = ["st.status<>'merged'", "st.last_seen>=?", "st.outlets>=?"]
+    args: list = [_since(days), min_outlets]
+    if country:
+        where.append("(','||st.countries||',') LIKE ?")
+        args.append(f"%,{country},%")
+    if line:
+        where.append("EXISTS (SELECT 1 FROM storyline_stories x WHERE x.story_id=st.id AND x.storyline_id=?)")
+        args.append(line)
+    if q:
+        where.append("st.title LIKE ?")
+        args.append(f"%{q}%")
+    w = " AND ".join(where)
+    rows = con.execute(
+        f"SELECT st.id, st.title, st.status, st.countries, st.first_seen, st.last_seen, st.articles, st.outlets, st.languages, "
+        f"l.id line_id, l.title line_title, l.pilot FROM stories st "
+        f"LEFT JOIN storyline_stories ls ON ls.story_id=st.id LEFT JOIN storylines l ON l.id=ls.storyline_id "
+        f"WHERE {w} ORDER BY st.outlets DESC, st.articles DESC, st.last_seen DESC LIMIT ?", (*args, limit)).fetchall()
+    t = con.execute(f"SELECT COUNT(*) n, SUM(st.articles) a FROM stories st WHERE {w}", args).fetchone()
+    allt = con.execute("SELECT COUNT(*) n, SUM(outlets>=2) multi, SUM(outlets>=5) wide FROM stories "
+                       "WHERE status<>'merged' AND last_seen>=?", (_since(days),)).fetchone()
+    return {"rows": [dict(r) for r in rows], "total": t["n"], "articles": t["a"] or 0,
+            "all": allt["n"], "multi": allt["multi"] or 0, "wide": allt["wide"] or 0}
+
+
+def story(con, sid: int) -> dict | None:
+    st = con.execute("SELECT st.*, l.id line_id, l.title line_title FROM stories st LEFT JOIN storyline_stories ls "
+                     "ON ls.story_id=st.id LEFT JOIN storylines l ON l.id=ls.storyline_id WHERE st.id=?", (sid,)).fetchone()
+    if not st:
+        return None
+    if st["status"] == "merged" and st["merged_into"]:
+        return {"merged_into": st["merged_into"]}
+    arts = con.execute(
+        "SELECT a.id, a.headline, a.url, a.language, a.seen_at, a.wire_of, a.unchecked, sa.distance, o.name outlet, o.ownership, "
+        "o.country outlet_country, "
+        "(SELECT t.text FROM translations t WHERE t.article_id=a.id AND t.field='headline' ORDER BY t.made_at DESC LIMIT 1) en "
+        "FROM story_articles sa JOIN articles a ON a.id=sa.article_id JOIN sources s ON s.id=a.source_id "
+        "LEFT JOIN outlets o ON o.id=s.outlet_id WHERE sa.story_id=? ORDER BY a.seen_at LIMIT 500", (sid,)).fetchall()
+    by = lambda k: sorted(_count(arts, k).items(), key=lambda kv: -kv[1])
+    hours: dict[str, int] = {}
+    for a in arts:
+        h = (a["seen_at"] or "")[:13]
+        hours[h] = hours.get(h, 0) + 1
+    return {"story": dict(st), "articles": [dict(a) for a in arts], "languages": by("language"),
+            "ownership": by("ownership"), "from": by("outlet_country"), "hours": sorted(hours.items()),
+            "mark": load_marks().get(str(sid))}
+
+
+def _count(rows, key) -> dict:
+    out: dict = {}
+    for r in rows:
+        k = r[key] or "?"
+        out[k] = out.get(k, 0) + 1
+    return out
+
+
+def list_storylines(con, days: int = 30) -> dict:
+    since = _since(days)
+    rows = con.execute(
+        "SELECT l.id, l.title, l.pilot, l.kind, l.countries, l.opened, COUNT(DISTINCT ls.story_id) stories, "
+        "COALESCE(SUM(st.articles),0) articles, MAX(st.last_seen) last_seen FROM storylines l "
+        "LEFT JOIN storyline_stories ls ON ls.storyline_id=l.id LEFT JOIN stories st ON st.id=ls.story_id AND st.last_seen>=? "
+        "GROUP BY l.id ORDER BY l.pilot DESC, articles DESC LIMIT 200", (since,)).fetchall()
+    days_list = [(datetime.now(timezone.utc) - timedelta(days=d)).date().isoformat() for d in range(days - 1, -1, -1)]
+    per = {}
+    for r in con.execute(
+            "SELECT ls.storyline_id l, substr(a.seen_at,1,10) d, COUNT(*) n FROM storyline_stories ls "
+            "JOIN story_articles sa ON sa.story_id=ls.story_id JOIN articles a ON a.id=sa.article_id "
+            "WHERE a.seen_at>=? GROUP BY 1,2", (since,)):
+        per.setdefault(r["l"], {})[r["d"]] = r["n"]
+    out = []
+    for r in rows:
+        d = dict(r)
+        d["per_day"] = [per.get(r["id"], {}).get(x, 0) for x in days_list]
+        out.append(d)
+    return {"rows": out, "days": days_list}
+
+
+def storyline(con, lid: int, days: int = 90) -> dict | None:
+    l = con.execute("SELECT * FROM storylines WHERE id=?", (lid,)).fetchone()
+    if not l:
+        return None
+    since = _since(days)
+    days_list = [(datetime.now(timezone.utc) - timedelta(days=d)).date().isoformat() for d in range(days - 1, -1, -1)]
+    arts, outs = {}, {}
+    for r in con.execute(
+            "SELECT substr(a.seen_at,1,10) d, COUNT(*) n, COUNT(DISTINCT s.outlet_id) o FROM storyline_stories ls "
+            "JOIN story_articles sa ON sa.story_id=ls.story_id JOIN articles a ON a.id=sa.article_id "
+            "JOIN sources s ON s.id=a.source_id WHERE ls.storyline_id=? AND a.seen_at>=? GROUP BY 1", (lid, since)):
+        arts[r["d"]], outs[r["d"]] = r["n"], r["o"]
+    own = {}
+    for r in con.execute(
+            "SELECT substr(a.seen_at,1,10) d, COALESCE(o.ownership,'unknown') w, COUNT(*) n FROM storyline_stories ls "
+            "JOIN story_articles sa ON sa.story_id=ls.story_id JOIN articles a ON a.id=sa.article_id "
+            "JOIN sources s ON s.id=a.source_id LEFT JOIN outlets o ON o.id=s.outlet_id "
+            "WHERE ls.storyline_id=? AND a.seen_at>=? GROUP BY 1,2", (lid, since)):
+        own.setdefault(r["w"], {})[r["d"]] = r["n"]
+    stories = con.execute(
+        "SELECT st.id, st.title, st.first_seen, st.last_seen, st.articles, st.outlets, st.languages, st.countries, st.status "
+        "FROM storyline_stories ls JOIN stories st ON st.id=ls.story_id WHERE ls.storyline_id=? "
+        "ORDER BY st.first_seen DESC LIMIT 300", (lid,)).fetchall()
+    return {"line": dict(l), "days": days_list, "articles": [arts.get(d, 0) for d in days_list],
+            "outlets": [outs.get(d, 0) for d in days_list],
+            "ownership": {k: [v.get(d, 0) for d in days_list] for k, v in own.items()},
+            "stories": [dict(s) for s in stories]}
+
+
+def check(con, s: dict, days: int = 14) -> dict:
+    at = float(s.get("wiki_match", 0.70))
+    since = (datetime.now(timezone.utc) - timedelta(days=days)).date().isoformat()
+    per = con.execute(
+        "SELECT t.day, COUNT(*) items, SUM(w.sim>=?) found, SUM(w.sim>=? AND w.rank<=50) top50 FROM testset t "
+        "LEFT JOIN wiki_matches w ON w.key=t.key WHERE t.kind='wiki_current_events' AND t.day>=? "
+        "GROUP BY t.day ORDER BY t.day", (at, at, since)).fetchall()
+    missed = con.execute(
+        "SELECT t.day, t.input, w.sim, st.id story_id, st.title FROM testset t JOIN wiki_matches w ON w.key=t.key "
+        "LEFT JOIN stories st ON st.id=w.story_id WHERE t.day>=? AND w.sim<? ORDER BY t.day DESC, w.sim DESC LIMIT 60",
+        (since, at)).fetchall()
+    found = con.execute(
+        "SELECT t.day, t.input, w.sim, w.rank, st.id story_id, st.title, st.outlets FROM testset t JOIN wiki_matches w "
+        "ON w.key=t.key JOIN stories st ON st.id=w.story_id WHERE t.day>=? AND w.sim>=? ORDER BY t.day DESC, w.rank LIMIT 60",
+        (since, at)).fetchall()
+    marks = load_marks()
+    good = sum(1 for m in marks.values() if m.get("mark") == "good")
+    mixed = sum(1 for m in marks.values() if m.get("mark") == "mixed")
+    pool = [dict(r) for r in con.execute(
+        "SELECT id, title, articles, outlets, languages, countries FROM stories WHERE status<>'merged' AND outlets>=3 "
+        "AND last_seen>=? ORDER BY id DESC LIMIT 400", (_since(3),))]
+    pool = [p for p in pool if str(p["id"]) not in marks]
+    random.Random(datetime.now(timezone.utc).strftime("%Y%m%d%H")).shuffle(pool)
+    items = sum(r["items"] for r in per)
+    f = sum(r["found"] or 0 for r in per)
+    t50 = sum(r["top50"] or 0 for r in per)
+    return {"per_day": [dict(r) for r in per], "missed": [dict(r) for r in missed], "found": [dict(r) for r in found],
+            "items": items, "found_n": f, "top50_n": t50, "checked": sum(1 for r in per for _ in [0] if r["found"] is not None),
+            "good": good, "mixed": mixed, "sample": pool[:10], "match_at": at}

@@ -53,7 +53,7 @@ def test_pipeline_stages_and_history():
         p = pipeline.all_pipeline(con, 7)
     st = {x["key"]: x for x in p["stages"]}
     assert st["collect"]["done"] == 300 and st["fast"]["waiting"] == 0 and st["fast"]["done"] == 300
-    assert st["translate"]["built"] is True and st["translate"]["waiting"] > 0 and st["group"]["built"] is False
+    assert st["translate"]["built"] is True and st["translate"]["waiting"] > 0 and st["group"]["built"] is True
     assert p["history"]["fast"] and p["steps_daily"][0]["step"] == "fast"
 
 

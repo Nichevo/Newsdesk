@@ -335,7 +335,22 @@ CREATE TABLE gdelt_days (        -- which daily files are loaded
 );
 """
 
-MIGRATIONS: list[str] = [SCHEMA_V1, SCHEMA_V2, SCHEMA_V3]
+SCHEMA_V4 = """
+ALTER TABLE storylines ADD COLUMN key TEXT;      -- pilots and other hand-made storylines: their key in data/storylines.toml
+CREATE UNIQUE INDEX storylines_key ON storylines(key);
+CREATE INDEX stories_status ON stories(status, last_seen);
+CREATE INDEX storyline_stories_story ON storyline_stories(story_id);
+CREATE TABLE wiki_matches (       -- how each Wikipedia Current events item was found among our stories (see group.py)
+  key TEXT PRIMARY KEY,           -- testset key
+  day TEXT NOT NULL,
+  story_id INTEGER,               -- closest story, if any was near enough to compare
+  sim REAL,                       -- how close (0-1)
+  rank INTEGER,                   -- that story's place by outlets among the stories of that day
+  checked_at TEXT NOT NULL
+);
+"""
+
+MIGRATIONS: list[str] = [SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4]
 
 
 def db_path() -> Path:

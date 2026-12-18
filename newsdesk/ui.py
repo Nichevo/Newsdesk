@@ -9,7 +9,7 @@ from __future__ import annotations
 import html
 import json
 
-PAGES = [("/", "Desk"), ("/stats", "Stats"), ("/pipeline", "Pipeline"), ("/search", "Search"), ("/compare", "Compare"), ("/map", "Map"), ("/history", "History")]
+PAGES = [("/", "Desk"), ("/stories", "Stories"), ("/stats", "Stats"), ("/pipeline", "Pipeline"), ("/search", "Search"), ("/compare", "Compare"), ("/map", "Map"), ("/history", "History")]
 
 STYLE = """
 *{box-sizing:border-box}
