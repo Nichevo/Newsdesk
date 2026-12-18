@@ -11,13 +11,13 @@ from __future__ import annotations
 import html
 import json
 import re
-from urllib.parse import urlencode
+from urllib.parse import parse_qs, urlencode
 from datetime import datetime, timedelta, timezone
 
-from fastapi import FastAPI, HTTPException, Query
-from fastapi.responses import HTMLResponse
+from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi.responses import HTMLResponse, RedirectResponse
 
-from newsdesk import __version__, config, db, measure, pipeline, search, stats, summary, ui, worker
+from newsdesk import __version__, config, db, measure, pipeline, saved, search, stats, summary, ui, worker
 
 app = FastAPI(title="Newsdesk", version=__version__)
 
@@ -335,54 +335,169 @@ def copy_tag(r: dict) -> str:
     return f'<span class="tag">+{r["copies"]} copies</span>' if r.get("copies") else ""
 
 
-def _mark(text: str, terms: list[str]) -> str:
-    out = html.escape(text or "")
-    for t in sorted(terms, key=len, reverse=True):
-        if t:
-            out = re.sub(re.escape(html.escape(t)), lambda m: f"<mark>{m.group(0)}</mark>", out, flags=re.I)
-    return out
+def _mark(text: str, patterns: list[str]) -> str:
+    """Highlight what the search matched, following its whole-word / case settings."""
+    text = text or ""
+    spans = []
+    for pat in patterns:
+        if not pat:
+            continue
+        try:
+            spans += [(m.start(), m.end()) for m in re.finditer(pat, text) if m.end() > m.start()]
+        except re.error:
+            continue
+    spans.sort()
+    out, at = [], 0
+    for a, b in spans:
+        if a < at:
+            continue
+        out.append(html.escape(text[at:a]) + "<mark>" + html.escape(text[a:b]) + "</mark>")
+        at = b
+    out.append(html.escape(text[at:]))
+    return "".join(out)
+
+
+FILTER_KEYS = ("lang", "country", "outlet", "ownership", "kind", "since", "until", "copies", "sort", "match", "case", "field")
+
+
+def _query(q="", lang="", country="", outlet="", ownership="", kind="", since="", until="", copies=False, sort="newest",
+           match="words", case=False, field="all", limit=50, offset=0) -> search.Query:
+    return search.Query(q=q, lang=lang, country=country.upper(), outlet=outlet, ownership=ownership, kind=kind,
+                        since=since, until=until, copies=copies, sort=sort, limit=limit, offset=offset,
+                        match=match, case=case, where=field)
 
 
 @app.get("/api/search")
 def api_search(q: str = "", lang: str = "", country: str = "", outlet: str = "", ownership: str = "", kind: str = "",
-               since: str = "", until: str = "", copies: bool = False, sort: str = "newest",
-               limit: int = Query(50, le=500), offset: int = 0) -> dict:
-    qq = search.Query(q, lang, country, outlet, ownership, kind, since, until, copies, sort, limit, offset)
+               since: str = "", until: str = "", copies: bool = False, sort: str = "newest", match: str = "words",
+               case: bool = False, field: str = "all", limit: int = Query(50, le=500), offset: int = 0) -> dict:
+    qq = _query(q, lang, country, outlet, ownership, kind, since, until, copies, sort, match, case, field, limit, offset)
     return _ro(search.run, qq) or {"total": 0, "rows": [], "facets": {}}
+
+
+def _filters_html(p: dict, sort: bool = True) -> str:
+    """The shared filter controls for Search and Compare."""
+    e = html.escape
+    srcs = source_rows()
+    langs = sorted({r["language"] for r in srcs if r["language"]})
+    outlets = sorted({(r["outlet"] or "", r["id"].split(".")[0]) for r in srcs})
+    sel = lambda name, cur, opts, tip="": f'<select name="{name}" title="{e(tip)}">' + "".join(  # noqa: E731
+        f'<option value="{e(v)}"{" selected" if v == cur else ""}>{e(t)}</option>' for v, t in opts) + "</select>"
+    return f"""{sel("match", p["match"], [("words", "Whole words"), ("starts", "Words starting with"), ("inside", "Anywhere in a word")], "How each word must match")}
+<label class="muted" title="AI will not match Ai or ai"><input type="checkbox" name="case" value="1"{" checked" if p["case"] else ""}> Match case</label>
+{sel("field", p["field"], [("all", "Headline and lead"), ("headline", "Headline only")], "Where to look")}
+{sel("lang", p["lang"], [("", "All languages")] + [(l, l) for l in langs])}
+<input name="country" value="{e(p["country"])}" placeholder="Country (ISO3, e.g. UKR)" size="18">
+{sel("outlet", p["outlet"], [("", "All outlets")] + [(i, n) for n, i in outlets])}
+{sel("ownership", p["ownership"], [("", "Any owner"), ("independent", "Independent"), ("public", "Public broadcaster"), ("state", "State-controlled"), ("party", "Party or government"), ("unknown", "Unknown")])}
+{sel("kind", p["kind"], [("", "Feeds and Telegram"), ("feeds", "Feeds only"), ("telegram", "Telegram only")])}
+<label class="muted">From <input type="date" name="since" value="{e(p["since"])}"></label>
+<label class="muted">To <input type="date" name="until" value="{e(p["until"])}"></label>
+<label class="muted"><input type="checkbox" name="copies" value="1"{" checked" if p["copies"] else ""}> include wire copies</label>
+{sel("sort", p["sort"], [("newest", "Newest first"), ("oldest", "Oldest first"), ("best", "Best match")]) if sort else ""}"""
+
+
+SEARCH_HELP = ("<b>How to search:</b> <code>chips export</code> both words &middot; <code>\"export controls\"</code> a phrase &middot; "
+               "<code>-Hyundai</code> leave out &middot; <code>sanction*</code> words starting with &middot; "
+               "<code>Gaza OR Rafah</code> either &middot; <code>Taiwan NEAR chips</code> close together (<code>NEAR/5</code> within 5 words). "
+               "Use <i>Match case</i> so <code>AI</code> only finds AI.")
+
+
+def _saved_html(page_kind: str) -> str:
+    e = html.escape
+    rows = [r for r in saved.load()]
+    if not rows:
+        return ('<div class="facet"><h3>Saved</h3><p class="muted" style="font-size:12px">Save a search or comparison '
+                'to come back to it. New articles since you last opened it are counted here.</p></div>')
+    items = []
+    for r in rows:
+        new = ""
+        if r["page"] == "search":
+            ps = {k: v[0] for k, v in parse_qs(r["query"]).items()}
+            try:
+                qq = _query(q=ps.get("q", ""), lang=ps.get("lang", ""), country=ps.get("country", ""),
+                            outlet=ps.get("outlet", ""), ownership=ps.get("ownership", ""), kind=ps.get("kind", ""),
+                            since=max(ps.get("since", ""), r.get("opened_at", "")), until=ps.get("until", ""),
+                            copies=bool(ps.get("copies")), match=ps.get("match", "words"),
+                            case=bool(ps.get("case")), field=ps.get("field", "all"))
+                n = _ro(search.count, qq) or 0
+                new = f'<span class="muted" title="New since you last opened it">{n:,} new</span>' if n else '<span class="muted">-</span>'
+            except Exception:
+                new = ""
+        icon = "&#x1F50D;&#xFE0E;" if r["page"] == "search" else "&#x2248;"
+        items.append(f'<div class="saved"><a href="/saved/{e(r["id"])}"><span>{icon} {e(r["name"])}</span>{new}</a>'
+                     f'<form method="post" action="/saved/{e(r["id"])}/delete" onsubmit="return true">'
+                     f'<button class="x" title="Remove {e(r["name"])}">&times;</button></form></div>')
+    return '<div class="facet"><h3>Saved</h3>' + "".join(items) + "</div>"
+
+
+def _save_form(page_kind: str, query: str, default: str) -> str:
+    e = html.escape
+    if not query:
+        return ""
+    return (f'<form method="post" action="/saved" class="filters" style="gap:6px;margin:6px 0">'
+            f'<input type="hidden" name="page" value="{page_kind}"><input type="hidden" name="query" value="{e(query)}">'
+            f'<input name="name" value="{e(default[:60])}" size="28" placeholder="Name"><button>Save this {"search" if page_kind == "search" else "comparison"}</button></form>')
+
+
+@app.post("/saved")
+async def saved_add(request: Request):
+    form = {k: v[0] for k, v in parse_qs((await request.body()).decode("utf-8", "replace")).items()}
+    page_kind = "compare" if form.get("page") == "compare" else "search"
+    r = saved.add(str(form.get("name") or "Saved search"), page_kind, str(form.get("query") or ""))
+    return RedirectResponse(f"/{page_kind}?{r['query']}&saved=1", status_code=303)
+
+
+@app.post("/saved/{sid}/delete")
+def saved_delete(sid: str, request: Request):
+    saved.remove(sid)
+    back = request.headers.get("referer") or "/search"
+    return RedirectResponse(back if back.startswith("http://127.0.0.1") or back.startswith("http://localhost") else "/search",
+                            status_code=303)
+
+
+@app.get("/saved/{sid}")
+def saved_open(sid: str):
+    r = saved.opened(sid)
+    if not r:
+        return RedirectResponse("/search", status_code=303)
+    return RedirectResponse(f"/{r['page']}?{r['query']}", status_code=303)
+
+
+@app.get("/api/saved")
+def api_saved() -> list[dict]:
+    return saved.load()
+
+
+def _link_params(p: dict) -> str:
+    out = {}
+    for k, v in p.items():
+        if v in ("", None, False, "words", "all") and k in ("match", "field") or v in ("", None, False):
+            continue
+        out[k] = "1" if v is True else v
+    return urlencode(out, doseq=True)
 
 
 @app.get("/search", response_class=HTMLResponse)
 def search_page(q: str = "", lang: str = "", country: str = "", outlet: str = "", ownership: str = "", kind: str = "",
-                since: str = "", until: str = "", copies: bool = False, sort: str = "newest", page: int = 1) -> str:
+                since: str = "", until: str = "", copies: bool = False, sort: str = "newest", match: str = "words",
+                case: bool = False, field: str = "all", page: int = 1, saved_note: str = Query("", alias="saved")) -> str:
     e = html.escape
     per = 50
-    qq = search.Query(q, lang, country.upper(), outlet, ownership, kind, since, until, copies, sort, per,
-                      (max(page, 1) - 1) * per)
+    qq = _query(q, lang, country, outlet, ownership, kind, since, until, copies, sort, match, case, field, per,
+                (max(page, 1) - 1) * per)
     res = _ro(search.run, qq) or {"total": 0, "rows": [], "facets": {}}
     params = {"q": q, "lang": lang, "country": country.upper(), "outlet": outlet, "ownership": ownership, "kind": kind,
-              "since": since, "until": until, "copies": "1" if copies else "", "sort": sort}
+              "since": since, "until": until, "copies": copies, "sort": sort, "match": match, "case": case, "field": field}
 
     def link(**change) -> str:
-        p = {**params, **change}
-        return "/search?" + urlencode({k: v for k, v in p.items() if v not in ("", None)})
+        return "/search?" + _link_params({**params, **change})
 
-    srcs = source_rows()
-    langs = sorted({r["language"] for r in srcs if r["language"]})
-    outlets = sorted({(r["outlet"] or "", r["id"].split(".")[0]) for r in srcs})
-    sel = lambda name, cur, opts: f'<select name="{name}">' + "".join(  # noqa: E731
-        f'<option value="{e(v)}"{" selected" if v == cur else ""}>{e(t)}</option>' for v, t in opts) + "</select>"
     form = f"""<form class="filters" method="get" style="gap:8px">
-<input name="q" value="{e(q)}" placeholder='Words, "a phrase", -leave out, start*' size="34" autofocus>
-{sel("lang", lang, [("", "All languages")] + [(l, l) for l in langs])}
-<input name="country" value="{e(country.upper())}" placeholder="Country (ISO3, e.g. UKR)" size="20">
-{sel("outlet", outlet, [("", "All outlets")] + [(i, n) for n, i in outlets])}
-{sel("ownership", ownership, [("", "Any owner"), ("independent", "Independent"), ("public", "Public broadcaster"), ("state", "State-controlled"), ("party", "Party or government"), ("unknown", "Unknown")])}
-{sel("kind", kind, [("", "Feeds and Telegram"), ("feeds", "Feeds only"), ("telegram", "Telegram only")])}
-<label class="muted">From <input type="date" name="since" value="{e(since)}"></label>
-<label class="muted">To <input type="date" name="until" value="{e(until)}"></label>
-<label class="muted"><input type="checkbox" name="copies" value="1"{" checked" if copies else ""}> include wire copies</label>
-{sel("sort", sort, [("newest", "Newest first"), ("oldest", "Oldest first"), ("best", "Best match")])}
-<button>Search</button> <a href="/search">Clear</a></form>"""
+<input name="q" value="{e(q)}" placeholder='Words, "a phrase", -leave out, start*, a OR b, a NEAR b' size="40" autofocus>
+{_filters_html(params)}
+<button>Search</button> <a href="/search">Clear</a> <a href="/compare?{e(_link_params({**params, "q": "", "t": [q] if q else []}))}">Compare over time</a></form>
+<p class="muted" style="font-size:12px;margin:4px 0">{SEARCH_HELP}</p>"""
     f = res.get("facets") or {}
 
     def facet(title, key, param, label=lambda r: r["k"], value=lambda r: r["k"]):
@@ -393,17 +508,17 @@ def search_page(q: str = "", lang: str = "", country: str = "", outlet: str = ""
             f'<a href="{e(link(**{param: value(r), "page": ""}))}"><span>{e(str(label(r)))}</span><span class="muted">{r["n"]:,}</span></a>'
             for r in rows) + "</div>"
 
-    facets = (facet("Language", "language", "lang") + facet("Owner", "ownership", "ownership")
+    facets = (_saved_html("search") + facet("Language", "language", "lang") + facet("Owner", "ownership", "ownership")
               + facet("Countries named", "country", "country") + facet("Outlet", "outlet", "outlet", value=lambda r: r["id"]))
-    terms = res.get("terms") or []
+    pats = res.get("patterns") or []
     items = "".join(
-        f'<div class="result"><div class="h"><a href="{e(r["url"] or "#")}" target="_blank" rel="noopener">{_mark(r["headline"], terms)}</a>'
+        f'<div class="result"><div class="h"><a href="{e(r["url"] or "#")}" target="_blank" rel="noopener">{_mark(r["headline"], pats)}</a>'
         f'{"<span class=tag>unchecked</span>" if r["unchecked"] else ""}{"<span class=tag>copy</span>" if r["wire_of"] else ""}'
         f'{copy_tag(r)}'
         f'{"<span class=tag>full text kept</span>" if r["keep_full"] else ""}</div>'
         f'<div class="muted">{e(r["outlet"] or "")}<span class="tag own-{e(r["ownership"])}">{e(r["ownership"])}</span>'
         f' &middot; {e(r["language"] or "")} &middot; {e(_ago(r["seen_at"]))} &middot; {e(r["countries"] or "")}</div>'
-        f'<div>{_mark((r["lead"] or "")[:320], terms)}</div></div>' for r in res["rows"])
+        f'<div>{_mark((r["lead"] or "")[:320], pats)}</div></div>' for r in res["rows"])
     total = res.get("total", 0)
     pages = (total + per - 1) // per
     nav = ""
@@ -412,15 +527,83 @@ def search_page(q: str = "", lang: str = "", country: str = "", outlet: str = ""
               f' <span class="muted">Page {page} of {pages}</span> ' + \
               (f'<a class="btn" href="{e(link(page=page + 1))}">Older</a>' if page < pages else "") + "</p>"
     err = f'<p class="s-refused">{e(res["error"])}</p>' if res.get("error") else ""
-    body = f"""{form}{err}
+    note = '<p class="s-ok">Saved. It is listed on the left.</p>' if saved_note else ""
+    body = f"""{form}{err}{note}
 <p><b>{total:,}</b> articles{" (wire copies left out)" if not copies else ""}.
 <span class="muted">Stories and storylines become searchable here once grouping is built.</span></p>
+{_save_form("search", _link_params({k: v for k, v in params.items() if k != "sort" or v != "newest"}), q)}
 <div id="matchdays"></div>
 <div class="cols"><div>{facets}</div><div>{items or '<p class="muted">No articles match.</p>'}{nav}</div></div>"""
     days = f.get("day") or []
     script = ("const md=DATA.day||[];if(md.length>1)chart('matchdays',md.map(r=>r.k),[{name:'Matching articles',values:md.map(r=>r.n)}],"
               "{bars:true,height:150,xfmt:d=>d.slice(5),note:'How often this shows up, day by day.'});")
     return ui.page("Search", "/search", body, data={"day": days}, script=script, sub="Find articles in any language")
+
+
+@app.get("/api/compare")
+def api_compare(t: list[str] = Query([]), lang: str = "", country: str = "", outlet: str = "", ownership: str = "",
+                kind: str = "", since: str = "", until: str = "", copies: bool = False, match: str = "words",
+                case: bool = False, field: str = "all", per: str = "day") -> dict:
+    base = _query("", lang, country, outlet, ownership, kind, since, until, copies, "newest", match, case, field)
+    return _ro(search.compare, t, base, per) or {"periods": [], "series": [], "all": []}
+
+
+COMPARE_JS = r"""
+const C=DATA;const per=C.per;
+function draw(){
+  const share=document.getElementById('share').checked;
+  const s=C.series.map((x,i)=>({name:x.term,values:share?x.per1000:x.values,color:PAL[i%PAL.length]}));
+  if(!C.periods.length){return;}
+  chart('cmp',C.periods,s,{height:300,unit:share?' per 1,000':'',xfmt:p=>per==='week'?p.replace('-W',' wk '):p.slice(5),
+    note:share?'Articles matching each search, per 1,000 articles collected that '+per+' with the same filters. This evens out busy and quiet collecting days.':'Articles matching each search each '+per+'.'});
+  chart('base',C.periods,[{name:'All articles (same filters)',values:C.all,color:'#9aa0ad'}],{bars:true,height:120,xfmt:p=>per==='week'?p.replace('-W',' wk '):p.slice(5),note:'Everything collected with these filters, for scale.'});
+}
+document.getElementById('share').addEventListener('change',()=>{document.getElementById('cmp').innerHTML='';document.getElementById('base').innerHTML='';draw();});
+draw();
+"""
+
+
+@app.get("/compare", response_class=HTMLResponse)
+def compare_page(t: list[str] = Query([]), lang: str = "", country: str = "", outlet: str = "", ownership: str = "",
+                 kind: str = "", since: str = "", until: str = "", copies: bool = False, match: str = "words",
+                 case: bool = False, field: str = "all", per: str = "day", saved_note: str = Query("", alias="saved")) -> str:
+    e = html.escape
+    per = "week" if per == "week" else "day"
+    terms = [x for x in t if x.strip()][:6]
+    params = {"lang": lang, "country": country.upper(), "outlet": outlet, "ownership": ownership, "kind": kind,
+              "since": since, "until": until, "copies": copies, "match": match, "case": case, "field": field, "sort": "newest"}
+    res = api_compare(terms, lang, country, outlet, ownership, kind, since, until, copies, match, case, field, per) if terms \
+        else {"periods": [], "series": [], "all": []}
+    boxes = "".join(
+        f'<input name="t" value="{e(terms[i] if i < len(terms) else "")}" placeholder="Search {i + 1}" size="22" '
+        f'style="border-left:5px solid var(--c{i})">' for i in range(6))
+    form = f"""<form class="filters" method="get" style="gap:8px">{boxes}
+<select name="per"><option value="day"{" selected" if per == "day" else ""}>By day</option><option value="week"{" selected" if per == "week" else ""}>By week</option></select>
+{_filters_html(params, sort=False)}
+<button>Compare</button> <a href="/compare">Clear</a></form>
+<p class="muted" style="font-size:12px;margin:4px 0">Each box is a full search, so phrases, OR, -words and NEAR all work. {SEARCH_HELP}</p>"""
+    rows = "".join(
+        f'<tr><td><i style="display:inline-block;width:10px;height:10px;background:var(--c{i})"></i> '
+        f'<a href="/search?{e(_link_params({**params, "q": s["term"]}))}">{e(s["term"])}</a></td>'
+        f'<td class="num">{s["total"]:,}</td>'
+        f'<td class="num">{(1000 * s["total"] / max(sum(res["all"]), 1)):.1f}</td>'
+        f'<td class="num">{max(s["values"] or [0]):,}</td>'
+        f'<td>{e(res["periods"][s["values"].index(max(s["values"]))] if s["values"] and max(s["values"]) else "")}</td></tr>'
+        for i, s in enumerate(res["series"]))
+    table = (f'<table><tr><th>Search</th><th>Articles</th><th>Per 1,000</th><th>Busiest {per}</th><th>When</th></tr>{rows}</table>'
+             if rows else "")
+    errs = "".join(f'<p class="s-refused">{e(x)}</p>' for x in res.get("errors", []))
+    note = '<p class="s-ok">Saved. It is listed on the Search page and below.</p>' if saved_note else ""
+    query = _link_params({**params, "t": terms, "per": per if per != "day" else "", "sort": ""}) if terms else ""
+    name = " vs ".join(terms)
+    empty = '<p class="muted">Type two or more searches above to compare how often they show up over time.</p>' if not terms else ""
+    body = f"""{form}{errs}{note}{empty}
+<p><label><input type="checkbox" id="share" checked> Show per 1,000 articles collected (fairer while collecting grows)</label></p>
+<div id="cmp"></div>{table}<div id="base"></div>
+{_save_form("compare", query, name)}
+<div style="max-width:420px">{_saved_html("compare")}</div>"""
+    data = {**res, "per": per}
+    return ui.page("Compare", "/compare", body, data=data, script=COMPARE_JS, sub="How often searches show up over time")
 
 
 def main() -> None:

@@ -8,7 +8,7 @@ from newsdesk.api import app
 
 client = TestClient(app)
 
-HEADLINES = [("en", "Ukraine and Russia hold talks in Geneva"), ("en", "China trade surplus grows as tariffs bite"),
+HEADLINES = [("en", "Ukraine and Russia hold talks in Geneva"), ("en", "Hyundai said AI chips plan grows"), ("en", "Ai Weiwei opens show"), ("en", "China trade surplus grows as tariffs bite"),
              ("en", "Floods hit Pakistan; thousands displaced"), ("ru", "Переговоры России и Украины в Женеве"),
              ("zh", "中国与美国的贸易谈判"), ("ar", "إيران تعلن عن اتفاق جديد"), ("en", "New Zealand dollar falls on rate cut")]
 
@@ -75,7 +75,8 @@ def test_search_words_filters_and_facets():
 
 def test_pages_render():
     fill()
-    for path in ("/", "/stats?days=7", "/pipeline", "/search?q=geneva&lang=en", "/search?country=UKR&page=2"):
+    for path in ("/", "/stats?days=7", "/pipeline", "/search?q=geneva&lang=en", "/search?country=UKR&page=2",
+                 "/search?q=AI&case=1&match=inside&field=headline", "/compare?t=AI&t=Geneva&per=week", "/compare"):
         r = client.get(path)
         assert r.status_code == 200, path
         assert "Newsdesk" in r.text
@@ -87,3 +88,49 @@ def test_pages_render():
 def test_pages_work_before_any_data():
     for path in ("/stats", "/pipeline", "/search?q=x"):
         assert client.get(path).status_code == 200
+
+
+def test_search_match_case_and_highlight():
+    from newsdesk.api import _mark
+    fill()
+    with db.opened(readonly=True) as con:
+        any_case = search.run(con, search.Query(q="AI"))
+        exact = search.run(con, search.Query(q="AI", case=True))
+        inside = search.run(con, search.Query(q="ai", match="inside"))
+        near = search.run(con, search.Query(q="Hyundai NEAR/3 chips"))
+        head = search.run(con, search.Query(q="detail", where="headline"))
+    heads = {x["headline"].rsplit(" ", 1)[0] for x in any_case["rows"]}
+    assert heads == {"Hyundai said AI chips plan grows", "Ai Weiwei opens show"}
+    assert {x["headline"].rsplit(" ", 1)[0] for x in exact["rows"]} == {"Hyundai said AI chips plan grows"}
+    assert inside["total"] >= exact["total"] and near["total"] > 0 and head["total"] == 0
+    marked = _mark("Hyundai said AI", exact["patterns"])
+    assert marked == "Hyundai said <mark>AI</mark>"
+    assert _mark("Hyundai said AI", [search.term_pattern("ai", "inside")]).count("<mark>") == 3
+    assert search.term_pattern("sanction*") == r"(?i)(?<!\w)sanction"
+
+
+def test_compare_terms_over_time():
+    fill()
+    with db.opened(readonly=True) as con:
+        c = search.compare(con, ["Geneva", "tariffs", ""], search.Query())
+    assert [s["term"] for s in c["series"]] == ["Geneva", "tariffs"]
+    assert len(c["periods"]) == len(c["all"]) == len(c["series"][0]["values"])
+    assert all(v is None or 0 <= v <= 1000 for v in c["series"][0]["per1000"])
+    assert sum(c["series"][0]["values"]) == c["series"][0]["total"] > 0
+
+
+def test_saved_searches():
+    fill()
+    r = client.post("/saved", data={"page": "search", "query": "q=Geneva&lang=en", "name": "Geneva talks"},
+                    follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"].startswith("/search?q=Geneva")
+    page = client.get("/search").text
+    assert "Geneva talks" in page
+    from newsdesk import saved
+    sid = saved.load()[0]["id"]
+    r = client.get(f"/saved/{sid}", follow_redirects=False)
+    assert r.headers["location"] == "/search?q=Geneva&lang=en"
+    client.post("/saved", data={"page": "compare", "query": "t=AI&t=chips", "name": "AI vs chips"})
+    assert len(saved.load()) == 2
+    client.post(f"/saved/{sid}/delete")
+    assert [x["name"] for x in saved.load()] == ["AI vs chips"]
