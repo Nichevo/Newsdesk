@@ -312,7 +312,30 @@ CREATE TABLE pipeline_log (
 );
 """
 
-MIGRATIONS: list[str] = [SCHEMA_V1, SCHEMA_V2]
+SCHEMA_V3 = """
+CREATE TABLE gdelt_daily (       -- GDELT events per country, day and class (see gdelt.py)
+  day TEXT NOT NULL,
+  country TEXT NOT NULL,         -- CAMEO actor country (ISO3 for countries)
+  quad INTEGER NOT NULL,         -- 1 talk-cooperation, 2 help-deals, 3 talk-conflict, 4 force-conflict
+  events INTEGER NOT NULL,
+  articles INTEGER NOT NULL,
+  goldstein REAL,                -- sum of the Goldstein scale
+  tone REAL,                     -- article-weighted average tone
+  protest INTEGER NOT NULL DEFAULT 0,
+  violent INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (day, country, quad)
+) WITHOUT ROWID;
+CREATE INDEX gdelt_daily_country ON gdelt_daily(country, day);
+CREATE TABLE gdelt_days (        -- which daily files are loaded
+  day TEXT PRIMARY KEY,
+  status TEXT NOT NULL,          -- done, none (no file at the source)
+  rows INTEGER,
+  fetched_at TEXT,
+  source TEXT
+);
+"""
+
+MIGRATIONS: list[str] = [SCHEMA_V1, SCHEMA_V2, SCHEMA_V3]
 
 
 def db_path() -> Path:

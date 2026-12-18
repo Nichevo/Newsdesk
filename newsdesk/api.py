@@ -17,7 +17,7 @@ from datetime import datetime, timedelta, timezone
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
-from newsdesk import __version__, config, db, geo, measure, pipeline, saved, search, stats, summary, ui, worker
+from newsdesk import __version__, config, db, gdelt, geo, measure, pipeline, saved, search, stats, summary, ui, worker
 
 app = FastAPI(title="Newsdesk", version=__version__)
 
@@ -724,6 +724,62 @@ but we have no outlet of its own, so its view only reaches us second hand. {data
 <div id="cpanel" class="cpanel"></div></div>"""
     script = f"const WORLD={geo.world()};" + MAP_JS
     return ui.page("Map", "/map", body, data=data, script=script, sub="Where our news comes from, and what it talks about")
+
+
+def _history(con, country: str, per: str) -> dict:
+    return {"progress": gdelt.progress(con, config.load_settings().get("gdelt_from", "2015-01-01")),
+            "series": gdelt.country_series(con, country, per) if country else None,
+            "unusual": gdelt.unusual(con),
+            "names": {r["id"][8:]: r["name"] for r in con.execute("SELECT id, name FROM entities WHERE kind='country'")}}
+
+
+@app.get("/api/history")
+def api_history(country: str = "", per: str = "week") -> dict:
+    return _ro(_history, country.upper(), "month" if per == "month" else "week") or {}
+
+
+HISTORY_JS = r"""
+const H=DATA, S=H.series, nm=c=>H.names[c]||c;
+const P=H.progress;
+document.getElementById('prog').innerHTML = P.days_done
+  ? `<b>${P.days_done.toLocaleString()}</b> of ${P.days_total.toLocaleString()} days loaded (${Math.round(100*P.days_done/Math.max(1,P.days_total))}%), from ${P.first} to ${P.last}. The rest loads in quiet hours and idle time, newest first.`
+  : 'Nothing loaded yet. The history loads in quiet hours (1-6 am) and when the PC is idle, newest days first, about 100 days an hour.';
+if(S&&S.periods.length){
+  const x=S.periods, f=d=>d.slice(0,7);
+  chart('conflict',x,[{name:'Force, conflict',values:S.quads[4],color:'#c4361d'},{name:'Talk, conflict',values:S.quads[3],color:'#e8730c'},
+    {name:'Help, deals',values:S.quads[2],color:'#1d7a35'},{name:'Talk, cooperation',values:S.quads[1],color:'#3f7ad6'}],
+    {height:260,xfmt:f,note:'Events GDELT found in the news involving this country, by kind. "Force" is fighting, attacks, arrests, sanctions enforced.'});
+  chart('violent',x,[{name:'Violence (assault, fight, mass violence)',values:S.violent,color:'#7a0f0f'},{name:'Protests',values:S.protest,color:'#7a3fc4'}],{height:200,xfmt:f});
+  chart('arts',x,[{name:'Articles',values:S.articles,color:'#1d2bd8'}],{bars:true,height:160,xfmt:f,note:'How much was written: articles mentioning these events.'});
+  chart('tone',x,[{name:'Average tone',values:S.tone,color:'#575a66'}],{height:160,xfmt:f,note:'Below zero is negative coverage.'});
+}
+const U=H.unusual||[];
+document.getElementById('unusual').innerHTML = U.length ? '<table><tr><th>Country</th><th class="num">Force events, last 7 days</th><th class="num">Usual week</th><th class="num">x usual</th><th class="num">All events</th><th class="num">x usual</th></tr>'+
+  U.map(r=>`<tr><td><a href="/history?country=${r.country}">${nm(r.country)}</a></td><td class="num">${r.force.toLocaleString()}</td><td class="num">${r.force_usual.toLocaleString()}</td><td class="num"><b>${r.force_ratio??''}</b></td><td class="num">${r.events.toLocaleString()}</td><td class="num">${r.ratio??''}</td></tr>`).join('')+'</table>'
+  : '<p class="muted">Needs at least 8 weeks of history loaded.</p>';
+"""
+
+
+@app.get("/history", response_class=HTMLResponse)
+def history_page(country: str = "", per: str = "week") -> str:
+    e = html.escape
+    country = country.upper()[:3]
+    per = "month" if per == "month" else "week"
+    data = api_history(country, per)
+    names = data.get("names") or {}
+    opts = "".join(f'<option value="{e(k)}"{" selected" if k == country else ""}>{e(v)}</option>'
+                   for k, v in sorted(names.items(), key=lambda kv: kv[1]))
+    title = f"<h2>{e(names.get(country, country))}</h2>" if country else ""
+    body = f"""<form class="filters" method="get" style="gap:8px"><select name="country" onchange="this.form.submit()">
+<option value="">Pick a country</option>{opts}</select>
+<select name="per" onchange="this.form.submit()"><option value="week"{" selected" if per == "week" else ""}>By week</option>
+<option value="month"{" selected" if per == "month" else ""}>By month</option></select></form>
+<p class="muted" id="prog"></p>
+{title}<div id="conflict"></div><div id="violent"></div><div id="arts"></div><div id="tone"></div>
+<h2>Unusual this week</h2><p class="muted">Countries with more "force" events in the last 7 days than their usual week over the past year (GDELT).</p>
+<div id="unusual"></div>
+<p class="muted" style="font-size:12px">Source: GDELT 1.0 daily event files (gdeltproject.org), counts only. GDELT codes events automatically from news, so single days can be noisy; the long run is what matters.</p>"""
+    return ui.page("History", "/history", body, data=data, script=HISTORY_JS, sub="How much news each country made, back to 2015")
 
 
 def main() -> None:
