@@ -13,12 +13,12 @@ cd /d "%~f2"
 call scripts\find-conda.bat || goto :fail
 call "%CONDA_BAT%" activate newsdesk || (echo Run setup.bat first. & goto :fail)
 set "ND_WAS_RUNNING="
-tasklist /fi "imagename eq newsdesk-worker.exe" 2>nul | find /i "newsdesk-worker.exe" >nul && set "ND_WAS_RUNNING=1"
-tasklist /fi "imagename eq newsdesk-api.exe" 2>nul | find /i "newsdesk-api.exe" >nul && set "ND_WAS_RUNNING=1"
+"%SystemRoot%\System32\tasklist.exe" /fi "imagename eq newsdesk-worker.exe" 2>nul | "%SystemRoot%\System32\find.exe" /i "newsdesk-worker.exe" >nul && set "ND_WAS_RUNNING=1"
+"%SystemRoot%\System32\tasklist.exe" /fi "imagename eq newsdesk-api.exe" 2>nul | "%SystemRoot%\System32\find.exe" /i "newsdesk-api.exe" >nul && set "ND_WAS_RUNNING=1"
 if defined ND_WAS_RUNNING (
   echo Stopping Newsdesk for the update...
-  taskkill /f /im newsdesk-worker.exe >nul 2>&1
-  taskkill /f /im newsdesk-api.exe >nul 2>&1
+  "%SystemRoot%\System32\taskkill.exe" /f /im newsdesk-worker.exe >nul 2>&1
+  "%SystemRoot%\System32\taskkill.exe" /f /im newsdesk-api.exe >nul 2>&1
   "%SystemRoot%\System32\timeout.exe" /t 2 /nobreak >nul
 )
 if not exist ".git" goto :nogit
