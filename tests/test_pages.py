@@ -134,3 +134,18 @@ def test_saved_searches():
     assert len(saved.load()) == 2
     client.post(f"/saved/{sid}/delete")
     assert [x["name"] for x in saved.load()] == ["AI vs chips"]
+
+
+def test_coverage_map():
+    from newsdesk import geo
+    fill()
+    with db.opened(readonly=True) as con:
+        c = geo.coverage(con, 30)
+    assert c["about"]["UKR"] > 0 and c["from"]["USA"]["articles"] > 0
+    assert sum(n for s, a, n in c["flows"] if a == "UKR") == c["about"]["UKR"]
+    assert any(o["country"] == "CHN" for o in c["outlets"])
+    w = geo.world_json()
+    assert len(w) > 200 and {"NZL", "CHN", "USA"} <= {f["id"] for f in w}
+    r = client.get("/map?mode=gap&c=RUS")
+    assert r.status_code == 200 and "Coverage gap" in r.text
+    assert client.get("/api/coverage?days=7").json()["days"] == 7

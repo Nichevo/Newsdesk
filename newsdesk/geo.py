@@ -1,0 +1,70 @@
+"""Coverage map: where our news comes from, and which countries it talks about.
+
+"From" is the country an outlet is based in (outlets.country; international outlets such as
+UN News have none and count as INT). "About" is a country named in an article (the fast path
+tags these). Wire copies are left out, so one agency story counts once.
+
+The world outlines (data/world.json) are Natural Earth 1:50m admin 0 countries (public domain),
+simplified to about 0.15 degrees.
+"""
+
+from __future__ import annotations
+
+import json
+from datetime import datetime, timedelta, timezone
+from functools import lru_cache
+from pathlib import Path
+
+
+@lru_cache(maxsize=1)
+def world() -> str:
+    return (Path(__file__).parent / "data" / "world.json").read_text(encoding="utf-8")
+
+
+def _filters(lang: str, ownership: str, args: list) -> str:
+    w = ""
+    if lang:
+        w += " AND a.language=?"
+        args.append(lang)
+    if ownership:
+        w += " AND COALESCE(o.ownership,'unknown')=?"
+        args.append(ownership)
+    return w
+
+
+def coverage(con, days: int = 30, lang: str = "", ownership: str = "") -> dict:
+    since = (datetime.now(timezone.utc) - timedelta(days=days)).date().isoformat()
+    args: list = [since]
+    w = _filters(lang, ownership, args)
+    base = ("FROM articles a JOIN sources s ON s.id=a.source_id LEFT JOIN outlets o ON o.id=s.outlet_id "
+            f"WHERE a.seen_at>=? AND a.wire_of IS NULL{w}")
+    from_rows = con.execute(
+        f"SELECT COALESCE(o.country,'INT') c, COUNT(*) n, COUNT(DISTINCT s.outlet_id) outlets, "
+        f"COUNT(DISTINCT a.language) langs {base} GROUP BY c", args).fetchall()
+    flows = con.execute(
+        f"SELECT COALESCE(o.country,'INT') src, substr(m.entity_id,9) about, COUNT(*) n "
+        f"FROM mentions m JOIN articles a ON a.id=m.article_id JOIN sources s ON s.id=a.source_id "
+        f"LEFT JOIN outlets o ON o.id=s.outlet_id WHERE m.entity_id LIKE 'country:%' AND a.seen_at>=? "
+        f"AND a.wire_of IS NULL{w} GROUP BY src, about", args).fetchall()
+    about: dict[str, int] = {}
+    for r in flows:
+        about[r["about"]] = about.get(r["about"], 0) + r["n"]
+    total = con.execute(f"SELECT COUNT(*) {base}", args).fetchone()[0]
+    outlets = [dict(r) for r in con.execute(
+        "SELECT o.id, o.name, COALESCE(o.country,'INT') country, o.ownership, o.languages, "
+        "(SELECT COUNT(*) FROM articles a JOIN sources s ON s.id=a.source_id WHERE s.outlet_id=o.id AND a.seen_at>=? "
+        " AND a.wire_of IS NULL) n, "
+        "(SELECT COUNT(*) FROM sources s WHERE s.outlet_id=o.id AND s.on_=1) feeds_on FROM outlets o ORDER BY n DESC",
+        (since,))]
+    names = {r["id"][8:]: r["name"] for r in con.execute("SELECT id, name FROM entities WHERE kind='country'")}
+    return {
+        "days": days, "total": total,
+        "from": {r["c"]: {"articles": r["n"], "outlets": r["outlets"], "langs": r["langs"]} for r in from_rows},
+        "about": about,
+        "flows": [[r["src"], r["about"], r["n"]] for r in flows],
+        "outlets": outlets, "names": names,
+    }
+
+
+def world_json() -> dict:
+    return json.loads(world())
