@@ -300,7 +300,19 @@ CREATE TABLE reports (
 );
 """
 
-MIGRATIONS: list[str] = [SCHEMA_V1]
+SCHEMA_V2 = """
+ALTER TABLE articles ADD COLUMN cleaned_at TEXT;   -- when the fast path finished it
+CREATE TABLE pipeline_log (
+  at TEXT NOT NULL,              -- hour the counts were taken
+  stage TEXT NOT NULL,
+  done INTEGER NOT NULL,
+  waiting INTEGER NOT NULL,
+  oldest_wait_min REAL,          -- minutes the oldest waiting item has waited
+  PRIMARY KEY (at, stage)
+);
+"""
+
+MIGRATIONS: list[str] = [SCHEMA_V1, SCHEMA_V2]
 
 
 def db_path() -> Path:

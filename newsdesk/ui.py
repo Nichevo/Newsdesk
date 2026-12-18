@@ -1,0 +1,117 @@
+"""Shared look for the Desk pages: the frame with the menu, the styles and a small chart kit.
+
+The charts are drawn in the browser as SVG by CHART_JS (no outside libraries, so pages work
+offline). Every chart shows its values on hover; bars carry their numbers.
+"""
+
+from __future__ import annotations
+
+import html
+import json
+
+PAGES = [("/", "Desk"), ("/stats", "Stats"), ("/pipeline", "Pipeline"), ("/search", "Search")]
+
+STYLE = """
+*{box-sizing:border-box}
+body{margin:0;font:15px/1.45 system-ui,sans-serif;color:#121318;background:#fff}
+header{background:#1d2bd8;color:#fff;padding:12px 24px;display:flex;gap:28px;align-items:center;flex-wrap:wrap}
+header h1{margin:0;font-size:24px}nav a{color:#fff;opacity:.8;margin-right:18px;font-weight:600;text-decoration:none}
+nav a.on{opacity:1;border-bottom:2px solid #fff}header .sub{opacity:.85;font-size:13px}
+main{max-width:1240px;margin:0 auto;padding:12px 24px 48px}h2{margin:30px 0 4px;font-size:19px}
+h2+p.muted{margin-top:0}
+table{border-collapse:collapse;width:100%;font-size:13.5px}td,th{text-align:left;padding:5px 8px;border-bottom:1px solid #dcdee6;vertical-align:top}
+th{color:#575a66;font-weight:600}td.n,th.n{text-align:right;font-variant-numeric:tabular-nums}
+.muted{color:#575a66;font-size:13px}.tiles{display:flex;gap:12px;flex-wrap:wrap;margin:8px 0}
+.tile{border:1px solid #dcdee6;border-radius:8px;padding:10px 14px;min-width:150px}.tile b{display:block;font-size:22px}
+.s-ok{color:#1d7a35}.s-quiet,.s-failing{color:#b25e00}.s-refused{color:#c4361d}.s-off,.s-never{color:#8a8d99}
+.tag{font-size:11.5px;border:1px solid #dcdee6;border-radius:4px;padding:0 5px;margin-left:4px;color:#575a66;white-space:nowrap}
+.own-state,.own-party{border-color:#c4361d;color:#c4361d}.own-public{border-color:#1d2bd8;color:#1d2bd8}
+.own-independent{border-color:#1d7a35;color:#1d7a35}
+button,.btn{font:600 13px system-ui;padding:6px 12px;border-radius:6px;border:1px solid #1d2bd8;background:#fff;color:#1d2bd8;cursor:pointer;text-decoration:none;display:inline-block}
+.btn.on{background:#1d2bd8;color:#fff}
+form.filters{display:flex;gap:8px;align-items:center;margin:6px 0;flex-wrap:wrap}select,input{font:14px system-ui;padding:5px 7px;border:1px solid #c5c8d3;border-radius:6px}
+a{color:#1d2bd8;text-decoration:none}a:hover{text-decoration:underline}
+details summary{cursor:pointer;color:#1d2bd8;font-weight:600;margin:6px 0}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:24px}.grid4{display:grid;grid-template-columns:repeat(4,1fr);gap:14px}
+@media(max-width:900px){.grid2,.grid4{grid-template-columns:1fr}}
+.chart{position:relative;width:100%}.chart svg{display:block;width:100%;height:auto;overflow:visible}
+.tip{position:absolute;pointer-events:none;background:#fff;border:1px solid #c5c8d3;border-radius:6px;padding:6px 9px;font-size:12.5px;box-shadow:0 2px 6px rgba(0,0,0,.08);white-space:nowrap;z-index:5}
+.legend{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:12.5px;color:#575a66;margin:4px 0}
+.legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px;vertical-align:-1px}
+.hbar{display:grid;grid-template-columns:150px 1fr 70px;gap:8px;align-items:center;font-size:13.5px;margin:3px 0}
+.hbar .bar{height:16px;background:#1d2bd8;border-radius:3px;min-width:2px}.hbar .v{text-align:right;font-variant-numeric:tabular-nums}
+.stage{border:1px solid #dcdee6;border-radius:8px;padding:10px 12px}.stage.off{border-style:dashed;background:#fafafc}
+.stage b{font-size:15px}.stage .big{font-size:22px;font-weight:700}
+.flow{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}@media(max-width:900px){.flow{grid-template-columns:1fr 1fr}}
+.stage .num{display:inline-block;width:20px;height:20px;border-radius:10px;background:#1d2bd8;color:#fff;font-size:12px;text-align:center;line-height:20px;margin-right:6px}
+.stage.off .num{background:#9aa0ad}
+mark{background:#fde7a6;padding:0 1px}.result{padding:9px 0;border-bottom:1px solid #eceef3}.result .h{font-weight:600}
+.cols{display:grid;grid-template-columns:240px 1fr;gap:24px}@media(max-width:900px){.cols{grid-template-columns:1fr}}
+.facet h3{font-size:13px;color:#575a66;margin:14px 0 4px;text-transform:uppercase;letter-spacing:.03em}
+.facet a{display:flex;justify-content:space-between;font-size:13.5px;padding:1px 0}
+.note{background:#f4f5f9;border-radius:6px;padding:8px 12px;font-size:13.5px;color:#3c3f4a}
+"""
+
+CHART_JS = r"""
+const PAL=['#1d2bd8','#e8730c','#1d7a35','#c4361d','#7a3fc4','#0a8f8f','#b3197a','#6b6e7a','#c99a06','#3f7ad6','#8a5a2b','#2fa36b','#d4436f','#5c5fd6','#9aa0ad','#333'];
+const OWNC={independent:'#1d7a35',public:'#1d2bd8',state:'#c4361d',party:'#7a1010',unknown:'#9aa0ad'};
+const fmt=v=>v==null?'–':(Math.abs(v)>=1000?Math.round(v).toLocaleString():(Math.round(v*10)/10).toLocaleString());
+function el(tag,attrs,text){const e=document.createElementNS('http://www.w3.org/2000/svg',tag);for(const k in attrs)e.setAttribute(k,attrs[k]);if(text!=null)e.textContent=text;return e;}
+function niceMax(v){if(v<=0)return 1;const p=Math.pow(10,Math.floor(Math.log10(v)));for(const m of[1,2,2.5,5,10])if(m*p>=v)return m*p;return 10*p;}
+function legend(host,series){const d=document.createElement('div');d.className='legend';series.forEach(s=>{const i=document.createElement('span');const b=document.createElement('i');b.style.background=s.color;i.appendChild(b);i.appendChild(document.createTextNode(s.name));d.appendChild(i);});host.appendChild(d);}
+// x: labels; series: [{name, values, color}]; opts: {bars, stacked, height, unit, note}
+function chart(host,x,series,opts={}){
+  if(typeof host==='string')host=document.getElementById(host);host.innerHTML='';
+  if(!x.length){host.innerHTML='<p class="muted">Nothing yet: this fills in as Newsdesk runs.</p>';return;}
+  series.forEach((s,i)=>s.color=s.color||PAL[i%PAL.length]);
+  if(series.length>1&&!opts.noLegend)legend(host,series);
+  const W=Math.max(320,Math.round(host.clientWidth||760)),H=opts.height||220,L=48,R=12,T=10,B=26,iw=W-L-R,ih=H-T-B;
+  let max=0;x.forEach((_,i)=>{if(opts.stacked){let t=0;series.forEach(s=>t+=(s.values[i]||0));max=Math.max(max,t);}else series.forEach(s=>max=Math.max(max,s.values[i]||0));});
+  max=niceMax(max);const wrap=document.createElement('div');wrap.className='chart';host.appendChild(wrap);
+  const svg=el('svg',{viewBox:`0 0 ${W} ${H}`});wrap.appendChild(svg);
+  for(let k=0;k<=4;k++){const y=T+ih-ih*k/4;svg.appendChild(el('line',{x1:L,x2:W-R,y1:y,y2:y,stroke:'#e6e8ee'}));svg.appendChild(el('text',{x:L-6,y:y+4,'text-anchor':'end','font-size':11,fill:'#575a66'},fmt(max*k/4)));}
+  const n=x.length,bw=iw/n,X=i=>L+bw*i+bw/2,Y=v=>T+ih-ih*(v/max);
+  const every=Math.max(1,Math.ceil(n/Math.max(3,Math.floor(W/80))));
+  x.forEach((lab,i)=>{if(i%every===0||i===n-1)svg.appendChild(el('text',{x:X(i),y:H-8,'text-anchor':'middle','font-size':11,fill:'#575a66'},opts.xfmt?opts.xfmt(lab):lab));});
+  if(opts.bars){x.forEach((_,i)=>{let base=0;series.forEach((s,j)=>{const v=s.values[i]||0;if(!v)return;const w=opts.stacked?bw*0.75:bw*0.75/series.length;const x0=opts.stacked?X(i)-w/2:X(i)-bw*0.375+w*j;const y0=opts.stacked?Y(base+v):Y(v);const h=opts.stacked?Y(base)-Y(base+v):Y(0)-Y(v);svg.appendChild(el('rect',{x:x0,y:y0,width:Math.max(w,1),height:Math.max(h,0.5),fill:s.color}));if(opts.stacked)base+=v;});});}
+  else{series.forEach(s=>{let d='';s.values.forEach((v,i)=>{if(v==null)return;d+=(d?'L':'M')+X(i).toFixed(1)+' '+Y(v).toFixed(1);});svg.appendChild(el('path',{d,fill:'none',stroke:s.color,'stroke-width':s.width||2,'stroke-dasharray':s.dash||''}));if(n<=40)s.values.forEach((v,i)=>{if(v!=null)svg.appendChild(el('circle',{cx:X(i),cy:Y(v),r:2.5,fill:s.color}));});});}
+  if(opts.mark!=null){const i=x.indexOf(opts.mark);if(i>=0){svg.appendChild(el('line',{x1:X(i),x2:X(i),y1:T,y2:T+ih,stroke:'#c99a06','stroke-dasharray':'4 3'}));svg.appendChild(el('text',{x:X(i)+4,y:T+11,'font-size':11,fill:'#8a6a00'},opts.markLabel||''));}}
+  const tip=document.createElement('div');tip.className='tip';tip.style.display='none';wrap.appendChild(tip);
+  const hl=el('line',{y1:T,y2:T+ih,stroke:'#9aa0ad',visibility:'hidden'});svg.appendChild(hl);
+  svg.addEventListener('mousemove',ev=>{const r=svg.getBoundingClientRect();const px=(ev.clientX-r.left)*W/r.width;const i=Math.min(n-1,Math.max(0,Math.floor((px-L)/bw)));
+    hl.setAttribute('x1',X(i));hl.setAttribute('x2',X(i));hl.setAttribute('visibility','visible');
+    let rows=series.filter(s=>s.values[i]!=null&&(s.values[i]||!opts.stacked)).map(s=>`<div><i style="display:inline-block;width:9px;height:9px;background:${s.color};margin-right:5px"></i>${s.name}: <b>${fmt(s.values[i])}</b>${opts.unit||''}</div>`);
+    if(opts.stacked){let t=0;series.forEach(s=>t+=(s.values[i]||0));rows.push(`<div>Total: <b>${fmt(t)}</b></div>`);}
+    tip.innerHTML=`<div><b>${opts.xfmt?opts.xfmt(x[i]):x[i]}</b></div>`+rows.slice(0,18).join('');tip.style.display='block';
+    const left=(X(i)/W)*r.width;tip.style.left=(left>r.width*0.6?left-tip.offsetWidth-10:left+10)+'px';tip.style.top='8px';});
+  svg.addEventListener('mouseleave',()=>{tip.style.display='none';hl.setAttribute('visibility','hidden');});
+  if(opts.note){const p=document.createElement('p');p.className='muted';p.textContent=opts.note;host.appendChild(p);}
+}
+// rows: [{label, value, sub, href, color}]
+function hbars(host,rows,opts={}){if(typeof host==='string')host=document.getElementById(host);host.innerHTML='';
+  if(!rows.length){host.innerHTML='<p class="muted">Nothing yet.</p>';return;}const max=Math.max(...rows.map(r=>r.value))||1;
+  rows.forEach(r=>{const d=document.createElement('div');d.className='hbar';const a=document.createElement(r.href?'a':'span');if(r.href)a.href=r.href;a.textContent=r.label;
+    const bw=document.createElement('div');const b=document.createElement('div');b.className='bar';b.style.width=(100*r.value/max)+'%';if(r.color)b.style.background=r.color;bw.appendChild(b);
+    if(r.sub){const s=document.createElement('div');s.className='muted';s.style.fontSize='11.5px';s.textContent=r.sub;bw.appendChild(s);}
+    const v=document.createElement('span');v.className='v';v.textContent=fmt(r.value);d.append(a,bw,v);host.appendChild(d);});}
+function spark(values,color){const W=120,H=24,max=Math.max(1,...values);const pts=values.map((v,i)=>`${(i*(W-2)/Math.max(1,values.length-1)+1).toFixed(1)},${(H-2-(H-4)*v/max).toFixed(1)}`).join(' ');
+  return `<svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}"><polyline points="${pts}" fill="none" stroke="${color||'#1d2bd8'}" stroke-width="1.5"/></svg>`;}
+function series(days,obj){return days.map(d=>obj&&obj[d]!=null?obj[d]:0);}
+"""
+
+
+def page(title: str, active: str, body: str, data: dict | None = None, script: str = "", sub: str = "") -> str:
+    e = html.escape
+    nav = "".join(f'<a href="{href}" class="{"on" if href == active else ""}">{e(name)}</a>' for href, name in PAGES)
+    safe = json.dumps(data, ensure_ascii=False).replace("</", "<\\/") if data is not None else ""
+    data_js = f"const DATA={safe};" if data is not None else ""
+    return f"""<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>{e(title)} - Newsdesk</title><style>{STYLE}</style></head><body>
+<header><h1>Newsdesk</h1><nav>{nav}</nav><span class="sub">{e(sub)}</span></header><main>{body}</main>
+<script>{CHART_JS}{data_js}{script}</script></body></html>"""
+
+
+def range_picker(path: str, days: int, extra: str = "") -> str:
+    opts = [(1, "Day"), (7, "Week"), (30, "30 days"), (90, "90 days"), (365, "Year")]
+    return '<div class="filters" style="display:flex;gap:6px;margin:10px 0">' + "".join(
+        f'<a class="btn{" on" if d == days else ""}" href="{path}?days={d}{extra}">{label}</a>' for d, label in opts) + "</div>"
