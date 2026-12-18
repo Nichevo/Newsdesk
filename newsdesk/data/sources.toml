@@ -736,6 +736,320 @@ lang = "he"
 ownership = "independent"
 feeds = [["latest", "https://www.maariv.co.il/Rss/RssFeedsMivzakiChadashot"]]
 
+# ---------------- Filling coverage gaps (countries talked about with no outlet of their own; feeds tested Dec 2026) ----------------
+[[outlet]]
+id = "cna_en"
+name = "Focus Taiwan (CNA English)"
+country = "TWN"
+lang = "en"
+ownership = "public"
+notes = "Taiwan's national news agency"
+feeds = [["news", "https://feeds.feedburner.com/rsscna/engnews"]]
+[[outlet]]
+id = "cna"
+name = "Central News Agency"
+country = "TWN"
+lang = "zh"
+ownership = "public"
+notes = "Taiwan's national news agency"
+feeds = [["world", "https://feeds.feedburner.com/rsscna/intworld"]]
+[[outlet]]
+id = "taipei_times"
+name = "Taipei Times"
+country = "TWN"
+lang = "en"
+ownership = "independent"
+feeds = [["all", "https://www.taipeitimes.com/xml/index.rss"]]
+[[outlet]]
+id = "ltn"
+name = "Liberty Times"
+country = "TWN"
+lang = "zh"
+ownership = "independent"
+feeds = [["world", "https://news.ltn.com.tw/rss/world.xml"]]
+[[outlet]]
+id = "jornada"
+name = "La Jornada"
+country = "MEX"
+lang = "es"
+ownership = "independent"
+feeds = [["world", "https://www.jornada.com.mx/rss/mundo.xml"], ["edition", "https://www.jornada.com.mx/rss/edicion.xml"]]
+[[outlet]]
+id = "masrawy"
+name = "Masrawy"
+country = "EGY"
+lang = "ar"
+ownership = "independent"
+notes = "dates have no time zone; seen time is used when they cannot be read"
+feeds = [["news", "https://www.masrawy.com/rss/feed/25/news"]]
+[[outlet]]
+id = "youm7"
+name = "Youm7"
+country = "EGY"
+lang = "ar"
+ownership = "state"
+notes = "owner linked to Egypt's intelligence service; dates in Arabic, seen time used"
+feeds = [["world", "https://www.youm7.com/rss/SectionRss?SectionID=65"]]
+[[outlet]]
+id = "dailymaverick"
+name = "Daily Maverick"
+country = "ZAF"
+lang = "en"
+ownership = "independent"
+feeds = [["all", "https://www.dailymaverick.co.za/dmrss/"]]
+[[outlet]]
+id = "nation_ke"
+name = "Nation (Kenya)"
+country = "KEN"
+lang = "en"
+ownership = "independent"
+feeds = [["kenya", "https://nation.africa/kenya/rss.xml"]]
+[[outlet]]
+id = "standard_ke"
+name = "The Standard (Kenya)"
+country = "KEN"
+lang = "en"
+ownership = "independent"
+feeds = [["headlines", "https://www.standardmedia.co.ke/rss/headlines.php"]]
+[[outlet]]
+id = "vnexpress_en"
+name = "VnExpress International"
+country = "VNM"
+lang = "en"
+ownership = "state"
+notes = "all Vietnamese media answer to the state"
+feeds = [["news", "https://e.vnexpress.net/rss/news.rss"]]
+[[outlet]]
+id = "vnexpress"
+name = "VnExpress"
+country = "VNM"
+lang = "vi"
+ownership = "state"
+notes = "all Vietnamese media answer to the state"
+feeds = [["world", "https://vnexpress.net/rss/the-gioi.rss"]]
+[[outlet]]
+id = "tuoitre"
+name = "Tuoi Tre"
+country = "VNM"
+lang = "vi"
+ownership = "party"
+notes = "run by the Communist Youth Union; dates have no time zone"
+feeds = [["world", "https://tuoitre.vn/rss/the-gioi.rss"]]
+[[outlet]]
+id = "rappler"
+name = "Rappler"
+country = "PHL"
+lang = "en"
+ownership = "independent"
+feeds = [["all", "https://www.rappler.com/feed/"]]
+[[outlet]]
+id = "inquirer"
+name = "Philippine Daily Inquirer"
+country = "PHL"
+lang = "en"
+ownership = "independent"
+notes = "feed times are local time marked as UTC"
+feeds = [["global_nation", "https://globalnation.inquirer.net/feed"]]
+[[outlet]]
+id = "bangkokpost"
+name = "Bangkok Post"
+country = "THA"
+lang = "en"
+ownership = "independent"
+feeds = [["top", "https://www.bangkokpost.com/rss/data/topstories.xml"], ["world", "https://www.bangkokpost.com/rss/data/world.xml"]]
+[[outlet]]
+id = "malaysiakini"
+name = "Malaysiakini"
+country = "MYS"
+lang = "en"
+ownership = "independent"
+feeds = [["news", "https://www.malaysiakini.com/en/rss/news.rss"]]
+[[outlet]]
+id = "bernama"
+name = "Bernama"
+country = "MYS"
+lang = "en"
+ownership = "state"
+notes = "Malaysia's national news agency; some items undated"
+feeds = [["all", "https://www.bernama.com/en/rssfeed.php"]]
+[[outlet]]
+id = "ansa"
+name = "ANSA"
+country = "ITA"
+lang = "it"
+ownership = "independent"
+notes = "news agency owned by Italian publishers"
+feeds = [["world", "https://www.ansa.it/sito/notizie/mondo/mondo_rss.xml"]]
+[[outlet]]
+id = "repubblica"
+name = "la Repubblica"
+country = "ITA"
+lang = "it"
+ownership = "independent"
+feeds = [["world", "https://www.repubblica.it/rss/esteri/rss2.0.xml"]]
+[[outlet]]
+id = "notes_poland"
+name = "Notes from Poland"
+country = "POL"
+lang = "en"
+ownership = "independent"
+feeds = [["all", "https://notesfrompoland.com/feed/"]]
+[[outlet]]
+id = "tvn24"
+name = "TVN24"
+country = "POL"
+lang = "pl"
+ownership = "independent"
+feeds = [["latest", "https://tvn24.pl/najnowsze.xml"], ["world", "https://tvn24.pl/swiat.xml"]]
+[[outlet]]
+id = "rzeczpospolita"
+name = "Rzeczpospolita"
+country = "POL"
+lang = "pl"
+ownership = "independent"
+feeds = [["main", "https://www.rp.pl/rss_main"]]
+[[outlet]]
+id = "nknews"
+name = "NK News"
+lang = "en"
+ownership = "independent"
+notes = "covers North Korea from outside; not a North Korean voice"
+feeds = [["all", "https://www.nknews.org/feed/"]]
+[[outlet]]
+id = "granma"
+name = "Granma"
+country = "CUB"
+lang = "es"
+ownership = "party"
+notes = "official paper of the Communist Party of Cuba"
+feeds = [["all", "https://www.granma.cu/feed"]]
+[[outlet]]
+id = "14ymedio"
+name = "14ymedio"
+country = "CUB"
+lang = "es"
+ownership = "independent"
+notes = "independent paper based in Havana"
+feeds = [["all", "https://www.14ymedio.com/rss/"]]
+[[outlet]]
+id = "cibercuba"
+name = "CiberCuba"
+country = "CUB"
+lang = "es"
+ownership = "independent"
+notes = "Cuban outlet working from abroad"
+feeds = [["all", "https://www.cibercuba.com/rss.xml"]]
+[[outlet]]
+id = "sana"
+name = "SANA"
+country = "SYR"
+lang = "en"
+ownership = "state"
+notes = "Syria's state news agency"
+feeds = [["all", "https://sana.sy/en/feed/"]]
+[[outlet]]
+id = "enab_baladi"
+name = "Enab Baladi"
+country = "SYR"
+lang = "en"
+ownership = "independent"
+feeds = [["all", "https://english.enabbaladi.net/feed/"]]
+[[outlet]]
+id = "elcomercio_pe"
+name = "El Comercio (Peru)"
+country = "PER"
+lang = "es"
+ownership = "independent"
+feeds = [["all", "https://elcomercio.pe/arc/outboundfeeds/rss/?outputType=xml"]]
+[[outlet]]
+id = "larepublica_pe"
+name = "La Republica (Peru)"
+country = "PER"
+lang = "es"
+ownership = "independent"
+feeds = [["world", "https://larepublica.pe/rss/mundo.xml"]]
+[[outlet]]
+id = "elfinanciero"
+name = "El Financiero"
+country = "MEX"
+lang = "es"
+ownership = "independent"
+feeds = [["all", "https://www.elfinanciero.com.mx/arc/outboundfeeds/rss/?outputType=xml"]]
+[[outlet]]
+id = "eltiempo"
+name = "El Tiempo"
+country = "COL"
+lang = "es"
+ownership = "independent"
+feeds = [["world", "https://www.eltiempo.com/rss/mundo.xml"]]
+[[outlet]]
+id = "egypt_independent"
+name = "Egypt Independent"
+country = "EGY"
+lang = "en"
+ownership = "independent"
+notes = "English site of Al-Masry Al-Youm"
+feeds = [["all", "https://www.egyptindependent.com/feed/"]]
+[[outlet]]
+id = "hespress"
+name = "Hespress"
+country = "MAR"
+lang = "en"
+ownership = "independent"
+feeds = [["all", "https://en.hespress.com/feed"]]
+[[outlet]]
+id = "prothomalo"
+name = "Prothom Alo"
+country = "BGD"
+lang = "bn"
+ownership = "independent"
+feeds = [["stories", "https://www.prothomalo.com/stories.rss"]]
+[[outlet]]
+id = "rts"
+name = "RTS"
+country = "SRB"
+lang = "sr"
+ownership = "public"
+notes = "Serbia's public broadcaster"
+feeds = [["news", "https://www.rts.rs/lat/vesti/rss.html"]]
+[[outlet]]
+id = "n1_rs"
+name = "N1 Serbia"
+country = "SRB"
+lang = "sr"
+ownership = "independent"
+feeds = [["all", "https://n1info.rs/feed/"]]
+[[outlet]]
+id = "digi24"
+name = "Digi24"
+country = "ROU"
+lang = "ro"
+ownership = "independent"
+feeds = [["all", "https://www.digi24.ro/rss"]]
+[[outlet]]
+id = "lsm"
+name = "LSM (Latvian Public Media)"
+country = "LVA"
+lang = "en"
+ownership = "public"
+feeds = [["all", "https://eng.lsm.lv/rss/"]]
+[[outlet]]
+id = "svt"
+name = "SVT"
+country = "SWE"
+lang = "sv"
+ownership = "public"
+notes = "Sweden's public broadcaster"
+feeds = [["all", "https://www.svt.se/rss.xml"]]
+[[outlet]]
+id = "nrk"
+name = "NRK"
+country = "NOR"
+lang = "no"
+ownership = "public"
+notes = "Norway's public broadcaster"
+feeds = [["top", "https://www.nrk.no/toppsaker.rss"]]
+
 # ---------------- Telegram (fast war updates; never count toward a story's size) ----------------
 # Read from the public web preview t.me/s/<channel>. Handles not yet confirmed: check.bat reports.
 [[outlet]]

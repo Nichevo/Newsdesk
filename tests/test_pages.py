@@ -141,7 +141,7 @@ def test_coverage_map():
     fill()
     with db.opened(readonly=True) as con:
         c = geo.coverage(con, 30)
-    assert c["about"]["UKR"] > 0 and c["from"]["USA"]["articles"] > 0
+    assert c["about"]["UKR"] > 0 and sum(v["articles"] for v in c["from"].values()) == c["total"]
     assert sum(n for s, a, n in c["flows"] if a == "UKR") == c["about"]["UKR"]
     assert any(o["country"] == "CHN" for o in c["outlets"])
     w = geo.world_json()
