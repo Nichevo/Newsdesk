@@ -1,0 +1,149 @@
+"""The worker: Newsdesk's only writer. Runs each step when it is due, one at a time.
+
+Steps are registered in STEPS with how often they run and whether they are heavy (heavy
+steps wait for an idle PC or quiet hours). Each run is noted in the runs table with its
+method version, so an improved method can re-run past months later. The skeleton has one
+step, the summary package; collecting, grouping, scoring and the rest are added later.
+
+Stop with Ctrl+C. Pause from the Desk page (or by creating state/paused).
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import sys
+import time
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from typing import Callable
+
+from newsdesk import config, db, summary
+
+log = logging.getLogger("newsdesk.worker")
+
+
+@dataclass
+class Step:
+    name: str
+    run: Callable  # (con, settings) -> int (items done)
+    every_minutes: Callable[[dict], float]
+    heavy: bool = False
+    method_version: int = 1
+
+
+STEPS: list[Step] = [
+    Step("summary", lambda con, s: (summary.write(con), 1)[1], lambda s: s["summary_every_minutes"]),
+]
+
+
+def now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def paused() -> bool:
+    return config.path("state", "paused").exists()
+
+
+def set_paused(on: bool) -> None:
+    p = config.path("state", "paused")
+    if on:
+        p.write_text(now(), encoding="utf-8")
+    else:
+        p.unlink(missing_ok=True)
+
+
+def pc_idle_minutes() -> float | None:
+    """Minutes since the last key press or mouse move on Windows; None elsewhere."""
+    if sys.platform != "win32":
+        return None
+    import ctypes
+
+    class LASTINPUTINFO(ctypes.Structure):
+        _fields_ = [("cbSize", ctypes.c_uint), ("dwTime", ctypes.c_uint)]
+
+    info = LASTINPUTINFO(ctypes.sizeof(LASTINPUTINFO), 0)
+    if not ctypes.windll.user32.GetLastInputInfo(ctypes.byref(info)):
+        return None
+    return (ctypes.windll.kernel32.GetTickCount() - info.dwTime) / 60000
+
+
+def heavy_allowed(s: dict, hour: int | None = None, idle: float | None = None) -> bool:
+    if not s["wait_for_idle"]:
+        return True
+    h = datetime.now().hour if hour is None else hour
+    a, b = s["quiet_hours_from"], s["quiet_hours_to"]
+    if (a <= h < b) if a <= b else (h >= a or h < b):
+        return True
+    idle = pc_idle_minutes() if idle is None else idle
+    return idle is None or idle >= 2
+
+
+def last_finished(con, step: str) -> float | None:
+    r = con.execute("SELECT finished_at FROM runs WHERE step=? AND error IS NULL AND finished_at IS NOT NULL "
+                    "ORDER BY id DESC LIMIT 1", (step,)).fetchone()
+    return datetime.fromisoformat(r[0]).timestamp() if r else None
+
+
+def due(con, step: Step, s: dict, at: float | None = None) -> bool:
+    last = last_finished(con, step.name)
+    return last is None or (at or time.time()) - last >= step.every_minutes(s) * 60
+
+
+def run_step(con, step: Step, s: dict) -> dict:
+    with con:
+        rid = con.execute("INSERT INTO runs(step, method_version, started_at) VALUES (?,?,?)",
+                          (step.name, step.method_version, now())).lastrowid
+    try:
+        n = step.run(con, s)
+        with con:
+            con.execute("UPDATE runs SET finished_at=?, done=? WHERE id=?", (now(), n, rid))
+        return {"step": step.name, "done": n}
+    except Exception as exc:  # a failing step is noted and the loop goes on
+        log.exception("step %s failed", step.name)
+        with con:
+            con.execute("UPDATE runs SET finished_at=?, error=? WHERE id=?", (now(), str(exc)[:500], rid))
+        return {"step": step.name, "error": str(exc)}
+
+
+def beat(state: str) -> None:
+    p = config.path("state", "heartbeat.json")
+    p.write_text(json.dumps({"at": now(), "state": state}), encoding="utf-8")
+
+
+def once(con, s: dict | None = None) -> list[dict]:
+    """One pass: run every due step (heavy ones only when allowed). Returns what ran."""
+    s = s or config.load_settings()
+    if paused():
+        beat("paused")
+        return []
+    out = []
+    for step in STEPS:
+        if not due(con, step, s):
+            continue
+        if step.heavy and not heavy_allowed(s):
+            continue
+        beat(f"running {step.name}")
+        out.append(run_step(con, step, s))
+    beat("waiting")
+    return out
+
+
+def main() -> None:
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s", datefmt="%H:%M")
+    config.load_env()
+    con = db.connect()
+    db.migrate(con)
+    print(f"Newsdesk worker running. Data in {config.home()}. Ctrl+C to stop.")
+    try:
+        while True:
+            for r in once(con):
+                log.info("%s: %s", r["step"], r.get("error") or f"{r['done']} done")
+            time.sleep(30)
+    except KeyboardInterrupt:
+        beat("stopped")
+        print("Stopped.")
+
+
+if __name__ == "__main__":
+    main()
