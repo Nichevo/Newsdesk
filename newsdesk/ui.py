@@ -9,7 +9,7 @@ from __future__ import annotations
 import html
 import json
 
-PAGES = [("/", "Desk"), ("/stats", "Stats"), ("/pipeline", "Pipeline"), ("/search", "Search"), ("/compare", "Compare")]
+PAGES = [("/", "Desk"), ("/stats", "Stats"), ("/pipeline", "Pipeline"), ("/search", "Search"), ("/compare", "Compare"), ("/map", "Map")]
 
 STYLE = """
 *{box-sizing:border-box}
@@ -48,6 +48,15 @@ details summary{cursor:pointer;color:#1d2bd8;font-weight:600;margin:6px 0}
 mark{background:#fde7a6;padding:0 1px}.result{padding:9px 0;border-bottom:1px solid #eceef3}.result .h{font-weight:600}
 .cols{display:grid;grid-template-columns:240px 1fr;gap:24px}@media(max-width:900px){.cols{grid-template-columns:1fr}}
 .facet h3{font-size:13px;color:#575a66;margin:14px 0 4px;text-transform:uppercase;letter-spacing:.03em}
+.mapwrap{display:grid;grid-template-columns:minmax(0,1fr) 330px;gap:18px;align-items:start}
+@media(max-width:1000px){.mapwrap{grid-template-columns:1fr}}
+#worldmap svg{width:100%;height:auto;background:#dce6f2;border-radius:6px}
+#worldmap path{stroke:#9aa3b5;stroke-width:.3;cursor:pointer}#worldmap path:hover{stroke:#111;stroke-width:.6}
+#worldmap path.sel{stroke:#111;stroke-width:.9}
+.legend{display:flex;gap:10px;flex-wrap:wrap;align-items:center;font-size:12.5px;margin:6px 0}
+.legend i{display:inline-block;width:14px;height:10px;margin-right:4px;vertical-align:middle}
+.cpanel h2{margin:0 0 4px}.cpanel .bar{display:flex;align-items:center;gap:6px;font-size:13px;margin:2px 0}
+.cpanel .bar b{display:inline-block;height:9px;background:#1d2bd8;border-radius:2px}
 :root{--c0:#1d2bd8;--c1:#e8730c;--c2:#1d7a35;--c3:#c4361d;--c4:#7a3fc4;--c5:#0a8f8f}
 .saved{display:flex;align-items:center;gap:4px}.saved a{flex:1}.saved form{margin:0}
 .saved .x{border:0;background:none;color:#9aa0ad;cursor:pointer;font-size:15px;padding:0 3px}.saved .x:hover{color:#c4361d}

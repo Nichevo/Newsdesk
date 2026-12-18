@@ -17,7 +17,7 @@ from datetime import datetime, timedelta, timezone
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
-from newsdesk import __version__, config, db, measure, pipeline, saved, search, stats, summary, ui, worker
+from newsdesk import __version__, config, db, geo, measure, pipeline, saved, search, stats, summary, ui, worker
 
 app = FastAPI(title="Newsdesk", version=__version__)
 
@@ -604,6 +604,125 @@ def compare_page(t: list[str] = Query([]), lang: str = "", country: str = "", ou
 <div style="max-width:420px">{_saved_html("compare")}</div>"""
     data = {**res, "per": per}
     return ui.page("Compare", "/compare", body, data=data, script=COMPARE_JS, sub="How often searches show up over time")
+
+
+@app.get("/api/coverage")
+def api_coverage(days: int = 30, lang: str = "", ownership: str = "") -> dict:
+    return _ro(geo.coverage, _days(days), lang, ownership) or {"from": {}, "about": {}, "flows": [], "outlets": [], "names": {}}
+
+
+@app.get("/api/world")
+def api_world():
+    from fastapi.responses import Response
+    return Response(geo.world(), media_type="application/json", headers={"Cache-Control": "max-age=86400"})
+
+
+MAP_JS = r"""
+const D=DATA, W=WORLD;
+const mode0=new URLSearchParams(location.search).get('mode')||'about';
+let mode=mode0, sel=new URLSearchParams(location.search).get('c')||'';
+const nm=id=>id==='INT'?'International (no home country)':(D.names[id]||(W.find(f=>f.id===id)||{}).name||id);
+const sumA=Object.values(D.about).reduce((a,b)=>a+b,0)||1, sumF=Object.values(D.from).reduce((a,b)=>a+b.articles,0)||1;
+const BLUES=['#e3e8f6','#c3cdee','#93a5e3','#6079d6','#3349c9','#1d2bd8','#10198a'];
+const GAP=['#a50f15','#de2d26','#fb6a4a','#fcbba1','#e8e8e8','#c7e9c0','#74c476','#31a354','#006d2c'];
+function seq(v,max){if(!v)return '#fbfbfb';const t=Math.log(1+v)/Math.log(1+max);return BLUES[Math.min(BLUES.length-1,Math.floor(t*BLUES.length))];}
+function gapOf(id){const a=(D.about[id]||0), f=(D.from[id]||{}).articles||0;
+  if(a<3&&!f)return null; if(!f)return -99; const r=Math.log2(((f/sumF)+1e-6)/((a/sumA)+1e-6)); return r;}
+function gapLabel(g){if(g===null)return '';if(g===-99)return 'no outlet from here';const k=Math.max(-4,Math.min(4,Math.round(g)));return k<=-2?'heard about far more than from':k===-1?'somewhat under-heard':k===0?'balanced':k===1?'somewhat over-heard':'heard from far more than about';}
+function gapColour(g){if(g===null)return '#fbfbfb';if(g===-99)return '#67000d';const k=Math.max(-4,Math.min(4,Math.round(g)));return GAP[k+4];}
+function fill(id){
+  if(mode==='about'){const max=Math.max(1,...Object.values(D.about));return seq(D.about[id]||0,max);}
+  if(mode==='from'){const max=Math.max(1,...Object.values(D.from).map(x=>x.articles));return seq((D.from[id]||{}).articles||0,max);}
+  return gapColour(gapOf(id));
+}
+function project(ring){return ring.map(([x,y])=>[x,y]);}
+function shapes(){
+  const out=[];
+  for(const f of W){let d='';for(const poly of f.p){const xs=poly[0].map(p=>p[0]);const mean=xs.reduce((a,b)=>a+b,0)/xs.length;const sh=mean<-25?360:0;
+    for(const r of poly){if(r.every(p=>p[1]<-58))continue;d+='M'+r.map(([x,y])=>((x+sh+25)*2).toFixed(1)+','+((84-y)*2).toFixed(1)).join('L')+'Z';}}
+    if(d)out.push([f.id,d]);}
+  return out;
+}
+const SH=shapes();
+function draw(){
+  const host=document.getElementById('worldmap');
+  let svg='<svg viewBox="0 0 720 284" xmlns="http://www.w3.org/2000/svg">';
+  for(const [id,d] of SH)svg+=`<path data-id="${id}" d="${d}" fill="${fill(id)}" class="${id===sel?'sel':''}" fill-rule="evenodd"><title>${tip(id)}</title></path>`;
+  host.innerHTML=svg+'</svg>';
+  host.querySelectorAll('path').forEach(p=>p.addEventListener('click',()=>{sel=p.dataset.id;draw();panel();}));
+  legend();
+}
+function tip(id){const a=D.about[id]||0,f=D.from[id]||{};
+  return `${nm(id)}: talked about in ${a.toLocaleString()} articles; ${(f.articles||0).toLocaleString()} articles from ${f.outlets||0} outlet${f.outlets==1?'':'s'} based here`;}
+function legend(){
+  const L=document.getElementById('legend');
+  if(mode==='gap'){L.innerHTML=`<span><i style="background:#67000d"></i>Talked about, no outlet from here</span>`+
+    [[-3,'Heard about far more than from'],[-2,''],[-1,'Somewhat under-heard'],[0,'Balanced'],[1,'Somewhat over-heard'],[2,''],[3,'Heard from far more than about']].map(([g,t])=>`<span><i style="background:${gapColour(g)}${t?'':';margin-left:-8px'}"></i>${t}</span>`).join('')+
+    `<span><i style="background:#f7f7f7;border:1px solid #ccc"></i>Little or nothing</span>`;}
+  else L.innerHTML=`<span>${mode==='about'?'Articles naming the country':'Articles from outlets based there'}:</span>`+BLUES.map((c,i)=>`<i style="background:${c};margin:0"></i>`).join('')+'<span>more</span><span><i style="background:#f7f7f7;border:1px solid #ccc"></i>none</span>';
+}
+function bars(rows,max){return rows.map(([k,n])=>`<div class="bar"><span style="width:130px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis">${k}</span><b style="width:${Math.max(2,140*n/max)}px"></b><span class="muted">${n.toLocaleString()}</span></div>`).join('');}
+function panel(){
+  const P=document.getElementById('cpanel');
+  if(!sel){P.innerHTML=summaryHtml();return;}
+  const a=D.about[sel]||0,f=D.from[sel]||{};
+  const by=D.flows.filter(r=>r[1]===sel).sort((x,y)=>y[2]-x[2]);
+  const self=(by.find(r=>r[0]===sel)||[0,0,0])[2];
+  const talks=D.flows.filter(r=>r[0]===sel&&r[1]!==sel).sort((x,y)=>y[2]-x[2]).slice(0,10);
+  const outs=D.outlets.filter(o=>o.country===sel);
+  const qs=new URLSearchParams(location.search);qs.delete('mode');qs.delete('c');
+  P.innerHTML=`<h2>${nm(sel)}</h2>
+  <p>Talked about in <b>${a.toLocaleString()}</b> articles${a?` (${(100*a/sumA).toFixed(1)}% of country mentions)`:''}.<br>
+  <b>${(f.articles||0).toLocaleString()}</b> articles from <b>${f.outlets||0}</b> outlet${f.outlets==1?'':'s'} based here.<br>
+  ${a?`<b>${a?Math.round(100*self/a):0}%</b> of what we read about it comes from its own outlets.`:''}</p>
+  <p><a href="/search?country=${sel}">Search articles about it</a> &middot; <a href="/map?${qs}&mode=${mode}">Close</a></p>
+  ${by.length?`<h3>Who reports on it (by outlet's country)</h3>${bars(by.slice(0,12).map(r=>[nm(r[0]),r[2]]),by[0][2])}`:''}
+  ${talks.length?`<h3>What its outlets talk about</h3>${bars(talks.map(r=>[nm(r[1]),r[2]]),talks[0][2])}`:''}
+  <h3>Our outlets based here</h3>${outs.length?outs.map(o=>`<div class="bar"><span>${o.name}</span><span class="tag own-${o.ownership}">${o.ownership}</span><span class="muted">${(o.languages||'')} &middot; ${o.n.toLocaleString()} articles${o.feeds_on?'':' &middot; feeds off'}</span></div>`).join(''):'<p class="muted">None yet. Its view only reaches us through other countries\u2019 outlets.</p>'}`;
+}
+function summaryHtml(){
+  const rows=Object.keys(D.about).filter(id=>id!=='INT').map(id=>({id,a:D.about[id],f:(D.from[id]||{}).articles||0})).sort((x,y)=>y.a-x.a);
+  const blind=rows.filter(r=>!r.f).slice(0,15);
+  return `<h3>Click a country</h3><p class="muted">to see who reports on it, what its own outlets talk about, and which of our outlets are based there.</p>
+  <p><b>${Object.keys(D.from).filter(k=>k!=='INT').length}</b> countries we hear from &middot; <b>${rows.length}</b> countries talked about.</p>
+  <h3>Most talked about with no outlet of their own</h3>${blind.length?bars(blind.map(r=>[nm(r.id),r.a]),blind[0].a):'<p class="muted">None yet.</p>'}`;
+}
+document.querySelectorAll('[data-mode]').forEach(b=>b.addEventListener('click',e=>{e.preventDefault();mode=b.dataset.mode;
+  document.querySelectorAll('[data-mode]').forEach(x=>x.classList.toggle('on',x===b));const u=new URL(location);u.searchParams.set('mode',mode);history.replaceState(null,'',u);draw();panel();}));
+document.querySelectorAll('[data-mode]').forEach(x=>x.classList.toggle('on',x.dataset.mode===mode));
+draw();panel();
+// tables under the map
+const T=Object.keys({...D.about,...D.from}).map(id=>({id,a:D.about[id]||0,f:(D.from[id]||{}).articles||0,o:(D.from[id]||{}).outlets||0,g:gapOf(id)})).sort((x,y)=>y.a-x.a);
+document.getElementById('ctable').innerHTML='<table><tr><th>Country</th><th class="num">Talked about</th><th class="num">From its outlets</th><th class="num">Outlets</th><th>Coverage</th></tr>'+
+  T.slice(0,60).map(r=>`<tr><td><a href="#" data-c="${r.id}">${nm(r.id)}</a></td><td class="num">${r.a.toLocaleString()}</td><td class="num">${r.f.toLocaleString()}</td><td class="num">${r.o}</td><td><i style="display:inline-block;width:12px;height:10px;background:${gapColour(r.g)}"></i> ${gapLabel(r.g)}</td></tr>`).join('')+'</table>';
+document.querySelectorAll('[data-c]').forEach(a=>a.addEventListener('click',e=>{e.preventDefault();sel=a.dataset.c;draw();panel();window.scrollTo({top:0,behavior:'smooth'});}));
+"""
+
+
+@app.get("/map", response_class=HTMLResponse)
+def map_page(days: int = 30, lang: str = "", ownership: str = "") -> str:
+    e = html.escape
+    days = _days(days)
+    data = api_coverage(days, lang, ownership)
+    langs = sorted({r["language"] for r in source_rows() if r["language"]})
+    sel = lambda name, cur, opts: f'<select name="{name}" onchange="this.form.submit()">' + "".join(  # noqa: E731
+        f'<option value="{e(v)}"{" selected" if v == cur else ""}>{e(t)}</option>' for v, t in opts) + "</select>"
+    extra = "".join(f"&{k}={e(v)}" for k, v in (("lang", lang), ("ownership", ownership)) if v)
+    body = f"""<div style="display:flex;gap:14px;flex-wrap:wrap;align-items:center">
+{ui.range_picker("/map", days, extra)}
+<form class="filters" method="get" style="gap:8px"><input type="hidden" name="days" value="{days}">
+{sel("lang", lang, [("", "All languages")] + [(l, l) for l in langs])}
+{sel("ownership", ownership, [("", "Any owner"), ("independent", "Independent"), ("public", "Public broadcaster"), ("state", "State-controlled"), ("party", "Party or government"), ("unknown", "Unknown")])}
+</form>
+<div class="filters" style="display:flex;gap:6px"><a class="btn" href="#" data-mode="about">Talked about</a>
+<a class="btn" href="#" data-mode="from">News from</a><a class="btn" href="#" data-mode="gap">Coverage gap</a></div></div>
+<p class="muted" style="margin:4px 0"><b>Talked about</b>: articles naming the country. <b>News from</b>: articles by outlets based there.
+<b>Coverage gap</b>: its share of what we read from it compared with its share of what we read about it. Dark red means it is talked about
+but we have no outlet of its own, so its view only reaches us second hand. {data.get("total", 0):,} articles in this range, wire copies left out.</p>
+<div class="mapwrap"><div><div id="worldmap"></div><div id="legend" class="legend"></div><div id="ctable"></div></div>
+<div id="cpanel" class="cpanel"></div></div>"""
+    script = f"const WORLD={geo.world()};" + MAP_JS
+    return ui.page("Map", "/map", body, data=data, script=script, sub="Where our news comes from, and what it talks about")
 
 
 def main() -> None:

@@ -54,3 +54,7 @@ Optional keys (Guardian, NYT, Brave) go in `.env`; see `.env.example`.
 | `newsdesk/api.py` | Local API and the Desk page |
 
 Tests: `pip install -e ".[test]"` then `pytest`.
+
+## Credits
+
+Country outlines on the Map page: Natural Earth 1:50m admin 0 countries (public domain), simplified.
