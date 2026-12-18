@@ -281,7 +281,7 @@ def stats_page(days: int = 30) -> str:
 <h2>Countries named most</h2><p class="muted">Articles naming each country in the headline or first paragraph, copies left out. Click one to search its articles.</p><div id="countries"></div>
 <h2>Top countries over time</h2><div class="grid4" id="smallmult"></div>
 <div class="grid2"><div><h2>Rising countries</h2><p class="muted">Named far more in the last 24 hours than their usual day over the week before.</p><div id="risingc"></div></div>
-<div><h2>Rising words</h2><p class="muted">Words in English headlines from at least 3 outlets in the last 24 hours, against the week before. Other languages join once headlines are translated.</p><div id="risingw"></div></div></div>
+<div><h2>Rising words</h2><p class="muted">Words in English headlines, and English versions of other languages, from at least 3 outlets in the last 24 hours, against the week before.</p><div id="risingw"></div></div></div>
 <h2>Collecting health</h2><div id="health"></div>
 <h2>Each source</h2><div id="srcs"></div>"""
     return ui.page("Stats", "/stats", body, data=data, script=STATS_JS, sub="What we collect over time and what shows up")
@@ -518,6 +518,7 @@ def search_page(q: str = "", lang: str = "", country: str = "", outlet: str = ""
         f'{"<span class=tag>full text kept</span>" if r["keep_full"] else ""}</div>'
         f'<div class="muted">{e(r["outlet"] or "")}<span class="tag own-{e(r["ownership"])}">{e(r["ownership"])}</span>'
         f' &middot; {e(r["language"] or "")} &middot; {e(_ago(r["seen_at"]))} &middot; {e(r["countries"] or "")}</div>'
+        f'{(chr(60) + "div class=en>EN: " + _mark(r["en_headline"], pats) + chr(60) + "/div>") if r.get("en_headline") else ""}'
         f'<div>{_mark((r["lead"] or "")[:320], pats)}</div></div>' for r in res["rows"])
     total = res.get("total", 0)
     pages = (total + per - 1) // per

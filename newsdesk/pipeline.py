@@ -17,7 +17,7 @@ STAGES = [
     ("fast", "Cleaned and tagged", "Wire copies found, countries tagged (fast path, every few minutes)", True,
      "SELECT COUNT(*) FROM articles WHERE cleaned=1", "SELECT COUNT(*) FROM articles WHERE cleaned=0",
      "SELECT MIN(seen_at) FROM articles WHERE cleaned=0"),
-    ("translate", "Translated", "Headline and lead put into English by the local model (overnight)", False,
+    ("translate", "Translated", "Headline and lead put into English by the local model (idle time and overnight)", True,
      "SELECT COUNT(DISTINCT article_id) FROM translations",
      "SELECT COUNT(*) FROM articles a WHERE a.language<>'en' AND a.wire_of IS NULL "
      "AND NOT EXISTS (SELECT 1 FROM translations t WHERE t.article_id=a.id)",

@@ -36,6 +36,11 @@ DEFAULTS: dict = {
     "gdelt_from": "2015-01-01",      # how far back the GDELT history goes
     "gdelt_days_per_run": 8,         # daily files fetched per run (about 5-20 MB each, counts kept, file dropped)
     "gdelt_gap_seconds": 5,          # wait between two files
+    "translate_on": True,            # put headlines and leads into English with the local model (when idle / quiet hours)
+    "translate_model": "",           # Ollama model to use; empty = first installed of a preferred list
+    "translate_per_run": 200,        # articles per run (newest first)
+    "translate_batch": 10,           # articles per request to the model
+    "ollama_url": "http://127.0.0.1:11434",
 }
 
 

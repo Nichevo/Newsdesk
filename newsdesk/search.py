@@ -204,7 +204,8 @@ def run(con, qq: Query) -> dict:
         f"a.keep_full, o.name outlet, o.id outlet_id, COALESCE(o.ownership,'unknown') ownership, o.country outlet_country, "
         f"(SELECT group_concat(substr(entity_id,9), ' ') FROM mentions m WHERE m.article_id=a.id "
         f" AND m.entity_id LIKE 'country:%') countries, "
-        f"(SELECT COUNT(*) FROM articles c WHERE c.wire_of=a.id) copies "
+        f"(SELECT COUNT(*) FROM articles c WHERE c.wire_of=a.id) copies, "
+        f"(SELECT t.text FROM translations t WHERE t.article_id=a.id AND t.field='headline' ORDER BY t.made_at DESC LIMIT 1) en_headline "
         f"{base} ORDER BY {order} LIMIT ? OFFSET ?", (*args, qq.limit, qq.offset))]
     ids = f"SELECT a.id {base}"
     facet = lambda sql: [dict(r) for r in con.execute(sql.format(ids=ids), args)]  # noqa: E731

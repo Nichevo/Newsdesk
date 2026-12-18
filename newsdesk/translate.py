@@ -1,0 +1,139 @@
+"""Putting headlines and leads into English with a local model (Ollama on this PC; free, private).
+
+The original stays as it is; the English goes into the translations table (one row per field,
+marked with the model that made it) and into the search index, so an English search also finds
+articles written in other languages. Newest articles first, in small batches, only while the PC
+is idle or in quiet hours (a heavy step). If Ollama is not running, the step does nothing.
+
+Model: the setting translate_model, or the first installed model from PREFER.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+from datetime import datetime, timezone
+
+log = logging.getLogger("newsdesk.translate")
+
+# best first; tried on real headlines in 10 languages (Dec 2026): qwen3.6:35b made no clear errors,
+# qwen3.8:27b slipped on a place name, qwen3-coder changed meanings (so coder models are never picked)
+PREFER = ["qwen3.6", "qwen3.8", "gemma4", "translategemma", "qwen3", "qwen2.5", "gemma3", "aya-expanse", "aya",
+          "mistral-small", "mistral-nemo", "llama3.1"]
+SKIP = ("coder", "embed", "devstral")
+LANG_NAMES = {"ar": "Arabic", "zh": "Chinese", "ru": "Russian", "es": "Spanish", "fr": "French", "de": "German",
+              "pt": "Portuguese", "ja": "Japanese", "hi": "Hindi", "tr": "Turkish", "fa": "Persian", "id": "Indonesian",
+              "ko": "Korean", "uk": "Ukrainian", "he": "Hebrew", "it": "Italian", "pl": "Polish", "vi": "Vietnamese",
+              "sv": "Swedish", "no": "Norwegian", "sr": "Serbian", "ro": "Romanian", "bn": "Bengali", "nl": "Dutch",
+              "ne": "Nepali"}
+SYSTEM = ("You translate news headlines and their summaries into plain, natural English. Keep names, places, "
+          "numbers, dates and the meaning exact; keep any slant the original has; add nothing and explain "
+          "nothing. Reply with JSON only: {\"items\": [{\"i\": <number>, \"h\": <headline>, \"l\": <summary>}]} "
+          "with one entry for every item you were given.")
+
+
+def pick_model(client, url: str, want: str = "") -> str | None:
+    try:
+        names = [m["name"] for m in client.get(f"{url}/api/tags", timeout=10).json().get("models", [])]
+    except Exception:
+        return None
+    if want:
+        return want if want in names or f"{want}:latest" in names else None
+    for p in PREFER:
+        for n in sorted(names):
+            if n.split("/")[-1].startswith(p) and not any(x in n for x in SKIP):
+                return n
+    return None
+
+
+def ask(client, url: str, model: str, items: list[dict]) -> dict[int, tuple[str, str]]:
+    """Translate a batch. items: [{i, lang, h, l}] -> {i: (headline, lead)}."""
+    payload = [{"i": it["i"], "language": LANG_NAMES.get(it["lang"], it["lang"]), "h": it["h"], "l": it["l"]}
+               for it in items]
+    r = client.post(f"{url}/api/chat", timeout=300, json={
+        "model": model, "stream": False, "format": "json", "keep_alive": "5m",
+        "options": {"temperature": 0, "num_ctx": 8192},
+        "messages": [{"role": "system", "content": SYSTEM},
+                     {"role": "user", "content": json.dumps({"items": payload}, ensure_ascii=False)}]})
+    r.raise_for_status()
+    text = r.json().get("message", {}).get("content", "")
+    try:
+        data = json.loads(text)
+    except ValueError:
+        return {}
+    rows = data.get("items", data) if isinstance(data, dict) else data
+    out = {}
+    for x in rows if isinstance(rows, list) else []:
+        try:
+            i = int(x.get("i"))
+        except (TypeError, ValueError, AttributeError):
+            continue
+        h = str(x.get("h") or "").strip()
+        if h:
+            out[i] = (h[:500], str(x.get("l") or "").strip()[:1500])
+    return out
+
+
+def waiting(con, limit: int) -> list:
+    return con.execute(
+        "SELECT a.id, a.language, a.headline, COALESCE(a.lead,'') lead FROM articles a "
+        "WHERE a.language<>'en' AND a.wire_of IS NULL "
+        "AND NOT EXISTS (SELECT 1 FROM translations t WHERE t.article_id=a.id AND t.field='headline') "
+        "ORDER BY a.seen_at DESC LIMIT ?", (limit,)).fetchall()
+
+
+def save(con, art, by: str, h: str, l: str) -> None:
+    stamp = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    con.execute("INSERT OR REPLACE INTO translations(article_id, field, by, text, made_at) VALUES (?,?,?,?,?)",
+                (art["id"], "headline", by, h, stamp))
+    if l:
+        con.execute("INSERT OR REPLACE INTO translations(article_id, field, by, text, made_at) VALUES (?,?,?,?,?)",
+                    (art["id"], "lead", by, l, stamp))
+    # the index has no stored copy, so the old entry is removed with the values it was made from
+    con.execute("INSERT INTO articles_fts(articles_fts, rowid, headline, lead, english) VALUES ('delete',?,?,?,'')",
+                (art["id"], art["headline"], art["lead"]))
+    con.execute("INSERT INTO articles_fts(rowid, headline, lead, english) VALUES (?,?,?,?)",
+                (art["id"], art["headline"], art["lead"], f"{h} {l}".strip()))
+
+
+def run(con, s: dict, client=None) -> int:
+    if not s.get("translate_on", True):
+        return 0
+    import httpx
+
+    url = s.get("ollama_url", "http://127.0.0.1:11434").rstrip("/")
+    own = client is None
+    client = client or httpx.Client()
+    done = 0
+    try:
+        model = pick_model(client, url, s.get("translate_model", ""))
+        if not model:
+            log.info("No local model for translation (is Ollama running?)")
+            return 0
+        todo = waiting(con, int(s.get("translate_per_run", 200)))
+        size = max(1, int(s.get("translate_batch", 10)))
+        for k in range(0, len(todo), size):
+            batch = todo[k:k + size]
+            items = [{"i": n, "lang": a["language"], "h": a["headline"], "l": a["lead"][:400]} for n, a in enumerate(batch)]
+            try:
+                got = ask(client, url, model, items)
+            except Exception as exc:
+                log.warning("Translation stopped: %s", exc)
+                break
+            with con:
+                for n, a in enumerate(batch):
+                    if n in got:
+                        save(con, a, f"ollama:{model}", *got[n])
+                        done += 1
+    finally:
+        if own:
+            client.close()
+    return done
+
+
+def english(con, article_id: int) -> dict:
+    """Latest English headline and lead for one article."""
+    out = {}
+    for r in con.execute("SELECT field, text FROM translations WHERE article_id=? ORDER BY made_at", (article_id,)):
+        out[r[0]] = r[1]
+    return out
