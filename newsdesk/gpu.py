@@ -24,6 +24,8 @@ from newsdesk import __version__, config
 log = logging.getLogger("newsdesk.gpu")
 PAUSE = "gpu-pause.json"
 STATE = "gpu-state.json"
+OTHER = "gpu-desk.json"        # model use by the Desk (reader); the worker folds it into the state file
+OTHER_FRESH = 120              # seconds: a mark older than this (a crashed Desk) is ignored
 
 
 def folder() -> Path:
@@ -89,6 +91,51 @@ def paused() -> bool:
     return pause_info()["paused"]
 
 
+def desk_using(model: str, url: str):
+    """For the Desk (API) process: mark that it is using `model` while the block runs.
+
+    Only the worker writes the state file; it reads this mark and reports the GPU busy, and on a
+    pause unloads this model too. The Desk's own calls stop themselves by checking `paused()`."""
+    class _Use:
+        def __enter__(self_):
+            if paused():
+                raise Paused()
+            _desk_mark(model, url)
+            return self_
+
+        def __exit__(self_, et, ev, tb):
+            try:
+                (config.home() / "state" / OTHER).unlink()
+            except OSError:
+                pass
+            return False
+
+    return _Use()
+
+
+def _desk_mark(model: str, url: str) -> None:
+    f = config.home() / "state" / OTHER
+    f.parent.mkdir(parents=True, exist_ok=True)
+    tmp = f.with_suffix(f".{os.getpid()}.tmp")
+    try:
+        tmp.write_text(json.dumps({"model": model, "url": url, "pid": os.getpid(), "since": time.time()}), encoding="utf-8")
+        os.replace(tmp, f)
+    except OSError as exc:
+        log.warning("Could not write %s: %s", f, exc)
+
+
+def desk_use() -> dict | None:
+    """The Desk's current model use, if it marked one recently."""
+    f = config.home() / "state" / OTHER
+    try:
+        if time.time() - f.stat().st_mtime > OTHER_FRESH:
+            return None
+        d = json.loads(f.read_text(encoding="utf-8"))
+        return d if isinstance(d, dict) and d.get("model") else None
+    except (OSError, ValueError):
+        return None
+
+
 class Guard:
     """Tracks Newsdesk's own model use, writes the state file, and lets go of the GPU when asked.
 
@@ -144,6 +191,10 @@ class Guard:
         p = pause_info()
         with self.lock:
             busy, since, model = self.busy_since is not None, self.busy_since, self.model
+        if not busy:
+            other = desk_use()
+            if other:
+                busy, since, model = True, float(other.get("since") or time.time()), other["model"]
         return {"v": 1, "helper": __version__, "app": "newsdesk", "pid": os.getpid(), "busy": busy,
                 "busySince": _iso(since), "provider": "ollama" if busy else None, "model": model,
                 "paused": p["paused"], "pausedBy": p.get("by") if p["paused"] else None,
@@ -191,6 +242,9 @@ class Guard:
 
         with self.lock:
             used, url = dict(self.used), self.ollama_url
+        other = desk_use()
+        if other:
+            used.setdefault(other["model"], "chat")
         for model, kind in used.items():
             try:
                 with httpx.Client(timeout=15) as c:

@@ -53,6 +53,11 @@ written to a temp file and renamed, so a reader never sees half a file.
 - **Expired pause:** `pauseFileExpired` true means the file is still there but its `until` has
   passed. Tidy it away.
 
+`busy` covers the whole of Newsdesk: the worker (translation, vectors, slant, events) and the Desk's
+reader (translating an article someone opened). The Desk marks its use in `<home>/state/gpu-desk.json`
+and the worker folds it into this file; the reader also stops its own request as soon as a pause file
+appears.
+
 `GET http://127.0.0.1:8020/api/gpu` shows both files as Newsdesk reads them.
 
 ## PowerShell

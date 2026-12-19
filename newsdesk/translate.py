@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import logging
+import time
 from datetime import datetime, timezone
 
 from newsdesk import gpu
@@ -70,18 +71,34 @@ def ask(client, url: str, model: str, items: list[dict]) -> dict[int, tuple[str,
     return out
 
 
-def chat_json(client, url: str, model: str, system: str, user: str, ctx: int = 8192) -> str:
+def chat_json(client, url: str, model: str, system: str, user: str, ctx: int = 8192,
+              think: bool | None = None, stop=None) -> str:
     """One chat call asking for JSON. Streamed, so a GPU pause can cut it between pieces: leaving
-    the stream early closes the connection and Ollama stops generating."""
+    the stream early closes the connection and Ollama stops generating.
+
+    think: False asks a thinking model to answer straight away (much faster); None leaves the model's default.
+    A model that does not take the switch is asked again without it.
+    stop: optional callable checked between pieces (at most twice a second); True stops with `Paused`."""
     body = {"model": model, "stream": True, "format": "json", "keep_alive": "5m",
             "options": {"temperature": 0, "num_ctx": ctx},
             "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}]}
+    if think is not None:
+        body["think"] = think
     parts = []
+    checked = 0.0
     with client.stream("POST", f"{url}/api/chat", timeout=300, json=body) as r:
+        if r.status_code == 400 and "think" in body:
+            r.read()
+            body.pop("think")
+            return chat_json(client, url, model, system, user, ctx, None, stop)
         r.raise_for_status()
         for line in r.iter_lines():
             if gpu.GUARD.cut:
                 raise gpu.Paused()
+            if stop is not None and time.monotonic() - checked >= 0.5:
+                checked = time.monotonic()
+                if stop():
+                    raise gpu.Paused()
             if not line.strip():
                 continue
             try:

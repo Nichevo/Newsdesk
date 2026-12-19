@@ -100,3 +100,46 @@ def test_paused_or_off():
     c, calls = fake_events_model()
     with db.opened() as con:
         assert events.run(con, {"events_on": False}, c) == 0 and not calls
+
+
+def test_days_checked_against_article_dates():
+    days = ["2026-12-18", "2026-12-19"]
+    assert events.fix_day("2024-12-18", days) == "2026-12-18"       # guessed year moved to the articles' year
+    assert events.fix_day("2026-12-17", days) == "2026-12-17"
+    assert events.fix_day("2019-05-01", days) is None              # far away: dropped
+    assert events.parse('{"events":[{"summary":"A","day":"2024-12-18"}]}', 1, days)["events"][0]["day"] == "2026-12-18"
+
+
+def _v(kind, what, value=None, unit=None, lands=("USA",)):
+    return {"kind": kind, "what": what, "value": value, "unit": unit, "outlet_info": [{"country": x} for x in lands]}
+
+
+def test_versions_differ_by_unit_and_year():
+    # sentence lengths: exact, compared in months
+    assert events.differ([_v("number", "35 years 4 months", 424, "months"), _v("number", "425 months", 425, "months")])
+    assert not events.differ([_v("number", "35 years", 35, "years"), _v("number", "420 months", 420, "months")])
+    # money: different currencies are not compared; an Australian outlet's dollars are not US dollars
+    assert not events.differ([_v("number", "fine", 1.9, "EUR billion"), _v("number", "fine", 2.4, "USD billion")])
+    assert not events.differ([_v("number", "won", 400000, "USD"), _v("number", "won", 560000, "$?", ("AUS",))])
+    assert not events.differ([_v("number", "won", 400000, "USD"), _v("number", "won", 560000, "USD", ("AUS",))])
+    assert events.differ([_v("number", "won", 400000, "USD"), _v("number", "won", 560000, "$?", ("USA",))])
+    # years named for the same thing
+    assert events.differ([_v("forecast", "Meeting with Kim in 2025"), _v("forecast", "Meeting with Kim in 2027")])
+    assert not events.differ([_v("forecast", "Meeting in 2027"), _v("forecast", "Meeting next year, in 2027")])
+    assert not events.differ([_v("fact", "2000 troops stay"), _v("fact", "2500 troops leave")])
+    # the same thing in different units lands on one topic
+    assert events.topic_key("Sentence (years)") == events.topic_key("sentence in months") == "sentence"
+
+
+def test_prompt_has_dates_and_old_prompts_are_read_again():
+    build()
+    c, calls = fake_events_model()
+    with db.opened() as con:
+        assert events.run(con, {"events_per_run": 1, "events_min_outlets": 3}, c) == 1
+        system = calls[0]["messages"][0]["content"]
+        assert "Today is 20" in system and "acquitted" in system
+        assert all(a["date"] for a in json.loads(calls[0]["messages"][1]["content"])["articles"])
+        before = len(events.waiting(con, {"events_min_outlets": 3}, 10))
+        con.execute("UPDATE events SET method_version=1")
+        con.commit()
+        assert len(events.waiting(con, {"events_min_outlets": 3}, 10)) == before + 1
