@@ -42,11 +42,33 @@ import numpy as np
 from newsdesk import config, db, gpu
 
 log = logging.getLogger("newsdesk.group")
-METHOD = 2                # bump when grouping changes: stories are then made again from the kept vectors
+METHOD = 3                # bump when grouping changes: stories are then made again from the kept vectors
 
 # multilingual models first; nomic-embed-text is English-mostly, which is why English text is used where we have it
 EMBED_PREFER = ["bge-m3", "snowflake-arctic-embed2", "multilingual-e5", "nomic-embed-text-v2", "nomic-embed-text",
                 "mxbai-embed-large", "snowflake-arctic-embed", "all-minilm"]
+# Closeness limits per embedding model: models put similar texts at different cosine levels, so each
+# needs its own. Tuned on real news (scripts/tune_group.py): nomic 2026-12-19 on ~7 h, bge-m3 the same
+# day on ~10 h of news; check again with more days. A value set in settings wins over these.
+LIMITS = {
+    "bge-m3": {"join": 0.74, "member": 0.72, "merge": 0.87},
+    "nomic-embed-text": {"join": 0.86, "member": 0.88, "merge": 0.90},
+}
+LIMITS_OTHER = {"join": 0.86, "member": 0.88, "merge": 0.90}
+
+
+def limit_for(s: dict, model: str | None, key: str) -> float:
+    """join / member / merge limit: the setting if set, else the model's own."""
+    v = s.get({"join": "group_join", "member": "group_member_join", "merge": "group_merge"}[key])
+    if v is not None:
+        return float(v)
+    base = (model or "").split("/")[-1]
+    for name, vals in LIMITS.items():
+        if base.startswith(name) and not (name == "nomic-embed-text" and base.startswith("nomic-embed-text-v2")):
+            return vals[key]
+    return LIMITS_OTHER[key]
+
+
 MULTILINGUAL = ("bge-m3", "snowflake-arctic-embed2", "multilingual-e5", "nomic-embed-text-v2")
 EMBED_BATCH = 64
 MEM_KEEP = 200            # newest member vectors kept per open story for the member check
@@ -416,8 +438,8 @@ def cluster(con, s: dict, now: datetime | None = None, limit: int | None = None)
     if not model:
         return 0
     now = now or now_utc()
-    join_at = float(s.get("group_join", 0.86))
-    member_at = float(s.get("group_member_join", 0.90))
+    join_at = limit_for(s, model, "join")
+    member_at = limit_for(s, model, "member")
     window = float(s.get("group_window_days", 3)) * 86400
     rows = con.execute(
         "SELECT a.id, a.seen_at, v.v FROM articles a JOIN vec.avec v ON v.article_id=a.id AND v.model=? "
@@ -510,7 +532,7 @@ def place_wire_copies(con) -> set[int]:
 
 def merge_close(con, s: dict, touched: set[int]) -> set[int]:
     """Merge stories that ended up nearly the same (each side has 2+ articles and they overlap in time)."""
-    at = float(s.get("group_merge", 0.90))
+    at = limit_for(s, meta(con, "model"), "merge")
     rows = con.execute("SELECT st.id, st.first_seen, st.last_seen, st.countries, sv.v, sv.n FROM stories st "
                        "JOIN vec.svec sv ON sv.story_id=st.id WHERE st.status='open' AND sv.n>=2").fetchall()
     if len(rows) < 2 or not touched:
