@@ -17,7 +17,7 @@ from datetime import datetime, timedelta, timezone
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
-from newsdesk import __version__, config, db, gdelt, geo, gpu, measure, pipeline, saved, search, stats, stories, summary, ui, worker
+from newsdesk import __version__, config, db, gdelt, geo, gpu, measure, pipeline, saved, search, slant, stats, stories, summary, ui, worker
 
 app = FastAPI(title="Newsdesk", version=__version__)
 
@@ -874,6 +874,7 @@ def story_page(sid: int) -> HTMLResponse:
     if "merged_into" in d:
         return RedirectResponse(f"/story/{d['merged_into']}", status_code=303)
     st = d["story"]
+    scores = _ro(slant.article_scores, [a["id"] for a in d["articles"]]) or {}
     mark = (d.get("mark") or {}).get("mark")
     marks = "".join(
         f'<button name="mark" value="{v}" class="{"btn on" if mark == v else ""}">{n}</button> '
@@ -883,7 +884,8 @@ def story_page(sid: int) -> HTMLResponse:
         f'{"<span class=tag>copy</span>" if a["wire_of"] else ""}{"<span class=tag>unchecked</span>" if a["unchecked"] else ""}</div>'
         f'<div class="muted">{e(a["outlet"] or "")}<span class="tag own-{e(a["ownership"] or "unknown")}">{e(a["ownership"] or "unknown")}</span>'
         f' &middot; {e(a["language"] or "")} &middot; {e(_ago(a["seen_at"]))}'
-        f'{" &middot; closeness " + format(1 - a["distance"], ".2f") if a["distance"] is not None and not a["wire_of"] else ""}</div>'
+        f'{" &middot; closeness " + format(1 - a["distance"], ".2f") if a["distance"] is not None and not a["wire_of"] else ""}'
+        f'{_slant_tags(scores.get(a["id"]))}</div>'
         f'{("<div class=en>EN: " + e(a["en"]) + "</div>") if a["en"] and a["language"] != "en" else ""}</div>' for a in d["articles"])
     facts = lambda rows: ", ".join(f"{e(str(k))} {v}" for k, v in rows[:12])
     line = f' &middot; storyline <a href="/storyline/{st["line_id"]}">{e(st["line_title"])}</a>' if st.get("line_id") else ""
@@ -944,6 +946,7 @@ def api_storyline(lid: int, days: int = 90) -> dict:
     d = _ro(stories.storyline, lid, max(7, min(days, 730)))
     if d is None:
         raise HTTPException(404, "No such storyline")
+    d["sides"] = _ro(slant.storyline_sides, lid, d["days"])
     return d
 
 
@@ -952,6 +955,8 @@ const L=DATA, f=d=>d.slice(5);
 chart('arts',L.days,[{name:'Articles',values:L.articles,color:'#1d2bd8'}],{bars:true,height:170,xfmt:f,note:'Articles a day in this storyline.'});
 chart('outs',L.days,[{name:'Outlets',values:L.outlets,color:'#1d7a35'}],{height:140,xfmt:f,note:'How many different outlets wrote about it each day: a sign of how widely it is followed.'});
 const C={independent:'#1d7a35',public:'#1d2bd8',state:'#c4361d',party:'#7a0f0f',unknown:'#8a8d99'};
+if(L.sides){const S=L.sides.sides;chart('sides',L.days,[{name:'Left',values:S.left,color:'#c4361d'},{name:'Centre',values:S.centre,color:'#8a8d99'},{name:'Right',values:S.right,color:'#1d2bd8'},{name:'No political angle / not rated',values:S.none,color:'#dcdee6'}],{stacked:true,bars:true,height:170,xfmt:f,note:'Articles a day by lean (the article\'s own score, else its outlet\'s average).'});
+ if(L.sides.establishment.some(v=>v!=null))chart('est',L.days,[{name:'Average stance to those in power',values:L.sides.establishment,color:'#7a3fc4'}],{height:140,xfmt:f,note:'-3 against the people in power in the outlet\'s country, +3 repeats the official line.'});}
 chart('own',L.days,Object.entries(L.ownership).map(([k,v])=>({name:k,values:v,color:C[k]||'#575a66'})),{height:170,xfmt:f,note:'Who is writing: articles a day by outlet owner.'});
 """
 
@@ -967,7 +972,7 @@ def storyline_page(lid: int, days: int = 90) -> str:
     body = f"""{TRIAL}{_tabs("/storylines")}<h2>{e(l["title"])}{" <span class=tag>pilot</span>" if l["pilot"] else ""}</h2>
 <p class="muted">{e(l.get("kind") or "")} {_tags(l["countries"])}</p>
 {ui.range_picker(f"/storyline/{lid}", days)}
-<div id="arts"></div><div id="outs"></div><div id="own"></div>
+<div id="arts"></div><div id="outs"></div><div id="sides"></div><div id="est"></div><div id="own"></div>
 <h2>Stories</h2><table><tr><th>Story</th><th class="n">Outlets</th><th class="n">Articles</th><th>Started</th></tr>
 {rows or '<tr><td colspan=4 class="muted">No stories yet.</td></tr>'}</table>"""
     return ui.page(l["title"][:60], "/stories", body, data=d, script=STORYLINE_JS, sub="One storyline over time")
@@ -1019,6 +1024,120 @@ def stories_check_page(days: int = 14) -> str:
 <table><tr><th>Day</th><th>Wikipedia item</th><th>Closest story</th><th class="n">Closeness</th></tr>{miss or '<tr><td colspan=4 class="muted">None.</td></tr>'}</table>
 <details><summary>Found ({c.get("found_n", 0)})</summary><table><tr><th>Day</th><th>Wikipedia item</th><th>Our story</th><th class="n">Rank</th><th class="n">Closeness</th></tr>{hit}</table></details>"""
     return ui.page("Check", "/stories", body, data=c, script=CHECK_JS, sub="How well grouping finds what happened (trial)")
+
+
+# ---------------------------------------------------------------------------------------------- leaning
+
+def _slant_tags(x: dict | None) -> str:
+    if not x:
+        return ""
+    e = html.escape
+    out = ""
+    if x.get("lean") is not None:
+        out += f' <span class="tag" title="{e(x.get("reasons") or "")}">lean {x["lean"]:+.1f}</span>'
+    if x.get("establishment") is not None:
+        out += f' <span class="tag" title="{e(x.get("reasons") or "")}">establishment {x["establishment"]:+.1f}</span>'
+    if x.get("by") == "fix":
+        out += ' <span class="tag">set by hand</span>'
+    return out
+
+
+@app.get("/api/leaning")
+def api_leaning(country: str = "") -> dict:
+    return {"outlets": _ro(slant.outlets_table, country.upper()[:3]) or []}
+
+
+LEANING_JS = r"""
+const O=(DATA.outlets||[]).filter(o=>o.lean!=null&&o.establishment!=null);
+const host=document.getElementById('plot');
+if(!O.length){host.innerHTML='<p class="muted">No outlet has enough rated articles yet (each needs 10 in the last 90 days). Rating runs in idle time and overnight.</p>';}
+else{const W=900,H=520,P=50,X=v=>P+(v+3)/6*(W-2*P),Y=v=>H-P-(v+3)/6*(H-2*P);
+ const C={independent:'#1d7a35',public:'#1d2bd8',state:'#c4361d',party:'#7a0f0f',unknown:'#8a8d99'};
+ let s=`<svg viewBox="0 0 ${W} ${H}" style="width:100%;max-width:${W}px;font:11px system-ui">`;
+ s+=`<rect x="${P}" y="${P}" width="${W-2*P}" height="${H-2*P}" fill="#fafbfd" stroke="#dcdee6"/>`;
+ s+=`<line x1="${X(0)}" x2="${X(0)}" y1="${P}" y2="${H-P}" stroke="#c5c8d3" stroke-dasharray="3 3"/><line x1="${P}" x2="${W-P}" y1="${Y(0)}" y2="${Y(0)}" stroke="#c5c8d3" stroke-dasharray="3 3"/>`;
+ s+=`<text x="${P}" y="${H-P+18}" fill="#575a66">Left</text><text x="${W-P}" y="${H-P+18}" text-anchor="end" fill="#575a66">Right</text>`;
+ s+=`<text x="${P-6}" y="${P+4}" text-anchor="end" fill="#575a66">Official</text><text x="${P-6}" y="${P+16}" text-anchor="end" fill="#575a66">line</text><text x="${P-6}" y="${H-P}" text-anchor="end" fill="#575a66">Against</text>`;
+ O.forEach(o=>{const x=X(o.lean),y=Y(o.establishment),c=C[o.ownership]||'#575a66';
+  s+=`<a href="/outlet/${encodeURIComponent(o.id)}"><circle cx="${x}" cy="${y}" r="5" fill="${c}" fill-opacity=".8"><title>${o.name.replace(/[<&"]/g,'')} (${o.country||''}): lean ${o.lean}, establishment ${o.establishment}, ${o.rated} rated</title></circle>`+
+   `<text x="${x+7}" y="${y+4}" fill="#3c3f4a">${o.name.replace(/[<&"]/g,'').slice(0,22)}</text></a>`;});
+ host.innerHTML=s+'</svg>';}
+"""
+
+
+@app.get("/leaning", response_class=HTMLResponse)
+def leaning_page(country: str = "") -> str:
+    e = html.escape
+    country = country.upper()[:3]
+    d = api_leaning(country)
+    num = lambda v, sp=None: "" if v is None else f"{v:+.1f}" + (f" <span class=muted>±{sp:.1f}</span>" if sp is not None else "")
+    rows = "".join(
+        f'<tr><td><a href="/outlet/{e(o["id"])}">{e(o["name"])}</a><span class="tag own-{e(o["ownership"])}">{e(o["ownership"])}</span>'
+        f'{" <span class=tag>set by hand</span>" if o["slant_by"] == "fix" else ""}</td><td>{e(o["country"] or "")}</td>'
+        f'<td class="n">{num(o["lean"], o["lean_spread"])}</td><td class="n">{num(o["establishment"], o["establishment_spread"])}</td>'
+        f'<td class="n">{o["rated"]:,}</td><td class="n">{o["political"]:,}</td></tr>' for o in d["outlets"] if o["rated"] or o["lean"] is not None)
+    waiting = [o for o in d["outlets"] if not o["rated"] and o["lean"] is None]
+    later = ", ".join(f'<a href="/outlet/{e(o["id"])}">{e(o["name"])}</a>' for o in waiting)
+    body = f"""<form class="filters" method="get"><input name="country" value="{e(country)}" placeholder="Country (ISO3)" size="12">
+<button>Show</button> <a href="/leaning">All</a></form>
+<p class="muted">Each article with a political angle gets two numbers from the local model: <b>lean</b> (-3 far left .. +3 far right, judged by its own
+country's conventions) and <b>establishment</b> (-3 against the people in power in the outlet's country .. +3 repeats the official line).
+An outlet's numbers are the average of its last 90 days (±: how much its articles vary). These are a model's reading with its own blind spots:
+fix anything that looks wrong on the outlet page, and fixes become test cases. Dot colour: owner.</p>
+<div id="plot"></div>
+<table><tr><th>Outlet</th><th>Country</th><th class="n">Lean</th><th class="n">Establishment</th><th class="n">Rated (90 days)</th>
+<th class="n">With a political angle</th></tr>{rows or '<tr><td colspan=6 class="muted">Nothing rated yet.</td></tr>'}</table>
+<details><summary>{len(waiting)} outlets with nothing rated yet</summary><p class="muted">{later}</p></details>"""
+    return ui.page("Leaning", "/leaning", body, data=d, script=LEANING_JS, sub="Left-right and for/against those in power (measured)")
+
+
+@app.get("/outlet/{oid}", response_class=HTMLResponse)
+def outlet_page(oid: str, saved: int = 0) -> str:
+    e = html.escape
+    rows = _ro(lambda con: con.execute("SELECT * FROM outlets WHERE id=?", (oid,)).fetchone())
+    if not rows:
+        raise HTTPException(404, "No such outlet")
+    o = dict(rows)
+    arts = _ro(slant.outlet_articles, oid) or []
+    num = lambda v: "-" if v is None else f"{v:+.1f}"
+    fix_form = lambda kind, target, label: (
+        f'<form method="post" action="/slant/fix" class="filters" style="margin:2px 0"><input type="hidden" name="kind" value="{kind}">'
+        f'<input type="hidden" name="id" value="{e(str(target))}"><input type="hidden" name="back" value="/outlet/{e(oid)}">'
+        f'{label} lean <input name="lean" size="4" placeholder="-3..3"> establishment <input name="est" size="4" placeholder="-3..3">'
+        f' <input name="note" size="24" placeholder="why (optional)"> <button>Set</button></form>')
+    items = "".join(
+        f'<div class="result"><div class="h"><a href="{e(a["url"] or "#")}" target="_blank" rel="noopener">{e(a["headline"])}</a></div>'
+        f'<div class="muted">{e(a["language"] or "")} &middot; {e(_ago(a["seen_at"]))} &middot; lean <b>{num(a["lean"])}</b>, establishment '
+        f'<b>{num(a["establishment"])}</b>{" (set by hand)" if a["by"] == "fix" else ""} &middot; {e(a["reasons"] or "")}</div>'
+        f'{("<div class=en>EN: " + e(a["en"]) + "</div>") if a["en"] and a["language"] != "en" else ""}'
+        f'<details><summary style="font-size:12px">Fix this article</summary>{fix_form("article", a["id"], "")}</details></div>' for a in arts)
+    note = '<p class="s-ok">Saved. The worker takes it in within a few minutes.</p>' if saved else ""
+    body = f"""{note}<h2>{e(o["name"])}</h2>
+<p class="muted">{e(o.get("country") or "")} <span class="tag own-{e(o["ownership"])}">{e(o["ownership"])}</span> &middot; lean <b>{num(o["lean"])}</b>
+{f'(±{o["lean_spread"]:.1f})' if o.get("lean_spread") is not None else ""}, establishment <b>{num(o["establishment"])}</b>
+{f'(±{o["establishment_spread"]:.1f})' if o.get("establishment_spread") is not None else ""} &middot; {"set by hand" if o["slant_by"] == "fix" else "measured"}</p>
+<details><summary>Set this outlet's numbers by hand</summary>{fix_form("outlet", oid, "")}
+<form method="post" action="/slant/fix" class="filters"><input type="hidden" name="kind" value="outlet"><input type="hidden" name="id" value="{e(oid)}">
+<input type="hidden" name="lean" value="clear"><input type="hidden" name="back" value="/outlet/{e(oid)}"><button>Go back to measured</button></form></details>
+<h2>Rated articles</h2>{items or '<p class="muted">None rated yet.</p>'}"""
+    return ui.page(o["name"], "/leaning", body, sub="One outlet's measured leaning")
+
+
+@app.post("/slant/fix")
+async def slant_fix(request: Request) -> RedirectResponse:
+    form = {k: v[0] for k, v in parse_qs((await request.body()).decode()).items()}
+    kind, target = form.get("kind", "article"), form.get("id", "")
+    if not target:
+        raise HTTPException(400, "Missing id")
+    lean = form.get("lean", "")
+    if lean != "clear":
+        try:
+            [float(x) for x in (lean, form.get("est", "")) if x not in ("", None)]
+        except ValueError:
+            raise HTTPException(400, "Numbers from -3 to 3")
+    slant.add_fix(kind, target, lean, form.get("est", ""), form.get("note", ""))
+    back = form.get("back", "/leaning")
+    return RedirectResponse((back if back.startswith("/") and not back.startswith("//") else "/leaning") + "?saved=1", status_code=303)
 
 
 def main() -> None:
