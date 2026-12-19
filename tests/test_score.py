@@ -1,0 +1,82 @@
+from fastapi.testclient import TestClient
+
+from newsdesk import db, group, score, slant
+from newsdesk.api import app
+from test_group import S, fake_embedder, setup_news
+from test_slant import fake_model
+
+
+def build():
+    setup_news()
+    c, _ = fake_model()
+    e, _ = fake_embedder()
+    with db.opened() as con:
+        group.embed(con, S, e)
+        group.cluster(con, S)
+        slant.rate(con, {"slant_on": True, "slant_per_run": 100}, c)
+        slant.outlet_averages(con, {"slant_min_articles": 1})
+        # make one outlet right-leaning so a story has both sides
+        oid = con.execute("SELECT o.id FROM outlets o JOIN sources s ON s.outlet_id=o.id JOIN articles a ON a.source_id=s.id "
+                          "JOIN story_articles sa ON sa.article_id=a.id JOIN stories st ON st.id=sa.story_id "
+                          "GROUP BY o.id HAVING COUNT(DISTINCT st.id)=1 AND MAX(st.title) LIKE '%Japan%' LIMIT 1").fetchone()[0]
+        con.execute("UPDATE outlets SET lean=2.0, establishment=-2.0 WHERE id=?", (oid,))
+        con.commit()
+        n = score.run(con, {})
+    return n
+
+
+def test_scores_parts_and_sides():
+    assert build() == 4
+    with db.opened() as con:
+        rows = {r["title"]: dict(r) for r in con.execute("SELECT title, score, sides, outlets FROM stories")}
+        japan = next(v for k, v in rows.items() if "Japan" in k)
+        sudan = next(v for k, v in rows.items() if "Sudan" in k)
+        assert 0 < sudan["score"] < japan["score"] <= 100           # more outlets, more points
+        import json
+        sides = json.loads(japan["sides"])
+        assert sides["lean"]["right"] == 1 and sides["lean"]["left"] >= 1
+        sid = con.execute("SELECT id FROM stories WHERE title LIKE '%Japan%'").fetchone()[0]
+        p = score.latest_parts(con, sid)
+        assert set(p["parts"]) == {k for k, _ in score.PARTS} and p["parts"]["sides"]["points"] > 0
+        assert abs(sum(x["points"] for x in p["parts"].values()) - p["total"]) < 0.5
+        assert len(score.history(con, sid)) == 1
+        assert score.run(con, {"score_on": False}) == 0
+
+
+def test_compute_has_no_country_boost_and_caps():
+    st = {"first_seen": "2026-01-01T00:00:00+00:00", "last_seen": "2026-01-09T00:00:00+00:00", "languages": 20}
+    many = [{"lean": (-2, 0, 2)[i % 3], "establishment": (-2, 0, 2)[i % 3], "ownership": "independent",
+             "country": f"C{i % 30}"} for i in range(80)]
+    total, parts, _ = score.compute(st, many, 100, True)
+    assert total == 100
+    nz = [{"lean": None, "establishment": None, "ownership": "public", "country": "NZL"}] * 3
+    other = [{"lean": None, "establishment": None, "ownership": "public", "country": "FRA"}] * 3
+    assert score.compute(st, nz, 3, False)[0] == score.compute(st, other, 3, False)[0]
+
+
+def test_pages_show_score_and_leanings():
+    build()
+    with db.opened() as con:
+        sid = con.execute("SELECT id FROM stories WHERE title LIKE '%Japan%'").fetchone()[0]
+    web = TestClient(app)
+    r = web.get("/")
+    assert r.status_code == 200 and 'class="sc' in r.text and "Left/right" in r.text and 'class="ln ' in r.text
+    assert web.get("/?sort=score").status_code == 200
+    j = web.get("/api/articles?limit=5").json()
+    assert "score" in j[0] and "lean" in j[0]
+    r = web.get("/stories?min_outlets=1")
+    assert r.status_code == 200 and 'class="sides"' in r.text
+    r = web.get("/stories?min_outlets=1&covered=both")
+    import re
+    shown = re.findall(r'<a href="/story/\d+">([^<]+)</a>', r.text)
+    assert len(shown) == 1 and "Japan" in shown[0], shown
+    r = web.get(f"/story/{sid}")
+    assert "How the score is made up" in r.text and "Who carries it" in r.text
+    assert 'class="ln ' in web.get("/search?lang=en").text
+    r = web.get("/stats?l_basis=article")
+    assert r.status_code == 200 and "Left/right and establishment over time" in r.text
+    t = web.get("/api/leaning-trend?basis=both").json()
+    assert sum(t["lean_totals"].values()) == 19 and t["lean_totals"]["left"] >= 1
+    t = web.get("/api/leaning-trend?basis=outlet&min_score=1").json()
+    assert sum(t["lean_totals"].values()) > 0
+    assert web.get("/api/leaning-trend?country=JPN").json()["lean_totals"]["left"] == 0

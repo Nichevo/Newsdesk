@@ -56,6 +56,8 @@ DEFAULTS: dict = {
     "storyline_join": 0.75,          # how close a story must be to a storyline to join it
     "storyline_seed_join": 0.62,     # how close a story must be to a pilot's description to join it
     "storyline_new_outlets": 4,      # a story covered by this many outlets that fits no storyline starts a new one
+    "score_on": True,                # importance score 0-100 for stories (see score.py)
+    "score_days": 4,                 # stories seen within this many days are scored again each run
     "wiki_match": 0.70,              # a Wikipedia Current events item counts as found when a story is this close
     "vector_keep_days": 90,
     "attention_on": True,            # extra data on how much people read and share (Telegram views, Wikipedia, most-read lists, HN, Bluesky); never in the score

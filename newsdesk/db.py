@@ -386,7 +386,16 @@ CREATE TABLE most_read (          -- outlets' own most-read / most-shared lists
 );
 """
 
-MIGRATIONS: list[str] = [SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5]
+# v6: importance score and who covers each story (see score.py)
+SCHEMA_V6 = """
+ALTER TABLE stories ADD COLUMN score REAL;
+ALTER TABLE stories ADD COLUMN score_at TEXT;
+ALTER TABLE stories ADD COLUMN sides TEXT;      -- JSON: outlets by left/centre/right and by establishment
+CREATE INDEX IF NOT EXISTS stories_score ON stories(score);
+CREATE INDEX IF NOT EXISTS article_slants_article ON article_slants(article_id);
+"""
+
+MIGRATIONS: list[str] = [SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6]
 
 
 def db_path() -> Path:

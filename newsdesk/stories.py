@@ -44,10 +44,31 @@ def set_mark(sid: int, mark: str, title: str = "") -> None:
     tmp.replace(p)
 
 
+COVERED = {  # who carries it: conditions on the outlets counted in stories.sides (see score.py)
+    "": "",
+    "both": "json_extract(st.sides,'$.lean.left')>0 AND json_extract(st.sides,'$.lean.right')>0",
+    "left": "json_extract(st.sides,'$.lean.left')>0 AND json_extract(st.sides,'$.lean.right')=0",
+    "right": "json_extract(st.sides,'$.lean.right')>0 AND json_extract(st.sides,'$.lean.left')=0",
+    "est_both": "json_extract(st.sides,'$.est.against')>0 AND json_extract(st.sides,'$.est.official')>0",
+    "official": "json_extract(st.sides,'$.est.official')>0 AND json_extract(st.sides,'$.est.against')=0",
+    "against": "json_extract(st.sides,'$.est.against')>0 AND json_extract(st.sides,'$.est.official')=0",
+}
+COVERED_NAMES = [("", "Carried by anyone"), ("both", "Both left and right outlets"), ("left", "Left outlets, no right"),
+                 ("right", "Right outlets, no left"), ("est_both", "Both establishment and non-establishment"),
+                 ("official", "Establishment only"), ("against", "Non-establishment only")]
+SORTS = {"score": "COALESCE(st.score,0) DESC, st.outlets DESC", "outlets": "st.outlets DESC, st.articles DESC",
+         "newest": "st.last_seen DESC"}
+
+
 def list_stories(con, days: float = 2, min_outlets: int = 2, country: str = "", line: int = 0, q: str = "",
-                 limit: int = 150) -> dict:
+                 limit: int = 150, covered: str = "", sort: str = "score", min_score: float = 0) -> dict:
     where = ["st.status<>'merged'", "st.last_seen>=?", "st.outlets>=?"]
     args: list = [_since(days), min_outlets]
+    if COVERED.get(covered):
+        where.append(COVERED[covered])
+    if min_score:
+        where.append("st.score>=?")
+        args.append(min_score)
     if country:
         where.append("(','||st.countries||',') LIKE ?")
         args.append(f"%,{country},%")
@@ -60,13 +81,18 @@ def list_stories(con, days: float = 2, min_outlets: int = 2, country: str = "", 
     w = " AND ".join(where)
     rows = con.execute(
         f"SELECT st.id, st.title, st.status, st.countries, st.first_seen, st.last_seen, st.articles, st.outlets, st.languages, "
-        f"l.id line_id, l.title line_title, l.pilot FROM stories st "
+        f"st.score, st.sides, l.id line_id, l.title line_title, l.pilot FROM stories st "
         f"LEFT JOIN storyline_stories ls ON ls.story_id=st.id LEFT JOIN storylines l ON l.id=ls.storyline_id "
-        f"WHERE {w} ORDER BY st.outlets DESC, st.articles DESC, st.last_seen DESC LIMIT ?", (*args, limit)).fetchall()
+        f"WHERE {w} ORDER BY {SORTS.get(sort, SORTS['score'])}, st.last_seen DESC LIMIT ?", (*args, limit)).fetchall()
     t = con.execute(f"SELECT COUNT(*) n, SUM(st.articles) a FROM stories st WHERE {w}", args).fetchone()
     allt = con.execute("SELECT COUNT(*) n, SUM(outlets>=2) multi, SUM(outlets>=5) wide FROM stories "
                        "WHERE status<>'merged' AND last_seen>=?", (_since(days),)).fetchone()
-    return {"rows": [dict(r) for r in rows], "total": t["n"], "articles": t["a"] or 0,
+    out_rows = []
+    for r in rows:
+        d = dict(r)
+        d["sides"] = json.loads(d["sides"]) if d["sides"] else None
+        out_rows.append(d)
+    return {"rows": out_rows, "total": t["n"], "articles": t["a"] or 0,
             "all": allt["n"], "multi": allt["multi"] or 0, "wide": allt["wide"] or 0}
 
 
@@ -79,7 +105,7 @@ def story(con, sid: int) -> dict | None:
         return {"merged_into": st["merged_into"]}
     arts = con.execute(
         "SELECT a.id, a.headline, a.url, a.language, a.seen_at, a.wire_of, a.unchecked, sa.distance, o.name outlet, o.ownership, "
-        "o.country outlet_country, "
+        "o.country outlet_country, o.id outlet_id, o.lean outlet_lean, o.establishment outlet_est, "
         "(SELECT t.text FROM translations t WHERE t.article_id=a.id AND t.field='headline' ORDER BY t.made_at DESC LIMIT 1) en "
         "FROM story_articles sa JOIN articles a ON a.id=sa.article_id JOIN sources s ON s.id=a.source_id "
         "LEFT JOIN outlets o ON o.id=s.outlet_id WHERE sa.story_id=? ORDER BY a.seen_at LIMIT 500", (sid,)).fetchall()
@@ -88,7 +114,23 @@ def story(con, sid: int) -> dict | None:
     for a in arts:
         h = (a["seen_at"] or "")[:13]
         hours[h] = hours.get(h, 0) + 1
-    return {"story": dict(st), "articles": [dict(a) for a in arts], "languages": by("language"),
+    from newsdesk import score
+    outlets: dict[str, dict] = {}
+    for a in arts:
+        o = outlets.setdefault(a["outlet_id"] or "?", {"id": a["outlet_id"], "name": a["outlet"] or "?", "n": 0,
+                                                     "lean": a["outlet_lean"], "est": a["outlet_est"],
+                                                     "country": a["outlet_country"], "ownership": a["ownership"]})
+        o["n"] += 1
+    by_lean: dict[str, list] = {k: [] for k in ("left", "centre", "right", "unrated")}
+    by_est: dict[str, list] = {k: [] for k in ("against", "middle", "official", "unrated")}
+    for o in sorted(outlets.values(), key=lambda o: -o["n"]):
+        by_lean[score.lean_side(o["lean"])].append(o)
+        by_est[score.est_side(o["est"])].append(o)
+    std = dict(st)
+    std["sides"] = json.loads(std["sides"]) if std.get("sides") else None
+    return {"story": std, "articles": [dict(a) for a in arts], "languages": by("language"),
+            "by_lean": by_lean, "by_est": by_est, "score": score.latest_parts(con, sid),
+            "score_history": score.history(con, sid),
             "ownership": by("ownership"), "from": by("outlet_country"), "hours": sorted(hours.items()),
             "mark": load_marks().get(str(sid))}
 

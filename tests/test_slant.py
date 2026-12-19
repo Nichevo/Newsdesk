@@ -97,6 +97,6 @@ def test_pages():
     assert r.status_code == 303 and r.headers["location"] == f"/outlet/{oid}?saved=1"
     assert web.post("/slant/fix", data={"kind": "outlet", "id": oid, "lean": "lots"}).status_code == 400
     assert slant.load_fixes()[-1]["lean"] == 0.5
-    assert "lean -1.5" in web.get(f"/story/{sid}").text
+    assert "left -1.5" in web.get(f"/story/{sid}").text
     j = web.get(f"/api/storyline/{lid}").json()
     assert sum(j["sides"]["sides"]["left"]) == 5 and 2.4 in j["sides"]["establishment"]

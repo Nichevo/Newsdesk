@@ -198,3 +198,89 @@ def all_stats(con, days: int) -> dict:
             "countries": top, "country_days": country_days(con, days, [c["id"] for c in top[:8]]),
             "rising_countries": rising_countries(con), "rising_words": rising_words(con),
             "sources": sources_daily(con, days), "health": health_daily(con, days)}
+
+
+# ---------------------------------------------------------------------------------------------- leaning over time
+
+LEAN_SIDES = ["left", "centre", "right", "no angle", "unrated"]
+EST_SIDES = ["against", "middle", "official", "no angle", "unrated"]
+BASES = {"both": "the article's own measure, else its outlet's average",
+         "article": "only articles measured one by one",
+         "outlet": "each outlet's 90-day average, for all its articles"}
+
+
+def leaning_trend(con, days: int, lang: str = "", country: str = "", ownership: str = "", based: str = "",
+                  line: int = 0, min_score: float = 0, basis: str = "both", outlet: str = "") -> dict:
+    """Articles a day by left/centre/right and by establishment, with daily averages, for any filter.
+    Wire copies are left out; an article measured as having no political angle counts as 'no angle'."""
+    basis = basis if basis in BASES else "both"
+    where, args = ["a.wire_of IS NULL", "a.seen_at>=?"], [_since(days)]
+    if lang:
+        where.append("a.language=?")
+        args.append(lang)
+    if country:
+        where.append("a.id IN (SELECT article_id FROM mentions WHERE entity_id=?)")
+        args.append(f"country:{country.upper()}")
+    if ownership:
+        where.append("COALESCE(o.ownership,'unknown')=?")
+        args.append(ownership)
+    if based:
+        where.append("o.country=?")
+        args.append(based.upper())
+    if outlet:
+        where.append("o.id=?")
+        args.append(outlet)
+    if line:
+        where.append("a.id IN (SELECT sa.article_id FROM storyline_stories ls JOIN story_articles sa ON sa.story_id=ls.story_id "
+                     "WHERE ls.storyline_id=?)")
+        args.append(line)
+    if min_score:
+        where.append("a.id IN (SELECT sa.article_id FROM story_articles sa JOIN stories st ON st.id=sa.story_id WHERE st.score>=?)")
+        args.append(min_score)
+    measured = "(f.article_id IS NOT NULL OR m.article_id IS NOT NULL)"
+    art_lean, art_est = "COALESCE(f.lean, m.lean)", "COALESCE(f.establishment, m.establishment)"
+    if basis == "article":
+        lean, est, has = art_lean, art_est, measured
+    elif basis == "outlet":
+        lean, est, has = "o.lean", "o.establishment", "0"
+    else:
+        lean = f"CASE WHEN {measured} THEN {art_lean} ELSE o.lean END"
+        est = f"CASE WHEN {measured} THEN {art_est} ELSE o.establishment END"
+        has = measured
+
+    def bucket(v: str, lo: str, mid: str, hi: str) -> str:
+        return (f"CASE WHEN {v} IS NULL THEN (CASE WHEN {has} THEN 'no angle' ELSE 'unrated' END) "
+                f"WHEN {v}<=-0.75 THEN '{lo}' WHEN {v}>=0.75 THEN '{hi}' ELSE '{mid}' END")
+
+    sql = (f"SELECT substr(a.seen_at,1,10) d, {bucket(lean, 'left', 'centre', 'right')} ls, "
+           f"{bucket(est, 'against', 'middle', 'official')} es, COUNT(*) n, SUM({lean}) lsum, COUNT({lean}) ln, "
+           f"SUM({est}) esum, COUNT({est}) en "
+           f"FROM articles a JOIN sources s ON s.id=a.source_id LEFT JOIN outlets o ON o.id=s.outlet_id "
+           f"LEFT JOIN (SELECT article_id, lean, establishment FROM article_slants WHERE by='fix') f ON f.article_id=a.id "
+           f"LEFT JOIN (SELECT article_id, lean, establishment, MAX(made_at) FROM article_slants WHERE by<>'fix' "
+           f"GROUP BY article_id) m ON m.article_id=a.id "
+           f"WHERE {' AND '.join(where)} GROUP BY d, ls, es")
+    lean_days: dict[str, dict[str, int]] = {k: {} for k in LEAN_SIDES}
+    est_days: dict[str, dict[str, int]] = {k: {} for k in EST_SIDES}
+    sums: dict[str, list[float]] = {}
+    for r in con.execute(sql, args):
+        lean_days[r["ls"]][r["d"]] = lean_days[r["ls"]].get(r["d"], 0) + r["n"]
+        est_days[r["es"]][r["d"]] = est_days[r["es"]].get(r["d"], 0) + r["n"]
+        t = sums.setdefault(r["d"], [0.0, 0, 0.0, 0])
+        t[0] += r["lsum"] or 0
+        t[1] += r["ln"]
+        t[2] += r["esum"] or 0
+        t[3] += r["en"]
+    days_list = sorted(sums)
+    totals = lambda m: {k: sum(v.values()) for k, v in m.items()}  # noqa: E731
+    all_l = sum(t[1] for t in sums.values())
+    all_e = sum(t[3] for t in sums.values())
+    return {"days": days_list, "lean": lean_days, "est": est_days, "basis": basis, "basis_text": BASES[basis],
+            "lean_avg": {d: round(t[0] / t[1], 2) if t[1] else None for d, t in sums.items()},
+            "est_avg": {d: round(t[2] / t[3], 2) if t[3] else None for d, t in sums.items()},
+            "lean_totals": totals(lean_days), "est_totals": totals(est_days),
+            "lean_mean": round(sum(t[0] for t in sums.values()) / all_l, 2) if all_l else None,
+            "est_mean": round(sum(t[2] for t in sums.values()) / all_e, 2) if all_e else None,
+            "storylines": [dict(r) for r in con.execute(
+                "SELECT l.id, l.title FROM storylines l WHERE l.pilot=1 OR l.id IN (SELECT storyline_id FROM storyline_stories "
+                "GROUP BY storyline_id HAVING COUNT(*)>=3) ORDER BY l.pilot DESC, l.title LIMIT 80")]}

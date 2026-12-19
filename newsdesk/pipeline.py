@@ -32,9 +32,9 @@ STAGES = [
     ("extract", "Events and claims", "Who did what, numbers and who said them, pulled from each story", False,
      "SELECT COUNT(DISTINCT story_id) FROM events",
      "SELECT COUNT(*) FROM stories st WHERE NOT EXISTS (SELECT 1 FROM events e WHERE e.story_id=st.id)", None),
-    ("score", "Scored", "Importance score with its parts", False,
+    ("score", "Scored", "Importance score with its parts", True,
      "SELECT COUNT(DISTINCT story_id) FROM scores",
-     "SELECT COUNT(*) FROM stories st WHERE NOT EXISTS (SELECT 1 FROM scores sc WHERE sc.story_id=st.id)", None),
+     "SELECT COUNT(*) FROM stories st WHERE st.status<>'merged' AND st.score IS NULL", None),
     ("slant", "Left-right and establishment", "Two scores per article by the local model (idle time and overnight; English text needed)", True,
      "SELECT COUNT(DISTINCT article_id) FROM article_slants",
      "SELECT COUNT(*) FROM articles a WHERE a.wire_of IS NULL AND NOT EXISTS "
