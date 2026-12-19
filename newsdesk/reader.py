@@ -9,7 +9,9 @@ time, and the page fills in as they come.
 Results are kept in var/reader/<id>.json (the worker stays the only writer of the database),
 so an article read once opens instantly next time. The work runs in a thread inside the Desk
 (API) process, one article at a time, because a person is waiting for it. It stops between
-pieces when another program (Forge) has paused the GPU, and carries on when the pause ends.
+pieces when another program (Forge) has paused the GPU (cutting a running request at once), and
+carries on when the pause ends. While it translates it leaves a mark that the worker reports in
+the GPU state file, so Forge sees the card as busy.
 """
 
 from __future__ import annotations
@@ -164,14 +166,23 @@ def translate_paras(aid: int, lang: str, paras: list[dict], s: dict, client=None
             return
         system = SYSTEM.replace("LANG", translate.LANG_NAMES.get(lang, lang))
         todo = [k for k, p in enumerate(paras) if not p.get("en")]
-        for k in range(0, len(todo), CHUNK):
-            while gpu.paused():
+        k = 0
+        while k < len(todo):
+            if gpu.paused():
                 _save(aid, {"state": "waiting", "paras": paras, "by": model,
                             "error": "Another program has paused use of the graphics card; carrying on when it ends."})
                 time.sleep(5)
+                continue
             part = todo[k:k + CHUNK]
-            text = translate.chat_json(client, url, model, system,
-                                       json.dumps({"items": [{"i": i, "text": paras[i]["orig"]} for i in part]}, ensure_ascii=False))
+            try:
+                with gpu.desk_using(model, url):
+                    text = translate.chat_json(
+                        client, url, model, system,
+                        json.dumps({"items": [{"i": i, "text": paras[i]["orig"]} for i in part]}, ensure_ascii=False),
+                        think=bool(s.get("reader_think", False)), stop=gpu.paused)
+            except gpu.Paused:
+                continue                         # cut part-way: this chunk again once the pause ends
+            k += CHUNK
             try:
                 rows = json.loads(text).get("items", [])
             except (ValueError, AttributeError):

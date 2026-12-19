@@ -64,3 +64,51 @@ def test_read_page():
     assert d["paras"][0]["en"] == "Strike" and not d["english"]
     assert web.get("/read/999999").status_code == 404
     assert f'href="/read/{en_id}"' in web.get("/").text
+
+
+def test_reader_marks_gpu_use_and_stops_on_pause(tmp_path, monkeypatch):
+    from newsdesk import config, gpu
+    ru_id = setup_news()
+    monkeypatch.setenv("NEWSDESK_GPU_DIR", str(tmp_path))
+    seen_busy = []
+
+    def handler(req):
+        if req.url.path == "/api/tags":
+            return httpx.Response(200, json={"models": [{"name": "qwen3.6:35b"}]})
+        body = json.loads(req.content)
+        assert body["think"] is False                        # thinking off by default in the reader
+        seen_busy.append(gpu.GUARD.state()["busy"])          # the worker would report the GPU busy now
+        items = json.loads(body["messages"][1]["content"])["items"]
+        text = json.dumps({"items": [{"i": it["i"], "en": "EN"} for it in items]})
+        return httpx.Response(200, text=json.dumps({"message": {"content": text}}) + "\n")
+    paras = [{"orig": f"Абзац {k}", "en": None} for k in range(3)]
+    reader.translate_paras(ru_id, "ru", paras, {}, httpx.Client(transport=httpx.MockTransport(handler)))
+    assert seen_busy == [True] and not gpu.GUARD.state()["busy"]   # mark gone afterwards
+    assert not (config.home() / "state" / gpu.OTHER).exists()
+    # a pause cuts a running request between pieces
+    stops = iter([False, True])
+
+    def slow(req):
+        if req.url.path == "/api/tags":
+            return httpx.Response(200, json={"models": [{"name": "qwen3.6:35b"}]})
+        return httpx.Response(200, text="\n".join(json.dumps({"message": {"content": "x"}}) for _ in range(5)))
+    from newsdesk import translate
+    import pytest
+    monkeypatch.setattr(translate.time, "monotonic", iter(range(0, 100)).__next__)
+    with pytest.raises(gpu.Paused):
+        translate.chat_json(httpx.Client(transport=httpx.MockTransport(slow)), "http://o", "m", "s", "u",
+                            stop=lambda: next(stops))
+
+
+def test_think_switch_dropped_for_models_without_it():
+    from newsdesk import translate
+    bodies = []
+
+    def handler(req):
+        body = json.loads(req.content)
+        bodies.append(body)
+        if "think" in body:
+            return httpx.Response(400, json={"error": "model does not support thinking"})
+        return httpx.Response(200, text=json.dumps({"message": {"content": "{}"}}) + "\n")
+    out = translate.chat_json(httpx.Client(transport=httpx.MockTransport(handler)), "http://o", "m", "s", "u", think=False)
+    assert out == "{}" and len(bodies) == 2 and "think" not in bodies[1]
