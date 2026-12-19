@@ -35,7 +35,7 @@ STAGES = [
     ("score", "Scored", "Importance score with its parts", False,
      "SELECT COUNT(DISTINCT story_id) FROM scores",
      "SELECT COUNT(*) FROM stories st WHERE NOT EXISTS (SELECT 1 FROM scores sc WHERE sc.story_id=st.id)", None),
-    ("slant", "Left-right and establishment", "Two scores per article with a political angle", False,
+    ("slant", "Left-right and establishment", "Two scores per article by the local model (idle time and overnight; English text needed)", True,
      "SELECT COUNT(DISTINCT article_id) FROM article_slants",
      "SELECT COUNT(*) FROM articles a WHERE a.wire_of IS NULL AND NOT EXISTS "
      "(SELECT 1 FROM article_slants x WHERE x.article_id=a.id)", None),

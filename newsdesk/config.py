@@ -53,7 +53,12 @@ DEFAULTS: dict = {
     "storyline_seed_join": 0.62,     # how close a story must be to a pilot's description to join it
     "storyline_new_outlets": 4,      # a story covered by this many outlets that fits no storyline starts a new one
     "wiki_match": 0.70,              # a Wikipedia Current events item counts as found when a story is this close
-    "vector_keep_days": 90,          # article vectors older than this are dropped (story vectors are kept)
+    "vector_keep_days": 90,
+    "slant_on": True,                # rate articles left-right and for/against the establishment with the local model (idle / quiet hours)
+    "slant_model": "",               # Ollama model; empty = the translation model, else the first of the preferred list
+    "slant_per_run": 150,            # articles per run (stories several outlets covered first, newest first)
+    "slant_batch": 8,                # articles per request to the model
+    "slant_min_articles": 10,        # rated articles an outlet needs (last 90 days) before it gets an average          # article vectors older than this are dropped (story vectors are kept)
 }
 
 

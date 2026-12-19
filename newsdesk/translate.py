@@ -52,25 +52,7 @@ def ask(client, url: str, model: str, items: list[dict]) -> dict[int, tuple[str,
     """Translate a batch. items: [{i, lang, h, l}] -> {i: (headline, lead)}."""
     payload = [{"i": it["i"], "language": LANG_NAMES.get(it["lang"], it["lang"]), "h": it["h"], "l": it["l"]}
                for it in items]
-    body = {"model": model, "stream": True, "format": "json", "keep_alive": "5m",
-            "options": {"temperature": 0, "num_ctx": 8192},
-            "messages": [{"role": "system", "content": SYSTEM},
-                         {"role": "user", "content": json.dumps({"items": payload}, ensure_ascii=False)}]}
-    # streamed, so a GPU pause can cut it between pieces: leaving the stream early closes the
-    # connection and Ollama stops generating
-    parts = []
-    with client.stream("POST", f"{url}/api/chat", timeout=300, json=body) as r:
-        r.raise_for_status()
-        for line in r.iter_lines():
-            if gpu.GUARD.cut:
-                raise gpu.Paused()
-            if not line.strip():
-                continue
-            try:
-                parts.append(json.loads(line).get("message", {}).get("content", ""))
-            except ValueError:
-                continue
-    text = "".join(parts)
+    text = chat_json(client, url, model, SYSTEM, json.dumps({"items": payload}, ensure_ascii=False))
     try:
         data = json.loads(text)
     except ValueError:
@@ -86,6 +68,27 @@ def ask(client, url: str, model: str, items: list[dict]) -> dict[int, tuple[str,
         if h:
             out[i] = (h[:500], str(x.get("l") or "").strip()[:1500])
     return out
+
+
+def chat_json(client, url: str, model: str, system: str, user: str, ctx: int = 8192) -> str:
+    """One chat call asking for JSON. Streamed, so a GPU pause can cut it between pieces: leaving
+    the stream early closes the connection and Ollama stops generating."""
+    body = {"model": model, "stream": True, "format": "json", "keep_alive": "5m",
+            "options": {"temperature": 0, "num_ctx": ctx},
+            "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}]}
+    parts = []
+    with client.stream("POST", f"{url}/api/chat", timeout=300, json=body) as r:
+        r.raise_for_status()
+        for line in r.iter_lines():
+            if gpu.GUARD.cut:
+                raise gpu.Paused()
+            if not line.strip():
+                continue
+            try:
+                parts.append(json.loads(line).get("message", {}).get("content", ""))
+            except ValueError:
+                continue
+    return "".join(parts)
 
 
 def waiting(con, limit: int) -> list:

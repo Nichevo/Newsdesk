@@ -45,6 +45,15 @@ Optional keys (Guardian, NYT, Brave) go in `.env`; see `.env.example`.
 - `newsdesk-group --rebuild [--join 0.78]` makes all stories again from the kept vectors and
   prints the check numbers, to compare settings. Stories are not in the summary yet.
 
+## Leaning (measured)
+
+The local model rates each article -3..+3 for **lean** (left to right, by its own country's
+conventions; empty when there is no political angle) and **establishment** (against the people in
+power in the outlet's country, to repeating the official line), with the cues it used. Outlets get
+a 90-day average with its spread (Leaning page, needs 10 rated articles). Fixes on an outlet page
+(article or outlet) win over the model and are kept as test cases. Runs in idle time and overnight;
+stories several outlets covered go first. Storyline pages show coverage by side over time.
+
 ## Sharing the GPU
 
 Another program (such as Forge) can pause Newsdesk's model use by writing
@@ -79,6 +88,7 @@ vectors wait; everything else carries on. See [docs/gpu-pause.md](docs/gpu-pause
 | `newsdesk/gdelt.py` | GDELT daily history (counts per country) |
 | `newsdesk/group.py`, `data/storylines.toml` | Vectors, stories, storylines, Wikipedia check |
 | `newsdesk/stories.py` | Reading stories for the pages, good/mixed marks |
+| `newsdesk/slant.py` | Left-right and establishment per article and outlet, hand fixes |
 | `newsdesk/gpu.py` | GPU pause file and state file for other programs |
 | `newsdesk/api.py` | Local API and the Desk page |
 
