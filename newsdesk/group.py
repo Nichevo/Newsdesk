@@ -42,11 +42,12 @@ import numpy as np
 from newsdesk import config, db, gpu
 
 log = logging.getLogger("newsdesk.group")
-METHOD = 1
+METHOD = 2                # bump when grouping changes: stories are then made again from the kept vectors
 
 # multilingual models first; nomic-embed-text is English-mostly, which is why English text is used where we have it
 EMBED_PREFER = ["bge-m3", "snowflake-arctic-embed2", "multilingual-e5", "nomic-embed-text-v2", "nomic-embed-text",
                 "mxbai-embed-large", "snowflake-arctic-embed", "all-minilm"]
+MULTILINGUAL = ("bge-m3", "snowflake-arctic-embed2", "multilingual-e5", "nomic-embed-text-v2")
 EMBED_BATCH = 64
 MEM_KEEP = 200            # newest member vectors kept per open story for the member check
 
@@ -205,13 +206,23 @@ def article_text(r) -> str:
     return f"{h}. {lead[:300]}".strip()
 
 
-def waiting_articles(con, model: str, limit: int, wait_hours: float, now: datetime | None = None) -> list:
+def too_old(max_age_days: float) -> str:
+    """SQL condition: the article was dated more than this many days before we saw it (a resent old piece)."""
+    if not max_age_days:
+        return "0"
+    return f"(a.published_at IS NOT NULL AND julianday(a.seen_at) - julianday(a.published_at) > {float(max_age_days)})"
+
+
+def waiting_articles(con, model: str, limit: int, wait_hours: float, now: datetime | None = None,
+                     max_age_days: float = 0) -> list:
+    if any(model.split("/")[-1].startswith(m) for m in MULTILINGUAL):
+        wait_hours = 0                    # the model reads the original language: no need to wait for English
     cutoff = iso((now or now_utc()) - timedelta(hours=wait_hours))
     return con.execute(
         "SELECT * FROM (SELECT a.id, a.language, a.headline, COALESCE(a.lead,'') lead, a.seen_at, "
         "(SELECT t.text FROM translations t WHERE t.article_id=a.id AND t.field='headline' ORDER BY t.made_at DESC LIMIT 1) en_h, "
         "(SELECT t.text FROM translations t WHERE t.article_id=a.id AND t.field='lead' ORDER BY t.made_at DESC LIMIT 1) en_l "
-        "FROM articles a WHERE a.wire_of IS NULL AND a.cleaned=1 "
+        f"FROM articles a WHERE a.wire_of IS NULL AND a.cleaned=1 AND NOT {too_old(max_age_days)} "
         "AND NOT EXISTS (SELECT 1 FROM vec.avec v WHERE v.article_id=a.id AND v.model=?)) x "
         "WHERE x.language='en' OR x.en_h IS NOT NULL OR x.seen_at<? ORDER BY x.seen_at DESC LIMIT ?",
         (model, cutoff, limit)).fetchall()
@@ -256,7 +267,8 @@ def embed(con, s: dict, client=None, now: datetime | None = None) -> int:
             with con:
                 con.executemany("INSERT OR REPLACE INTO vec.tvec(key, model, v) VALUES (?,?,?)",
                                 [(key, model, pack16(v)) for (key, _), v in zip(part, vs)])
-        rows = waiting_articles(con, model, int(s.get("embed_per_run", 2000)), float(s.get("group_wait_hours", 36)), now)
+        rows = waiting_articles(con, model, int(s.get("embed_per_run", 2000)), float(s.get("group_wait_hours", 36)), now,
+                                float(s.get("collect_max_age_days", 14)))
         done = 0
         for k in range(0, len(rows), EMBED_BATCH):
             part = rows[k:k + EMBED_BATCH]
@@ -392,7 +404,8 @@ def cluster(con, s: dict, now: datetime | None = None, limit: int | None = None)
     window = float(s.get("group_window_days", 3)) * 86400
     rows = con.execute(
         "SELECT a.id, a.seen_at, v.v FROM articles a JOIN vec.avec v ON v.article_id=a.id AND v.model=? "
-        "WHERE a.wire_of IS NULL AND NOT EXISTS (SELECT 1 FROM story_articles sa WHERE sa.article_id=a.id) "
+        f"WHERE a.wire_of IS NULL AND NOT {too_old(float(s.get('collect_max_age_days', 14)))} "
+        "AND NOT EXISTS (SELECT 1 FROM story_articles sa WHERE sa.article_id=a.id) "
         "ORDER BY a.seen_at LIMIT ?", (model, int(limit or s.get("group_per_run", 20000)))).fetchall()
     placed = 0
     if rows:
@@ -669,6 +682,13 @@ def check_wikipedia(con, s: dict, now: datetime | None = None, days: int = 30) -
 
 
 def run(con, s: dict) -> int:
+    """The worker's group step. After a change of method all stories are made again once."""
+    attach(con)
+    if meta(con, "model") and meta(con, "method") != str(METHOD):
+        log.info("Grouping method %s: making all stories again from the kept vectors", METHOD)
+        rep = rebuild(con, s)
+        log.info("Rebuilt: %s", rep)
+        return rep["articles_placed"]
     return cluster(con, s)
 
 
@@ -694,6 +714,8 @@ def rebuild(con, s: dict) -> dict:
         con.execute("DELETE FROM vec.lvec")
     while cluster(con, s, limit=20000):
         pass
+    with con:
+        meta(con, "method", str(METHOD))
     return report(con, s)
 
 

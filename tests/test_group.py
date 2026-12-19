@@ -205,3 +205,34 @@ def test_member_check_stops_centre_drift():
     assert pool.closest_member(j, v) < 0.75         # ... but like no article in it
     pool.join(j, 9, e[0], 1.0, set(), 1.0)
     assert pool.closest_member(j, e[0]) == 1.0
+
+
+def test_old_resent_articles_left_out_and_multilingual_does_not_wait():
+    ru_id = setup_news()
+    with db.opened() as con:
+        src = con.execute("SELECT id FROM sources WHERE on_=1 AND kind='rss' AND language='en' LIMIT 1").fetchone()[0]
+        now = datetime.now(timezone.utc)
+        with con:
+            cur = con.execute("INSERT INTO articles(source_id, url, url_key, language, published_at, seen_at, headline, lead, cleaned) "
+                              "VALUES (?,?,?,?,?,?,?,?,1)", (src, "https://x/old", "x/old", "en",
+                                                             (now - timedelta(days=40)).isoformat(timespec="seconds"),
+                                                             now.isoformat(timespec="seconds"), "Kyiv old piece resent", ""))
+        old = cur.lastrowid
+    c, _ = fake_embedder("bge-m3:latest")
+    with db.opened() as con:
+        assert group.embed(con, S, c) == 19                 # the Russian article goes in at once; the old piece not at all
+        have = {r[0] for r in con.execute("SELECT article_id FROM vec.avec")}
+        assert ru_id in have and old not in have
+
+
+def test_worker_step_rebuilds_once_after_a_method_change():
+    setup_news()
+    c, _ = fake_embedder()
+    with db.opened() as con:
+        group.embed(con, S, c)
+        group.cluster(con, S)
+        assert group.meta(con, "method") is None
+        group.run(con, S)
+        assert group.meta(con, "method") == str(group.METHOD)
+        n = con.execute("SELECT COUNT(*) FROM stories WHERE status<>'merged'").fetchone()[0]
+        assert n == 4 and group.run(con, S) == 0

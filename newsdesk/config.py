@@ -26,8 +26,8 @@ DEFAULTS: dict = {
     "quiet_hours_from": 1,           # quiet hours, local time (heavy steps may run then)
     "quiet_hours_to": 6,
     "fast_every_minutes": 5,         # fast path: clean new articles, find copies, tag countries
-    "raw_keep_days": 90,
-    "collect_max_age_days": 14,      # feed items dated older than this are not taken in (some feeds resend old pieces); 0 = take all             # raw copies of what sources sent; older days are deleted
+    "raw_keep_days": 90,             # raw copies of what sources sent; older days are deleted
+    "collect_max_age_days": 14,      # feed items dated older than this are not taken in or grouped (some feeds resend old pieces); 0 = take all
     "keep_full_score": 60,           # stories at or above this interest score keep full article text, never slimmed
     "full_text_per_day": 300,        # most full pages fetched a day (polite)
     "full_text_gap_seconds": 20,     # wait between two pages from the same site
@@ -47,7 +47,7 @@ DEFAULTS: dict = {
     "embed_per_run": 2000,           # articles turned into vectors per run
     "group_wait_hours": 36,          # non-English articles wait this long for their English version before grouping on the original
     "group_join": 0.86,              # how close (0-1) an article must be to a story's centre to join it
-    "group_member_join": 0.90,       # ... and how close to at least one article already in it (stops topic/country lumps)
+    "group_member_join": 0.88,       # ... and how close to at least one article already in it (stops topic/country lumps)
     "group_country_bonus": 0.0,      # added when the article and story name the same country
     "group_country_penalty": 0.08,   # taken off when they name only different countries
     "group_window_days": 3,          # an article only joins stories seen within this many days of it
