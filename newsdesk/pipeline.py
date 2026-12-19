@@ -29,9 +29,9 @@ STAGES = [
      "(SELECT 1 FROM story_articles sa WHERE sa.article_id=a.id)",
      "SELECT MIN(seen_at) FROM articles a WHERE a.wire_of IS NULL AND NOT EXISTS "
      "(SELECT 1 FROM story_articles sa WHERE sa.article_id=a.id)"),
-    ("extract", "Events and claims", "Who did what, numbers and who said them, pulled from each story", False,
-     "SELECT COUNT(DISTINCT story_id) FROM events",
-     "SELECT COUNT(*) FROM stories st WHERE NOT EXISTS (SELECT 1 FROM events e WHERE e.story_id=st.id)", None),
+    ("extract", "Events and claims", "Who did what, numbers and who said them, pulled from stories 2+ outlets carry (idle time)", True,
+     "SELECT COUNT(*) FROM stories WHERE events_at IS NOT NULL",
+     "SELECT COUNT(*) FROM stories WHERE status<>'merged' AND outlets>=2 AND events_at IS NULL", None),
     ("score", "Scored", "Importance score with its parts", True,
      "SELECT COUNT(DISTINCT story_id) FROM scores",
      "SELECT COUNT(*) FROM stories st WHERE st.status<>'merged' AND st.score IS NULL", None),

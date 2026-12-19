@@ -17,7 +17,7 @@ from datetime import datetime, timedelta, timezone
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
-from newsdesk import __version__, attention, config, db, gdelt, geo, gpu, measure, pipeline, saved, search, slant, stats, stories, summary, ui, worker
+from newsdesk import __version__, attention, config, events, db, gdelt, geo, gpu, measure, pipeline, saved, search, slant, stats, stories, summary, ui, worker
 
 app = FastAPI(title="Newsdesk", version=__version__)
 
@@ -1038,7 +1038,7 @@ def story_page(sid: int) -> HTMLResponse:
 <p class="muted">{st["articles"]} articles from {st["outlets"]} outlets in {st["languages"]} languages &middot; {e(st["status"])}
 &middot; first seen {e(_ago(st["first_seen"]))}, latest {e(_ago(st["last_seen"]))}{line} {_tags(st["countries"])}</p>
 <form method="post" action="/story/{sid}/mark" class="filters">Is this one event? {marks}</form>
-{_score_box(d)}{_carriers_box(d)}
+{_score_box(d)}{_events_box(_ro(events.for_story, sid) or {})}{_carriers_box(d)}
 <div id="hours"></div>
 <p class="muted">Languages: {facts(d["languages"])}<br>Owners: {facts(d["ownership"])}<br>Outlets based in: {facts(d["from"])}</p>
 {_attention_box(att)}<h2>Articles</h2>{arts}"""
@@ -1060,6 +1060,58 @@ def _score_box(d: dict) -> str:
                    f'<td class="muted">{e(sc["parts"].get(k, {}).get("why", ""))}</td></tr>' for k, most in score_mod.PARTS)
     return (f'<h2>Importance {ui.score_badge(sc["total"])}</h2><details><summary>How the score is made up</summary>'
             f'<table><tr><th>Part</th><th class="n">Points</th><th>Why</th></tr>{rows}</table></details><div id="scorehist"></div>')
+
+
+def _numbers(nums: list[dict]) -> str:
+    e = html.escape
+    out = []
+    for n in nums or []:
+        v = n.get("value")
+        if v is None:
+            continue
+        v = f"{v:,.0f}" if float(v).is_integer() else f"{v:,.2f}"
+        out.append(f'<span class="tag">{e(v)} {e(n.get("unit") or "")} {e(n.get("what") or "")}</span>'.replace("  ", " "))
+    return "".join(out)
+
+
+SIDE_WORD = {"left": "left", "centre": "centre", "right": "right", "unrated": "not measured"}
+
+
+def _events_box(ev: dict) -> str:
+    """What happened (events) and what is claimed, with differing versions side by side."""
+    e = html.escape
+    evs, topics = ev.get("events") or [], ev.get("topics") or {}
+    if not evs and not topics:
+        return ('<p class="muted">Events and claims: not read yet. The local model reads stories that 2+ outlets carry, '
+                'most important first, when the PC is idle.</p>')
+    rows = "".join(
+        f'<tr><td class="muted">{e(x["day"] or "")}</td><td><span class="tag">{e(x["kind"] or "")}</span></td>'
+        f'<td>{e(x["summary"] or "")}{_numbers(x["numbers"])}'
+        f'{("<div class=muted>" + e(", ".join(p for p in [x["place"], x["countries"]] if p)) + "</div>") if x["place"] or x["countries"] else ""}</td>'
+        f'<td class="n muted">{len(x["articles"])}</td></tr>' for x in evs)
+    disputed = set(ev.get("disputed") or [])
+
+    def version(c: dict) -> str:
+        outs = ", ".join(
+            f'<a href="/outlet/{e(o["id"])}">{e(o["name"])}</a> <span class="ln {e(SIDE_KEY.get(o["id"], "unrated"))}">'
+            f'{e(SIDE_WORD[SIDE_KEY.get(o["id"], "unrated")])}</span>' for o in c["outlet_info"][:8])
+        more = f' and {len(c["outlet_info"]) - 8} more' if len(c["outlet_info"]) > 8 else ""
+        return (f'<div style="margin:3px 0 6px 12px"><b>{e(c["what"] or "")}</b>'
+                f'{(" <span class=muted>says " + e(c["claimed_by"]) + "</span>") if c["claimed_by"] else ""}'
+                f'<div class="muted">{outs}{e(more)}</div></div>')
+
+    from newsdesk import score as score_mod
+    SIDE_KEY = {o["id"]: score_mod.lean_side(o["lean"]) for vs in topics.values() for c in vs for o in c["outlet_info"]}
+    order = sorted(topics, key=lambda t: (t not in disputed, t))
+    claims = "".join(
+        f'<div style="margin:8px 0"><b>{e(t.capitalize())}</b> '
+        f'{"<span class=tag style=color:#c4361d;border-color:#c4361d>versions differ</span>" if t in disputed else ""}'
+        f'<span class="tag">{e(topics[t][0]["kind"] or "")}</span>{"".join(version(c) for c in topics[t])}</div>' for t in order)
+    return (f'<h2>What happened</h2><table><tr><th>Day</th><th>Kind</th><th>Event</th><th class="n">Articles</th></tr>{rows}</table>'
+            + (f'<h2>Claims{" &middot; " + str(len(disputed)) + " where versions differ" if disputed else ""}</h2>'
+               f'<p class="muted">Statements that can be checked or disputed, with who says them and which outlets carry each version '
+               f'(and their measured side). Pulled by the local model from a spread of the articles; it can miss or misread things.</p>{claims}'
+               if topics else ""))
 
 
 def _carriers_box(d: dict) -> str:
@@ -1158,9 +1210,49 @@ def storyline_page(lid: int, days: int = 90) -> str:
 <p class="muted">{e(l.get("kind") or "")} {_tags(l["countries"])}</p>
 {ui.range_picker(f"/storyline/{lid}", days)}
 <div id="arts"></div><div id="outs"></div><div id="sides"></div><div id="est"></div><div id="own"></div><div id="wiki"></div><div id="tgv"></div>
+{_timeline(_ro(events.storyline_timeline, lid, days) or [])}
 <h2>Stories</h2><table><tr><th>Story</th><th class="n">Outlets</th><th class="n">Articles</th><th>Started</th></tr>
 {rows or '<tr><td colspan=4 class="muted">No stories yet.</td></tr>'}</table>"""
     return ui.page(l["title"][:60], "/stories", body, data=d, script=STORYLINE_JS, sub="One storyline over time")
+
+
+def _timeline(rows: list[dict]) -> str:
+    e = html.escape
+    if not rows:
+        return '<h2>Timeline</h2><p class="muted">No events read yet for this storyline.</p>'
+    items = "".join(
+        f'<tr><td class="muted">{e(r["day"] or "")}</td><td><span class="tag">{e(r["kind"] or "")}</span></td>'
+        f'<td>{e(r["summary"] or "")}{_numbers(r["numbers"])} <span class="muted">&middot; <a href="/story/{r["story_id"]}">story</a></span></td>'
+        f'<td class="n">{ui.score_badge(r["score"])}</td></tr>' for r in rows[-150:])
+    return (f'<h2>Timeline</h2><p class="muted">Events pulled from this storyline\'s stories, oldest first.</p>'
+            f'<table><tr><th>Day</th><th>Kind</th><th>Event</th><th class="n">Score</th></tr>{items}</table>')
+
+
+@app.get("/api/events")
+def api_events(days: int = 7, kind: str = "", country: str = "") -> list[dict]:
+    return _ro(events.latest, max(1, min(days, 365)), kind if kind in events.KINDS else "", country[:3]) or []
+
+
+@app.get("/events", response_class=HTMLResponse)
+def events_page(days: int = 7, kind: str = "", country: str = "") -> str:
+    e = html.escape
+    rows = api_events(days, kind, country)
+    sel = lambda v, cur: " selected" if str(v) == str(cur) else ""  # noqa: E731
+    form = f"""<form class="filters" method="get">
+<select name="days">{"".join(f'<option value="{v}"{sel(v, days)}>{n}</option>' for v, n in [(1, "Last day"), (3, "Last 3 days"), (7, "Last week"), (30, "Last 30 days")])}</select>
+<select name="kind"><option value="">All kinds</option>{"".join(f'<option{sel(k, kind)}>{k}</option>' for k in events.KINDS)}</select>
+<input name="country" value="{e(country)}" placeholder="Country (ISO3)" size="14"><button>Show</button> <a href="/events">Clear</a></form>"""
+    items = "".join(
+        f'<tr><td class="muted">{e(r["day"] or "")}</td><td><span class="tag">{e(r["kind"] or "")}</span></td>'
+        f'<td><a href="/story/{r["story_id"]}">{e(r["summary"] or "")}</a>{_numbers(r["numbers"])}'
+        f'<div class="muted">{e(", ".join(p for p in [r["place"], r["countries"]] if p))}</div></td>'
+        f'<td class="n">{ui.score_badge(r["score"])}</td><td class="n">{r["outlets"]}</td><td class="n">{r["topics"] or ""}</td></tr>'
+        for r in rows)
+    body = f"""{form}<p class="muted">Who did what, where and when, pulled by the local model from stories that 2+ outlets carry
+(most important first, when the PC is idle). Click one for its story, claims and the versions outlets give.</p>
+<table><tr><th>Day</th><th>Kind</th><th>Event</th><th class="n">Score</th><th class="n">Outlets</th><th class="n">Claim topics</th></tr>
+{items or '<tr><td colspan=6 class="muted">No events read yet.</td></tr>'}</table>"""
+    return ui.page("Events", "/events", body, sub="What happened, from the stories")
 
 
 @app.get("/api/stories/check")
