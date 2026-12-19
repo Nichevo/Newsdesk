@@ -41,6 +41,7 @@ DEFAULTS: dict = {
     "translate_model": "",           # Ollama model to use; empty = first installed of a preferred list
     "translate_per_run": 200,        # articles per run (newest first)
     "translate_batch": 10,           # articles per request to the model
+    "translate_think": False,        # let a thinking model think first: False (fast; thinking cut off 1 in 3 replies at the token limit), True, or "model" for its own default
     "ollama_url": "http://127.0.0.1:11434",
     "group_on": True,                # group articles into stories and stories into storylines (trial: not used by the summary yet)
     "embed_model": "",               # Ollama embedding model; empty = first installed of a preferred list (bge-m3, nomic-embed-text ...)
@@ -70,6 +71,7 @@ DEFAULTS: dict = {
     "slant_model": "",               # Ollama model; empty = the translation model, else the first of the preferred list
     "slant_per_run": 150,            # articles per run (stories several outlets covered first, newest first)
     "slant_batch": 8,                # articles per request to the model
+    "slant_think": "model",          # thinking before rating: "model" (its own default), True or False
     "slant_min_articles": 10,        # rated articles an outlet needs (last 90 days) before it gets an average
     "events_on": True,               # pull events (who did what, where, when, numbers) and claims from stories with the local model (idle / quiet hours)
     "events_model": "",              # Ollama model; empty = the translation model, else the first of the preferred list
@@ -77,6 +79,7 @@ DEFAULTS: dict = {
     "events_min_outlets": 2,         # only stories at least this many outlets carry
     "events_articles": 14,           # articles read per story, spread across outlets, sides and languages
     "events_again_growth": 0.5,      # read a story again once it has grown by this share of articles
+    "events_think": "model",         # thinking before pulling out events: "model" (its own default), True or False
     "reader_think": False,           # let a thinking model think before translating reader paragraphs (slower, slightly better wording)
 }
 

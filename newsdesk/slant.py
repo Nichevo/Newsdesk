@@ -62,12 +62,13 @@ def _num(x):
     return max(-3.0, min(3.0, round(v, 1)))
 
 
-def ask(client, url: str, model: str, items: list[dict]) -> dict[int, tuple]:
+def ask(client, url: str, model: str, items: list[dict], think: bool | None = None) -> dict[int, tuple]:
     """items: [{i, outlet, country, h, l}] -> {i: (lean, establishment, why)}"""
-    text = translate.chat_json(client, url, model, SYSTEM, json.dumps({"items": items}, ensure_ascii=False))
+    text = translate.chat_json(client, url, model, SYSTEM, json.dumps({"items": items}, ensure_ascii=False), think=think)
     try:
         data = json.loads(text)
     except ValueError:
+        translate.note("bad_json")
         return {}
     rows = data.get("items", data) if isinstance(data, dict) else data
     out = {}
@@ -124,7 +125,8 @@ def rate(con, s: dict, client=None) -> int:
                      for n, a in enumerate(batch)]
             try:
                 with gpu.GUARD.using(client, model, "chat", url):
-                    got = ask(client, url, model, items)
+                    think = translate.think_setting(s, "slant_think", None)
+                    got = translate.split_retry(lambda xs: ask(client, url, model, xs, think), items, "Slant")
             except gpu.Paused:
                 log.info("Slant paused: another program has the GPU")
                 break

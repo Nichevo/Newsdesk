@@ -113,15 +113,18 @@ def run_step(con, step: Step, s: dict) -> dict:
     with con:
         rid = con.execute("INSERT INTO runs(step, method_version, started_at) VALUES (?,?,?)",
                           (step.name, step.method_version, now())).lastrowid
+    translate.take_notes()
     try:
         n = step.run(con, s)
+        note = translate.take_notes()
         with con:
-            con.execute("UPDATE runs SET finished_at=?, done=? WHERE id=?", (now(), n, rid))
-        return {"step": step.name, "done": n}
+            con.execute("UPDATE runs SET finished_at=?, done=?, note=? WHERE id=?", (now(), n, note, rid))
+        return {"step": step.name, "done": n, **({"note": note} if note else {})}
     except Exception as exc:  # a failing step is noted and the loop goes on
         log.exception("step %s failed", step.name)
         with con:
-            con.execute("UPDATE runs SET finished_at=?, error=? WHERE id=?", (now(), str(exc)[:500], rid))
+            con.execute("UPDATE runs SET finished_at=?, error=?, note=? WHERE id=?",
+                        (now(), str(exc)[:500], translate.take_notes(), rid))
         return {"step": step.name, "error": str(exc)}
 
 
@@ -164,7 +167,7 @@ def main() -> None:
     try:
         while True:
             for r in once(con):
-                log.info("%s: %s", r["step"], r.get("error") or f"{r['done']} done")
+                log.info("%s: %s", r["step"], r.get("error") or f"{r['done']} done" + (f" ({r['note']})" if r.get("note") else ""))
             time.sleep(30)
     except KeyboardInterrupt:
         gpu.GUARD.stop()

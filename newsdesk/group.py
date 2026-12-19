@@ -39,7 +39,7 @@ from pathlib import Path
 
 import numpy as np
 
-from newsdesk import config, db, gpu
+from newsdesk import config, db, gpu, translate
 
 log = logging.getLogger("newsdesk.group")
 METHOD = 3                # bump when grouping changes: stories are then made again from the kept vectors
@@ -188,9 +188,8 @@ def sync_pilots(con) -> dict[str, int]:
 # ---------------------------------------------------------------------------------------------- 1. vectors
 
 def pick_model(client, url: str, want: str = "") -> str | None:
-    try:
-        names = [m["name"] for m in client.get(f"{url}/api/tags", timeout=10).json().get("models", [])]
-    except Exception:
+    names = translate.installed(client, url)
+    if names is None:
         return None
     if want:
         return want if want in names else (f"{want}:latest" if f"{want}:latest" in names else None)
