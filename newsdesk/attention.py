@@ -435,9 +435,12 @@ def overview(con, day: str | None = None) -> dict:
         "SUM(CASE WHEN x.source='hn' AND x.metric='comments' THEN x.value ELSE 0 END) hn_comments, "
         "SUM(CASE WHEN x.source='bluesky' AND x.metric='posts' THEN x.value ELSE 0 END) bsky_posts, "
         "SUM(CASE WHEN x.source='bluesky' AND x.metric='likes' THEN x.value ELSE 0 END) bsky_likes "
-        "FROM stories st JOIN story_articles sa ON sa.story_id=st.id JOIN attention x ON x.kind='article' "
-        "AND x.target=CAST(sa.article_id AS TEXT) AND x.source IN ('hn','bluesky') "
-        "AND x.at=(SELECT MAX(at) FROM attention y WHERE y.kind='article' AND y.target=x.target AND y.source=x.source AND y.metric=x.metric) "
+        # the latest reading per article, source and metric first, then join to stories (fast whatever the plan)
+        "FROM (SELECT y.target, y.source, y.metric, y.value FROM attention y "
+        "      JOIN (SELECT target, source, metric, MAX(at) at FROM attention WHERE kind='article' "
+        "            AND source IN ('hn','bluesky') GROUP BY target, source, metric) l "
+        "      ON l.target=y.target AND l.source=y.source AND l.metric=y.metric AND l.at=y.at WHERE y.kind='article') x "
+        "JOIN story_articles sa ON CAST(sa.article_id AS TEXT)=x.target JOIN stories st ON st.id=sa.story_id "
         "WHERE st.last_seen>=? GROUP BY st.id ORDER BY (hn_points + bsky_likes) DESC LIMIT 30",
         ((datetime.now(timezone.utc) - timedelta(days=3)).isoformat(timespec="seconds"),))]
     keys = {"nyt": bool(os.environ.get("NYT_API_KEY")), "guardian": bool(os.environ.get("GUARDIAN_API_KEY")),

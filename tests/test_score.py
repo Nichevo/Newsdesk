@@ -80,3 +80,29 @@ def test_pages_show_score_and_leanings():
     t = web.get("/api/leaning-trend?basis=outlet&min_score=1").json()
     assert sum(t["lean_totals"].values()) > 0
     assert web.get("/api/leaning-trend?country=JPN").json()["lean_totals"]["left"] == 0
+
+
+def test_speed_indexes_are_used():
+    from newsdesk import db
+    with db.opened() as con:
+        db.migrate(con)
+        names = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='index'")}
+        assert {"articles_wire_of", "articles_source_seen", "sources_outlet"} <= names
+        plan = " ".join(r[3] for r in con.execute(
+            "EXPLAIN QUERY PLAN SELECT a.id, (SELECT COUNT(*) FROM articles c WHERE c.wire_of=a.id) FROM articles a"))
+        assert "articles_wire_of" in plan
+
+
+def test_attention_shared_uses_latest_reading():
+    from newsdesk import attention
+    build()
+    with db.opened() as con:
+        aid, sid = con.execute("SELECT sa.article_id, sa.story_id FROM story_articles sa JOIN stories st ON st.id=sa.story_id "
+                               "WHERE st.title LIKE '%Japan%' LIMIT 1").fetchone()
+        with con:
+            for src, metric, v, at in [("hn", "points", 10, "2026-01-01T00:00:00"), ("hn", "points", 50, "2026-01-02T00:00:00"),
+                                       ("bluesky", "likes", 7, "2026-01-01T00:00:00")]:
+                con.execute("INSERT INTO attention(kind, target, source, metric, value, at) VALUES ('article',?,?,?,?,?)",
+                            (str(aid), src, metric, v, at))
+        shared = attention.overview(con)["shared"]
+        assert [(r["id"], r["hn_points"], r["bsky_likes"]) for r in shared] == [(sid, 50, 7)]
