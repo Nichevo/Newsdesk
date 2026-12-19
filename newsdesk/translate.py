@@ -58,10 +58,27 @@ SYSTEM = ("You translate news headlines and their summaries into plain, natural 
           "with one entry for every item you were given.")
 
 
-def pick_model(client, url: str, want: str = "") -> str | None:
+LIST_KEEP = 900                # seconds the installed-model list is kept before Ollama is asked again
+_models: dict[str, tuple[float, list[str]]] = {}
+
+
+def installed(client, url: str) -> list[str] | None:
+    """Ollama's installed models, asked at most every 15 minutes (each worker step used to ask on every run).
+    None when Ollama does not answer (not kept, so the next run asks again)."""
+    hit = _models.get(url)
+    if hit and time.monotonic() - hit[0] < LIST_KEEP:
+        return hit[1]
     try:
         names = [m["name"] for m in client.get(f"{url}/api/tags", timeout=10).json().get("models", [])]
     except Exception:
+        return None
+    _models[url] = (time.monotonic(), names)
+    return names
+
+
+def pick_model(client, url: str, want: str = "") -> str | None:
+    names = installed(client, url)
+    if names is None:
         return None
     if want:
         return want if want in names or f"{want}:latest" in names else None

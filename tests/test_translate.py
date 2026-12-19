@@ -26,6 +26,7 @@ def fake_ollama(model="qwen3:14b", broken=False):
 def test_pick_model_prefers_list_and_respects_setting():
     c, _ = fake_ollama("qwen3-coder:30b")
     assert translate.pick_model(c, "http://x") is None  # coder models change meanings
+    translate._models.clear()
     c, _ = fake_ollama("qwen3:14b")
     assert translate.pick_model(c, "http://x") == "qwen3:14b"
     assert translate.pick_model(c, "http://x", "qwen3:14b") == "qwen3:14b"
@@ -93,3 +94,19 @@ def test_cut_off_replies_are_retried_smaller_and_noted():
         assert con.execute("SELECT note FROM runs ORDER BY id DESC").fetchone()[0] == r["note"]
     assert translate.think_setting({"translate_think": "model"}, "translate_think", False) is None
     assert translate.think_setting({}, "translate_think", False) is False
+
+
+def test_model_list_is_asked_once_per_quarter_hour(monkeypatch):
+    asked = []
+
+    def handler(req):
+        asked.append(req.url.path)
+        return httpx.Response(200, json={"models": [{"name": "qwen3.6:35b"}]})
+    c = httpx.Client(transport=httpx.MockTransport(handler))
+    for _ in range(5):
+        assert translate.pick_model(c, "http://o") == "qwen3.6:35b"
+    assert asked == ["/api/tags"]
+    clock = [translate.time.monotonic() + translate.LIST_KEEP + 1]
+    monkeypatch.setattr(translate.time, "monotonic", lambda: clock[0])
+    translate.pick_model(c, "http://o")
+    assert len(asked) == 2
