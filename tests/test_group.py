@@ -236,3 +236,28 @@ def test_worker_step_rebuilds_once_after_a_method_change():
         assert group.meta(con, "method") == str(group.METHOD)
         n = con.execute("SELECT COUNT(*) FROM stories WHERE status<>'merged'").fetchone()[0]
         assert n == 4 and group.run(con, S) == 0
+
+
+def test_moves_to_a_better_model_when_installed_then_groups_again_once():
+    setup_news()
+    c, _ = fake_embedder()                               # only nomic-embed-text installed
+    with db.opened() as con:
+        group.embed(con, S, c)
+        group.run(con, S)
+        assert group.meta(con, "model") == "nomic-embed-text:latest"
+    c2, _ = fake_embedder("bge-m3:latest")               # bge-m3 pulled later (nomic still there too)
+    def both(req):
+        if req.url.path == "/api/tags":
+            return httpx.Response(200, json={"models": [{"name": "nomic-embed-text:latest"}, {"name": "bge-m3:latest"}]})
+        return c2._transport.handle_request(req)
+    c3 = httpx.Client(transport=httpx.MockTransport(both))
+    with db.opened() as con:
+        assert group.run(con, S) == 0                    # nothing new yet
+        group.embed(con, {**S, "embed_per_run": 5}, c3)  # switches; only part of the vectors done
+        assert group.meta(con, "model") == "bge-m3:latest" and group.meta(con, "method") == "switch"
+        assert group.run(con, S) == 0                    # waits for the rest
+        while group.embed(con, S, c3):
+            pass
+        assert group.run(con, S) == 19                   # all made again with the new model (the Russian one too)
+        assert group.meta(con, "method") == str(group.METHOD)
+        assert {r[0] for r in con.execute("SELECT DISTINCT model FROM vec.avec")} == {"bge-m3:latest"}
