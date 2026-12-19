@@ -45,6 +45,12 @@ Optional keys (Guardian, NYT, Brave) go in `.env`; see `.env.example`.
 - `newsdesk-group --rebuild [--join 0.78]` makes all stories again from the kept vectors and
   prints the check numbers, to compare settings. Stories are not in the summary yet.
 
+## Sharing the GPU
+
+Another program (such as Forge) can pause Newsdesk's model use by writing
+`%LOCALAPPDATA%\Newsdesk\gpu-pause.json`, and read `gpu-state.json` beside it. Translation and
+vectors wait; everything else carries on. See [docs/gpu-pause.md](docs/gpu-pause.md).
+
 ## How it fits with worldmodel
 
 - Newsdesk is the only writer of its database (`var\news.sqlite`, SQLite in WAL mode, so
@@ -73,6 +79,7 @@ Optional keys (Guardian, NYT, Brave) go in `.env`; see `.env.example`.
 | `newsdesk/gdelt.py` | GDELT daily history (counts per country) |
 | `newsdesk/group.py`, `data/storylines.toml` | Vectors, stories, storylines, Wikipedia check |
 | `newsdesk/stories.py` | Reading stories for the pages, good/mixed marks |
+| `newsdesk/gpu.py` | GPU pause file and state file for other programs |
 | `newsdesk/api.py` | Local API and the Desk page |
 
 Tests: `pip install -e ".[test]"` then `pytest`.

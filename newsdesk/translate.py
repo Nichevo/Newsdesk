@@ -14,6 +14,8 @@ import json
 import logging
 from datetime import datetime, timezone
 
+from newsdesk import gpu
+
 log = logging.getLogger("newsdesk.translate")
 
 # best first; tried on real headlines in 10 languages (Dec 2026): qwen3.6:35b made no clear errors,
@@ -50,13 +52,25 @@ def ask(client, url: str, model: str, items: list[dict]) -> dict[int, tuple[str,
     """Translate a batch. items: [{i, lang, h, l}] -> {i: (headline, lead)}."""
     payload = [{"i": it["i"], "language": LANG_NAMES.get(it["lang"], it["lang"]), "h": it["h"], "l": it["l"]}
                for it in items]
-    r = client.post(f"{url}/api/chat", timeout=300, json={
-        "model": model, "stream": False, "format": "json", "keep_alive": "5m",
-        "options": {"temperature": 0, "num_ctx": 8192},
-        "messages": [{"role": "system", "content": SYSTEM},
-                     {"role": "user", "content": json.dumps({"items": payload}, ensure_ascii=False)}]})
-    r.raise_for_status()
-    text = r.json().get("message", {}).get("content", "")
+    body = {"model": model, "stream": True, "format": "json", "keep_alive": "5m",
+            "options": {"temperature": 0, "num_ctx": 8192},
+            "messages": [{"role": "system", "content": SYSTEM},
+                         {"role": "user", "content": json.dumps({"items": payload}, ensure_ascii=False)}]}
+    # streamed, so a GPU pause can cut it between pieces: leaving the stream early closes the
+    # connection and Ollama stops generating
+    parts = []
+    with client.stream("POST", f"{url}/api/chat", timeout=300, json=body) as r:
+        r.raise_for_status()
+        for line in r.iter_lines():
+            if gpu.GUARD.cut:
+                raise gpu.Paused()
+            if not line.strip():
+                continue
+            try:
+                parts.append(json.loads(line).get("message", {}).get("content", ""))
+            except ValueError:
+                continue
+    text = "".join(parts)
     try:
         data = json.loads(text)
     except ValueError:
@@ -97,7 +111,7 @@ def save(con, art, by: str, h: str, l: str) -> None:
 
 
 def run(con, s: dict, client=None) -> int:
-    if not s.get("translate_on", True):
+    if not s.get("translate_on", True) or gpu.paused():
         return 0
     import httpx
 
@@ -116,7 +130,11 @@ def run(con, s: dict, client=None) -> int:
             batch = todo[k:k + size]
             items = [{"i": n, "lang": a["language"], "h": a["headline"], "l": a["lead"][:400]} for n, a in enumerate(batch)]
             try:
-                got = ask(client, url, model, items)
+                with gpu.GUARD.using(client, model, "chat", url):
+                    got = ask(client, url, model, items)
+            except gpu.Paused:
+                log.info("Translation paused: another program has the GPU")
+                break
             except Exception as exc:
                 log.warning("Translation stopped: %s", exc)
                 break
