@@ -11,7 +11,7 @@ import re
 from collections import Counter
 from datetime import datetime, timedelta, timezone
 
-OWNERSHIP = ["independent", "public", "state", "party", "unknown"]
+OWNERSHIP = ["independent", "public", "state", "party", "official", "unknown"]
 
 # Common words left out of "rising words" (English headlines only for now; other languages
 # join once headlines are translated in the overnight path).

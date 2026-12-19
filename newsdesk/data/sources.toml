@@ -15,7 +15,7 @@ country = "NZL"
 lang = "en"
 ownership = "public"
 every = 30
-feeds = [["world", "https://www.rnz.co.nz/rss/world.xml"], ["nz", "https://www.rnz.co.nz/rss/national.xml"], ["pacific", "https://www.rnz.co.nz/rss/pacific.xml"]]
+feeds = [["world", "https://www.rnz.co.nz/rss/world.xml"], ["nz", "https://www.rnz.co.nz/rss/national.xml"], ["pacific", "https://www.rnz.co.nz/rss/pacific.xml"], ["business", "https://www.rnz.co.nz/rss/business.xml"]]
 [[outlet]]
 id = "bbc"
 name = "BBC News"
@@ -116,7 +116,7 @@ name = "South China Morning Post"
 country = "HKG"
 lang = "en"
 ownership = "independent"
-feeds = [["world", "https://www.scmp.com/rss/91/feed"], ["china", "https://www.scmp.com/rss/4/feed"]]
+feeds = [["world", "https://www.scmp.com/rss/91/feed"], ["china", "https://www.scmp.com/rss/4/feed"], ["business", "https://www.scmp.com/rss/92/feed/"]]
 [[outlet]]
 id = "the_hindu"
 name = "The Hindu"
@@ -196,7 +196,7 @@ name = "CNBC"
 country = "USA"
 lang = "en"
 ownership = "independent"
-feeds = [["world", "https://www.cnbc.com/id/100727362/device/rss/rss.html"], ["economy", "https://www.cnbc.com/id/20910258/device/rss/rss.html"]]
+feeds = [["world", "https://www.cnbc.com/id/100727362/device/rss/rss.html"], ["economy", "https://www.cnbc.com/id/20910258/device/rss/rss.html"], ["finance", "https://www.cnbc.com/id/10000664/device/rss/rss.html"], ["markets", "https://www.cnbc.com/id/15839069/device/rss/rss.html"]]
 
 # ---------------- Arabic ----------------
 [[outlet]]
@@ -305,7 +305,7 @@ country = "RUS"
 lang = "ru"
 ownership = "independent"
 notes = "privately owned, works under Russian press laws"
-feeds = [["news", "https://www.kommersant.ru/RSS/news.xml"]]
+feeds = [["news", "https://www.kommersant.ru/RSS/news.xml"], ["economy", "https://www.kommersant.ru/rss/section-economics.xml"]]
 [[outlet]]
 id = "meduza"
 name = "Meduza"
@@ -1305,3 +1305,172 @@ lang = "en"
 ownership = "independent"
 every = 360
 feeds = [["current_events", "Portal:Current_events"]]
+
+# ---------------- Finance, markets and business (checked live from New Zealand, 2026-12-20) ----------------
+# Paywalled outlets give headlines and summaries only, which is enough for grouping and counts.
+[[outlet]]
+id = "bloomberg"
+name = "Bloomberg"
+country = "USA"
+lang = "en"
+ownership = "independent"
+every = 30
+feeds = [["markets", "https://www.bloomberg.com/feeds/markets/news.rss"], ["economy", "https://www.bloomberg.com/feeds/economics/news.rss"]]
+[[outlet]]
+id = "wsj"
+name = "Wall Street Journal"
+country = "USA"
+lang = "en"
+ownership = "independent"
+feeds = [["markets", "https://feeds.content.dowjones.io/public/rss/RSSMarketsMain"], ["economy", "https://feeds.content.dowjones.io/public/rss/socialeconomyfeed"]]
+[[outlet]]
+id = "marketwatch"
+name = "MarketWatch"
+country = "USA"
+lang = "en"
+ownership = "independent"
+feeds = [["business", "https://feeds.content.dowjones.io/public/rss/mw_topstories"]]
+[[outlet]]
+id = "ft"
+name = "Financial Times"
+country = "GBR"
+lang = "en"
+ownership = "independent"
+feeds = [["home", "https://www.ft.com/rss/home/international"], ["markets", "https://www.ft.com/markets?format=rss"]]
+[[outlet]]
+id = "economist"
+name = "The Economist"
+country = "GBR"
+lang = "en"
+ownership = "independent"
+every = 180
+feeds = [["economy", "https://www.economist.com/finance-and-economics/rss.xml"]]
+[[outlet]]
+id = "economic_times"
+name = "The Economic Times"
+country = "IND"
+lang = "en"
+ownership = "independent"
+feeds = [["markets", "https://economictimes.indiatimes.com/markets/rssfeeds/1977021501.cms"], ["economy", "https://economictimes.indiatimes.com/news/economy/rssfeeds/1373380680.cms"]]
+[[outlet]]
+id = "afr"
+name = "Australian Financial Review"
+country = "AUS"
+lang = "en"
+ownership = "independent"
+feeds = [["all", "https://www.afr.com/rss/feed.xml"]]
+[[outlet]]
+id = "businessday_za"
+name = "Business Day"
+country = "ZAF"
+lang = "en"
+ownership = "independent"
+notes = "feed also carries some sport and general news"
+feeds = [["all", "https://www.businessday.co.za/arc/outboundfeeds/rss/?outputType=xml"]]
+[[outlet]]
+id = "interest_nz"
+name = "interest.co.nz"
+country = "NZL"
+lang = "en"
+ownership = "independent"
+notes = "dates in the feed are New Zealand time without a zone"
+feeds = [["business", "https://www.interest.co.nz/rss"]]
+[[outlet]]
+id = "nzherald"
+name = "NZ Herald"
+country = "NZL"
+lang = "en"
+ownership = "independent"
+feeds = [["business", "https://www.nzherald.co.nz/arc/outboundfeeds/rss/section/business/?outputType=xml"]]
+[[outlet]]
+id = "handelsblatt"
+name = "Handelsblatt"
+country = "DEU"
+lang = "de"
+ownership = "independent"
+feeds = [["headlines", "https://feeds.cms.handelsblatt.com/schlagzeilen"], ["finance", "https://feeds.cms.handelsblatt.com/finanzen"]]
+[[outlet]]
+id = "les_echos"
+name = "Les Echos"
+country = "FRA"
+lang = "fr"
+ownership = "independent"
+feeds = [["finance", "https://services.lesechos.fr/rss/les-echos-finance-marches.xml"], ["economy", "https://services.lesechos.fr/rss/les-echos-economie.xml"]]
+[[outlet]]
+id = "expansion"
+name = "Expansión"
+country = "ESP"
+lang = "es"
+ownership = "independent"
+feeds = [["markets", "https://e00-expansion.uecdn.es/rss/mercados.xml"]]
+[[outlet]]
+id = "sole24ore"
+name = "Il Sole 24 Ore"
+country = "ITA"
+lang = "it"
+ownership = "independent"
+notes = "owned by Confindustria, the Italian employers' federation"
+feeds = [["economy", "https://www.ilsole24ore.com/rss/economia.xml"]]
+[[outlet]]
+id = "valor"
+name = "Valor Econômico"
+country = "BRA"
+lang = "pt"
+ownership = "independent"
+feeds = [["all", "https://valor.globo.com/rss/valor/"]]
+
+# Central banks speak for themselves: ownership "official" (not news outlets). Low volume.
+[[outlet]]
+id = "fed"
+name = "US Federal Reserve"
+country = "USA"
+lang = "en"
+ownership = "official"
+notes = "central bank press releases"
+every = 120
+feeds = [["press", "https://www.federalreserve.gov/feeds/press_all.xml"]]
+[[outlet]]
+id = "ecb"
+name = "European Central Bank"
+country = "DEU"
+lang = "en"
+ownership = "official"
+notes = "central bank press releases (euro area; based in Frankfurt)"
+every = 120
+feeds = [["press", "https://www.ecb.europa.eu/rss/press.html"]]
+[[outlet]]
+id = "boe"
+name = "Bank of England"
+country = "GBR"
+lang = "en"
+ownership = "official"
+notes = "central bank news"
+every = 120
+feeds = [["press", "https://www.bankofengland.co.uk/rss/news"]]
+[[outlet]]
+id = "boj"
+name = "Bank of Japan"
+country = "JPN"
+lang = "en"
+ownership = "official"
+notes = "central bank what's new"
+every = 120
+feeds = [["press", "https://www.boj.or.jp/en/rss/whatsnew.xml"]]
+[[outlet]]
+id = "rba"
+name = "Reserve Bank of Australia"
+country = "AUS"
+lang = "en"
+ownership = "official"
+notes = "central bank media releases and speeches"
+every = 120
+feeds = [["press", "https://www.rba.gov.au/rss/rss-cb-media-releases.xml"], ["speeches", "https://www.rba.gov.au/rss/rss-cb-speeches.xml"]]
+[[outlet]]
+id = "rbnz"
+name = "Reserve Bank of New Zealand"
+country = "NZL"
+lang = "en"
+ownership = "official"
+notes = "central bank news"
+every = 120
+feeds = [["press", "https://www.rbnz.govt.nz/feeds/news"]]

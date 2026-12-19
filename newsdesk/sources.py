@@ -14,7 +14,7 @@ from pathlib import Path
 from newsdesk import config
 
 BUILT_IN = Path(__file__).parent / "data" / "sources.toml"
-OWNERSHIP = ("independent", "public", "state", "party", "unknown")
+OWNERSHIP = ("independent", "public", "state", "party", "official", "unknown")  # official = a central bank, agency or ministry speaking for itself, not a news outlet
 KINDS = ("rss", "telegram", "wikipedia")
 
 

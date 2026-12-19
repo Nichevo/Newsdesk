@@ -21,7 +21,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Callable
 
-from newsdesk import attention, collect, events, config, db, fastpath, fulltext, gdelt, gpu, group, measure, score, slant, pipeline, sources, summary, translate, wikipedia
+from newsdesk import attention, collect, events, config, db, fastpath, fulltext, gdelt, gpu, group, measure, score, slant, pipeline, sources, summary, themes, translate, wikipedia
 
 log = logging.getLogger("newsdesk.worker")
 
@@ -47,6 +47,7 @@ STEPS: list[Step] = [
     Step("embed", lambda con, s: group.embed(con, s), lambda s: 10),
     Step("group", lambda con, s: group.run(con, s), lambda s: 15),
     Step("score", lambda con, s: score.run(con, s), lambda s: 15),
+    Step("themes", lambda con, s: themes.run(con, s), lambda s: 15),
     Step("attention", lambda con, s: attention.run(con, s), lambda s: 30),
     Step("slant", lambda con, s: slant.run(con, s), lambda s: 10, heavy=True),
     Step("events", lambda con, s: events.run(con, s), lambda s: 10, heavy=True),

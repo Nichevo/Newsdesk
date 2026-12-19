@@ -166,3 +166,21 @@ def test_full_text_kept_for_stories_above_the_interest_level(monkeypatch):
 
 def test_double_escaped_titles_are_cleaned():
     assert collect.plain("It&amp;#039;s here") == "It's here"
+
+
+def test_loose_feed_dates_in_local_time():
+    from newsdesk import collect
+    # interest.co.nz prints New Zealand time with no zone: 6:00am NZDT = 17:00 UTC the day before
+    assert collect.loose_date("20th Dec 25, 6:00am", "https://www.interest.co.nz/x") == "2025-12-19T17:00:00+00:00"
+    assert collect.loose_date("3rd Jan 2025, 2:15pm", "https://other.example/x") == "2025-01-03T14:15:00+00:00"
+    assert collect.loose_date("yesterday", "https://www.interest.co.nz/x") is None
+    feed = (b'<?xml version="1.0"?><rss version="2.0"><channel><title>t</title><item><title>RBNZ holds the OCR</title>'
+            b'<link>https://www.interest.co.nz/a</link><pubDate>20th Dec 25, 6:00am</pubDate></item></channel></rss>')
+    assert collect.parse_feed(feed)[0]["published_at"] == "2025-12-19T17:00:00+00:00"
+
+
+def test_finance_outlets_listed():
+    from newsdesk import sources
+    outs = {o["id"]: o for o in sources.load()}
+    assert {"bloomberg", "wsj", "ft", "economist", "handelsblatt", "rbnz", "fed"} <= set(outs)
+    assert outs["rbnz"]["ownership"] == "official" and "central bank" in outs["rbnz"]["notes"]

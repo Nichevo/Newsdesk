@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "newsdesk"
-version = "0.7.2"
+version = "0.8.0"
 description = "Collects news from free sources, groups and ranks it, and pushes a summary to worldmodel."
 requires-python = ">=3.11"
 dependencies = [
@@ -15,6 +15,7 @@ dependencies = [
   "trafilatura>=1.8",
   "lxml>=5",
   "numpy>=1.26",
+  "tzdata; sys_platform == 'win32'",
 ]
 
 [project.optional-dependencies]

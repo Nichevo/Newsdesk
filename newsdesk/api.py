@@ -17,7 +17,7 @@ from datetime import datetime, timedelta, timezone
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
-from newsdesk import __version__, attention, config, events, reader, db, gdelt, geo, gpu, measure, pipeline, saved, search, slant, stats, stories, summary, ui, worker
+from newsdesk import __version__, attention, config, events, reader, db, gdelt, geo, gpu, measure, pipeline, saved, search, slant, stats, stories, summary, themes, ui, worker
 
 app = FastAPI(title="Newsdesk", version=__version__)
 
@@ -370,7 +370,7 @@ const hrs=(D.by_hour||[]);chart('perhour',hrs.map(h=>h.hour),[{name:'Articles',v
 const langs=Object.entries(bd.language||{}).map(([k,v])=>[k,days.reduce((a,d)=>a+(v[d]||0),0)]).sort((a,b)=>b[1]-a[1]);
 chart('bylang',days,langs.map(([k])=>({name:k,values:series(days,bd.language[k])})),{bars:true,stacked:true,xfmt:short});
 hbars('langtotals',langs.map(([k,v])=>({label:k,value:v})));
-const owns=['independent','public','state','party','unknown'].filter(k=>bd.ownership&&bd.ownership[k]);
+const owns=['independent','public','state','party','official','unknown'].filter(k=>bd.ownership&&bd.ownership[k]);
 chart('byown',days,owns.map(k=>({name:k,values:series(days,bd.ownership[k]),color:OWNC[k]})),{bars:true,stacked:true,xfmt:short});
 const ownTot=owns.map(k=>[k,days.reduce((a,d)=>a+(bd.ownership[k][d]||0),0)]);const allTot=ownTot.reduce((a,b)=>a+b[1],0)||1;
 hbars('owntotals',ownTot.map(([k,v])=>({label:k,value:v,color:OWNC[k],sub:Math.round(100*v/allTot)+'% of articles'})));
@@ -435,7 +435,7 @@ def stats_page(days: int = 30, l_basis: str = "both", l_lang: str = "", l_countr
 <h2>Articles a day</h2><p class="muted">New articles we kept each day (UTC), with how many were copies of another outlet's story and how many were Telegram posts.</p><div id="perday"></div>
 <h2>Articles an hour, last 3 days</h2><div id="perhour"></div>
 <div class="grid2"><div><h2>By language</h2><div id="bylang"></div></div><div><h2>Languages in this period</h2><div id="langtotals"></div></div></div>
-<div class="grid2"><div><h2>By who owns the outlet</h2><p class="muted">Green independent, blue public broadcaster, red state-controlled, dark red party or government.</p><div id="byown"></div></div><div><h2>Share by ownership</h2><div id="owntotals"></div></div></div>
+<div class="grid2"><div><h2>By who owns the outlet</h2><p class="muted">Green independent, blue public broadcaster, red state-controlled, dark red party or government, purple official bodies (central banks).</p><div id="byown"></div></div><div><h2>Share by ownership</h2><div id="owntotals"></div></div></div>
 <h2>Countries named most</h2><p class="muted">Articles naming each country in the headline or first paragraph, copies left out. Click one to search its articles.</p><div id="countries"></div>
 <h2>Top countries over time</h2><div class="grid4" id="smallmult"></div>
 <div class="grid2"><div><h2>Rising countries</h2><p class="muted">Named far more in the last 24 hours than their usual day over the week before.</p><div id="risingc"></div></div>
@@ -962,35 +962,41 @@ def _tabs(active: str) -> str:
         f'<a class="btn{" on" if h == active else ""}" href="{h}">{n}</a>' for h, n in tabs) + "</div>"
 
 
+def _themes(t: str | None) -> str:
+    return "".join(f'<a class="tag theme" href="/stories?theme={html.escape(k)}">{html.escape(themes.NAMES.get(k, k))}</a>'
+                   for k in (t or "").split(",") if k)
+
+
 def _tags(countries: str | None) -> str:
     return "".join(f'<span class="tag">{html.escape(c)}</span>' for c in (countries or "").split(",") if c)
 
 
 @app.get("/api/stories")
 def api_stories(days: float = 2, min_outlets: int = 2, country: str = "", line: int = 0, q: str = "",
-                covered: str = "", sort: str = "score", min_score: float = 0) -> dict:
+                covered: str = "", sort: str = "score", min_score: float = 0, theme: str = "") -> dict:
     return _ro(stories.list_stories, max(0.04, min(days, 90)), max(1, min_outlets), country.upper()[:3], line, q[:100],
                150, covered if covered in stories.COVERED else "", sort if sort in stories.SORTS else "score",
-               max(0.0, min(min_score, 100.0))) or {"rows": []}
+               max(0.0, min(min_score, 100.0)), theme if theme in themes.THEMES else "") or {"rows": []}
 
 
 @app.get("/stories", response_class=HTMLResponse)
 def stories_page(days: float = 2, min_outlets: int = 2, country: str = "", line: int = 0, q: str = "",
-                 covered: str = "", sort: str = "score", min_score: float = 0) -> str:
+                 covered: str = "", sort: str = "score", min_score: float = 0, theme: str = "") -> str:
     e = html.escape
-    d = api_stories(days, min_outlets, country, line, q, covered, sort, min_score)
+    d = api_stories(days, min_outlets, country, line, q, covered, sort, min_score, theme)
     sel = lambda v, cur: " selected" if v == cur else ""
     form = f"""<form class="filters" method="get">
 <select name="days">{"".join(f'<option value="{v}"{sel(v, days)}>{n}</option>' for v, n in [(0.25, "Last 6 hours"), (1, "Last day"), (2, "Last 2 days"), (7, "Last week"), (30, "Last 30 days")])}</select>
 <select name="min_outlets">{"".join(f'<option value="{v}"{sel(v, min_outlets)}>{n}</option>' for v, n in [(1, "All stories"), (2, "2+ outlets"), (3, "3+ outlets"), (5, "5+ outlets"), (10, "10+ outlets")])}</select>
 <input name="country" value="{e(country)}" placeholder="Country (ISO3)" size="12">
 <input name="q" value="{e(q)}" placeholder="Words in the title" size="22">
+<select name="theme"><option value="">Any theme</option>{"".join(f'<option value="{k}"{sel(k, theme)}>{n}</option>' for k, n in themes.NAMES.items())}</select>
 <select name="covered">{"".join(f'<option value="{v}"{sel(v, covered)}>{n}</option>' for v, n in stories.COVERED_NAMES)}</select>
 <select name="min_score">{"".join(f'<option value="{v}"{sel(v, min_score)}>{n}</option>' for v, n in [(0, "Any score"), (20, "Score 20+"), (40, "Score 40+"), (60, "Score 60+")])}</select>
 <select name="sort">{"".join(f'<option value="{v}"{sel(v, sort)}>{n}</option>' for v, n in [("score", "Most important first"), ("outlets", "Most outlets first"), ("newest", "Latest first")])}</select>
 {f'<input type="hidden" name="line" value="{line}">' if line else ""}<button>Show</button> <a href="/stories">Clear</a></form>"""
     rows = "".join(
-        f'<tr><td><a href="/story/{r["id"]}">{e(r["title"])}</a>{_tags(r["countries"])}'
+        f'<tr><td><a href="/story/{r["id"]}">{e(r["title"])}</a>{_tags(r["countries"])}{_themes(r.get("themes"))}'
         f'{(" <span class=muted>&middot; <a href=/storyline/" + str(r["line_id"]) + ">" + e(r["line_title"]) + "</a></span>") if r["line_id"] else ""}</td>'
         f'<td class="n">{ui.score_badge(r["score"])}</td>'
         f'<td>{ui.sides_bar((r["sides"] or {}).get("lean"), ui.LEAN_COLOURS, "Outlets left/centre/right")}<br>'
@@ -1043,7 +1049,7 @@ def story_page(sid: int) -> HTMLResponse:
     line = f' &middot; storyline <a href="/storyline/{st["line_id"]}">{e(st["line_title"])}</a>' if st.get("line_id") else ""
     body = f"""{TRIAL}{_tabs("")}<h2>{e(st["title"])}</h2>
 <p class="muted">{st["articles"]} articles from {st["outlets"]} outlets in {st["languages"]} languages &middot; {e(st["status"])}
-&middot; first seen {e(_ago(st["first_seen"]))}, latest {e(_ago(st["last_seen"]))}{line} {_tags(st["countries"])}</p>
+&middot; first seen {e(_ago(st["first_seen"]))}, latest {e(_ago(st["last_seen"]))}{line} {_tags(st["countries"])}{_themes(st.get("themes"))}</p>
 <form method="post" action="/story/{sid}/mark" class="filters">Is this one event? {marks}</form>
 {_score_box(d)}{_events_box(_ro(events.for_story, sid) or {})}{_carriers_box(d)}
 <div id="hours"></div>

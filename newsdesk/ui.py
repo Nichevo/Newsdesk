@@ -25,7 +25,8 @@ th{color:#575a66;font-weight:600}td.n,th.n{text-align:right;font-variant-numeric
 .tile{border:1px solid #dcdee6;border-radius:8px;padding:10px 14px;min-width:150px}.tile b{display:block;font-size:22px}
 .s-ok{color:#1d7a35}.s-quiet,.s-failing{color:#b25e00}.s-refused{color:#c4361d}.s-off,.s-never{color:#8a8d99}
 .tag{font-size:11.5px;border:1px solid #dcdee6;border-radius:4px;padding:0 5px;margin-left:4px;color:#575a66;white-space:nowrap}
-.own-state,.own-party{border-color:#c4361d;color:#c4361d}.own-public{border-color:#1d2bd8;color:#1d2bd8}
+a.tag.theme{text-decoration:none;border-color:#c9d3e8;color:#3d4f7a;background:#f4f6fb}
+.own-state,.own-party{border-color:#c4361d;color:#c4361d}.own-public{border-color:#1d2bd8;color:#1d2bd8}.own-official{border-color:#6b4fa0;color:#6b4fa0}
 .own-independent{border-color:#1d7a35;color:#1d7a35}
 button,.btn{font:600 13px system-ui;padding:6px 12px;border-radius:6px;border:1px solid #1d2bd8;background:#fff;color:#1d2bd8;cursor:pointer;text-decoration:none;display:inline-block}
 .btn.on{background:#1d2bd8;color:#fff}
@@ -81,7 +82,7 @@ CHART_JS = r"""
 const PAL=['#1d2bd8','#e8730c','#1d7a35','#c4361d','#7a3fc4','#0a8f8f','#b3197a','#6b6e7a','#c99a06','#3f7ad6','#8a5a2b','#2fa36b','#d4436f','#5c5fd6','#9aa0ad','#333'];
 const LEANC={left:'#1d2bd8',centre:'#9aa0ad',right:'#c4361d',unrated:'#e3e5ec'};
 const ESTC={against:'#7a3fc4',middle:'#9aa0ad',official:'#0a6b6b',unrated:'#e3e5ec'};
-const OWNC={independent:'#1d7a35',public:'#1d2bd8',state:'#c4361d',party:'#7a1010',unknown:'#9aa0ad'};
+const OWNC={independent:'#1d7a35',public:'#1d2bd8',state:'#c4361d',party:'#7a1010',official:'#6b4fa0',unknown:'#9aa0ad'};
 const fmt=v=>v==null?'–':(Math.abs(v)>=1000?Math.round(v).toLocaleString():(Math.round(v*10)/10).toLocaleString());
 function el(tag,attrs,text){const e=document.createElementNS('http://www.w3.org/2000/svg',tag);for(const k in attrs)e.setAttribute(k,attrs[k]);if(text!=null)e.textContent=text;return e;}
 function niceMax(v){if(v<=0)return 1;const p=Math.pow(10,Math.floor(Math.log10(v)));for(const m of[1,2,2.5,5,10])if(m*p>=v)return m*p;return 10*p;}

@@ -61,9 +61,12 @@ SORTS = {"score": "COALESCE(st.score,0) DESC, st.outlets DESC", "outlets": "st.o
 
 
 def list_stories(con, days: float = 2, min_outlets: int = 2, country: str = "", line: int = 0, q: str = "",
-                 limit: int = 150, covered: str = "", sort: str = "score", min_score: float = 0) -> dict:
+                 limit: int = 150, covered: str = "", sort: str = "score", min_score: float = 0, theme: str = "") -> dict:
     where = ["st.status<>'merged'", "st.last_seen>=?", "st.outlets>=?"]
     args: list = [_since(days), min_outlets]
+    if theme:
+        where.append("(','||st.themes||',') LIKE ?")
+        args.append(f"%,{theme},%")
     if COVERED.get(covered):
         where.append(COVERED[covered])
     if min_score:
@@ -81,7 +84,7 @@ def list_stories(con, days: float = 2, min_outlets: int = 2, country: str = "", 
     w = " AND ".join(where)
     rows = con.execute(
         f"SELECT st.id, st.title, st.status, st.countries, st.first_seen, st.last_seen, st.articles, st.outlets, st.languages, "
-        f"st.score, st.sides, l.id line_id, l.title line_title, l.pilot FROM stories st "
+        f"st.score, st.sides, st.themes, l.id line_id, l.title line_title, l.pilot FROM stories st "
         f"LEFT JOIN storyline_stories ls ON ls.story_id=st.id LEFT JOIN storylines l ON l.id=ls.storyline_id "
         f"WHERE {w} ORDER BY {SORTS.get(sort, SORTS['score'])}, st.last_seen DESC LIMIT ?", (*args, limit)).fetchall()
     t = con.execute(f"SELECT COUNT(*) n, SUM(st.articles) a FROM stories st WHERE {w}", args).fetchone()
