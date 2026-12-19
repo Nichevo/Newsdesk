@@ -15,6 +15,7 @@ dependencies = [
   "trafilatura>=1.8",
   "lxml>=5",
   "numpy>=1.26",
+  "tzdata; sys_platform == 'win32'",
 ]
 
 [project.optional-dependencies]

@@ -96,6 +96,32 @@ def iso(t) -> str | None:
     return d.isoformat(timespec="seconds")
 
 
+# feeds that print local time with no zone, by host
+LOCAL_TZ = {"www.interest.co.nz": "Pacific/Auckland", "interest.co.nz": "Pacific/Auckland"}
+_LOOSE = re.compile(r"(\d{1,2})(?:st|nd|rd|th)?\s+([A-Za-z]{3})[a-z]*\.?\s+(\d{2,4}),?\s+(\d{1,2}):(\d{2})\s*([ap]m)?", re.I)
+_MON = {m: k for k, m in enumerate(["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"], 1)}
+
+
+def loose_date(text: str | None, link: str = "") -> str | None:
+    """Dates feedparser cannot read, like '20th Dec 26, 6:00am' (local time of the feed's site)."""
+    m = _LOOSE.search(text or "")
+    if not m or m.group(2).lower()[:3] not in _MON:
+        return None
+    from urllib.parse import urlparse
+    from zoneinfo import ZoneInfo
+
+    day, mon, year, hh, mm, ap = m.groups()
+    y = int(year) + (2000 if len(year) == 2 else 0)
+    h = int(hh) % 12 + (12 if (ap or "").lower() == "pm" else 0) if ap else int(hh)
+    tz = LOCAL_TZ.get(urlparse(link).hostname or "")
+    try:
+        d = datetime(y, _MON[mon.lower()[:3]], int(day), h, int(mm), tzinfo=ZoneInfo(tz) if tz else timezone.utc)
+    except (ValueError, KeyError):
+        return None
+    d = d.astimezone(timezone.utc)
+    return None if d > datetime.now(timezone.utc) + timedelta(hours=2) else d.isoformat(timespec="seconds")
+
+
 def parse_feed(content: bytes) -> list[dict]:
     import feedparser
 
@@ -122,7 +148,8 @@ def parse_feed(content: bytes) -> list[dict]:
         items.append({
             "url": link, "headline": title, "lead": plain(e.get("summary"), 1500),
             "body": body if len(body) > 600 else "", "image": image,
-            "published_at": iso(e.get("published_parsed") or e.get("updated_parsed")),
+            "published_at": iso(e.get("published_parsed") or e.get("updated_parsed"))
+            or loose_date(e.get("published") or e.get("updated"), link),
         })
     return items
 
