@@ -17,7 +17,7 @@ from datetime import datetime, timedelta, timezone
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
-from newsdesk import __version__, attention, config, events, db, gdelt, geo, gpu, measure, pipeline, saved, search, slant, stats, stories, summary, ui, worker
+from newsdesk import __version__, attention, config, events, reader, db, gdelt, geo, gpu, measure, pipeline, saved, search, slant, stats, stories, summary, ui, worker
 
 app = FastAPI(title="Newsdesk", version=__version__)
 
@@ -175,6 +175,13 @@ def api_articles(lang: str = "", country: str = "", limit: int = Query(60, le=50
     return [{**r, **{k: v for k, v in (ln.get(r["id"]) or {}).items() if k != "why"}} for r in rows]
 
 
+def _orig(url: str | None) -> str:
+    """A small link to the outlet's own page beside a headline that opens the in-app reader."""
+    if not url:
+        return ""
+    return f' <a class="rd" href="{html.escape(url)}" target="_blank" rel="noopener" title="The outlet\'s own page">original&nbsp;&#8599;</a>'
+
+
 def _english_cell(a) -> str:
     """The English headline beside the original: the article itself, its translation, or a note that it is waiting."""
     e = html.escape
@@ -255,7 +262,7 @@ def desk(lang: str = "", country: str = "", sort: str = "newest") -> str:
     arts = article_rows(lang, country, sort=sort)
     ln = _leanings(arts)
     art_html = "".join(
-        f'<tr><td><a href="{e(a["url"] or "#")}" target="_blank" rel="noopener">{e(a["headline"])}</a>'
+        f'<tr><td><a href="/read/{a["id"]}">{e(a["headline"])}</a>{_orig(a["url"])}'
         f'{"<span class=tag>copy</span>" if a["wire_of"] else ""}{"<span class=tag>unchecked</span>" if a["unchecked"] else ""}'
         f'{"<span class=tag>full text kept</span>" if a["keep_full"] else ""}</td>'
         f'<td>{_english_cell(a)}</td>'
@@ -671,7 +678,7 @@ def search_page(q: str = "", lang: str = "", country: str = "", outlet: str = ""
     pats = res.get("patterns") or []
     ln = _leanings(res["rows"])
     items = "".join(
-        f'<div class="result"><div class="h"><a href="{e(r["url"] or "#")}" target="_blank" rel="noopener">{_mark(r["headline"], pats)}</a>'
+        f'<div class="result"><div class="h"><a href="/read/{r["id"]}">{_mark(r["headline"], pats)}</a>{_orig(r["url"])}'
         f'{"<span class=tag>unchecked</span>" if r["unchecked"] else ""}{"<span class=tag>copy</span>" if r["wire_of"] else ""}'
         f'{copy_tag(r)}'
         f'{"<span class=tag>full text kept</span>" if r["keep_full"] else ""}</div>'
@@ -1025,7 +1032,7 @@ def story_page(sid: int) -> HTMLResponse:
         f'<button name="mark" value="{v}" class="{"btn on" if mark == v else ""}">{n}</button> '
         for v, n in [("good", "Good: one event"), ("mixed", "Mixed: more than one event"), ("clear", "Clear mark")])
     arts = "".join(
-        f'<div class="result"><div class="h"><a href="{e(a["url"] or "#")}" target="_blank" rel="noopener">{e(a["headline"])}</a>'
+        f'<div class="result"><div class="h"><a href="/read/{a["id"]}">{e(a["headline"])}</a>{_orig(a["url"])}'
         f'{"<span class=tag>copy</span>" if a["wire_of"] else ""}{"<span class=tag>unchecked</span>" if a["unchecked"] else ""}</div>'
         f'<div class="muted">{e(a["outlet"] or "")}<span class="tag own-{e(a["ownership"] or "unknown")}">{e(a["ownership"] or "unknown")}</span>'
         f' &middot; {e(a["language"] or "")} &middot; {e(_ago(a["seen_at"]))}'
@@ -1226,6 +1233,62 @@ def _timeline(rows: list[dict]) -> str:
         f'<td class="n">{ui.score_badge(r["score"])}</td></tr>' for r in rows[-150:])
     return (f'<h2>Timeline</h2><p class="muted">Events pulled from this storyline\'s stories, oldest first.</p>'
             f'<table><tr><th>Day</th><th>Kind</th><th>Event</th><th class="n">Score</th></tr>{items}</table>')
+
+
+@app.get("/api/read/{aid}")
+def api_read(aid: int) -> dict:
+    a = _ro(reader.article, aid)
+    if not a:
+        raise HTTPException(404, "No such article")
+    return reader.status(a)
+
+
+@app.post("/api/read/{aid}/start")
+def api_read_start(aid: int) -> dict:
+    a = _ro(reader.article, aid)
+    if not a:
+        raise HTTPException(404, "No such article")
+    return {"started": reader.start(a, config.load_settings()), **reader.status(a)}
+
+
+READ_JS = r"""
+const AID=DATA.id;const box=document.getElementById('paras'),note=document.getElementById('rnote');
+function esc(t){const d=document.createElement('div');d.textContent=t==null?'':t;return d.innerHTML;}
+function draw(d){
+ const words={new:'Getting the full text…',fetching:'Fetching the article page…',translating:`Translating… ${d.translated} of ${d.total} paragraphs`,
+  waiting:d.error||'Waiting…',failed:'Could not get the full text: '+(d.error||'unknown')+'. The summary above is what we have.',done:d.english?'':`Translated by ${d.by||'the local model'}. Check the original for anything that matters.`};
+ note.textContent=words[d.state]||'';
+ box.innerHTML=(d.paras||[]).map(p=>d.english?`<p>${esc(p.orig)}</p>`:`<div class="rrow"><p class="orig">${esc(p.orig)}</p><p class="${p.en?'':'muted'}">${p.en?esc(p.en):'…'}</p></div>`).join('');
+ return d.state==='done'||d.state==='failed';
+}
+async function poll(){const r=await fetch('/api/read/'+AID);const d=await r.json();if(!draw(d))setTimeout(poll,2500);}
+(async()=>{let d=DATA.status;if(!draw(d)){const r=await fetch('/api/read/'+AID+'/start',{method:'POST'});d=await r.json();draw(d);setTimeout(poll,1500);}})();
+"""
+
+
+@app.get("/read/{aid}", response_class=HTMLResponse)
+def read_page(aid: int) -> str:
+    e = html.escape
+    a = _ro(reader.article, aid)
+    if not a:
+        raise HTTPException(404, "No such article")
+    ln = (_ro(slant.leanings, [aid]) or {}).get(aid)
+    english = (a["language"] or "en") == "en"
+    head = (f'<h2 style="margin-bottom:2px">{e(a["headline"] or "")}</h2>'
+            + ("" if english else f'<h3 style="margin:2px 0 6px;font-weight:600;color:#3c3f4a">'
+               f'{e(a["en_h"]) if a["en_h"] else "<span class=muted>English headline waiting</span>"}</h3>'))
+    meta = (f'<p class="muted">{e(a["outlet"] or "")}<span class="tag own-{e(a["ownership"] or "unknown")}">{e(a["ownership"] or "")}</span>'
+            f' &middot; {e(a["country"] or "")} &middot; {e(a["language"] or "")} &middot; {_when(a)}{_lean_tags(ln)}'
+            f'{(" &middot; <a href=/story/" + str(a["story_id"]) + ">its story</a>") if a["story_id"] else ""}'
+            f' &middot; <a href="{e(a["url"] or "#")}" target="_blank" rel="noopener">original page</a></p>')
+    lead = ""
+    if a["lead"]:
+        lead = (f'<div class="rrow lead"><p class="orig">{e(a["lead"])}</p><p>{e(a["en_l"] or "")}</p></div>' if not english
+                else f'<p class="lead"><b>{e(a["lead"])}</b></p>')
+    body = f"""{head}{meta}{lead}<p class="note" id="rnote"></p><div id="paras" class="{"" if english else "two"}"></div>"""
+    data = {"id": aid, "status": reader.status(a)}
+    return ui.page((a["en_h"] or a["headline"] or "Article")[:60], "", body, data=data, script=READ_JS,
+                   sub="Read the article, in its own language and in English")
 
 
 @app.get("/api/events")
