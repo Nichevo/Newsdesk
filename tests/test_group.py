@@ -261,3 +261,11 @@ def test_moves_to_a_better_model_when_installed_then_groups_again_once():
         assert group.run(con, S) == 19                   # all made again with the new model (the Russian one too)
         assert group.meta(con, "method") == str(group.METHOD)
         assert {r[0] for r in con.execute("SELECT DISTINCT model FROM vec.avec")} == {"bge-m3:latest"}
+
+
+def test_limits_follow_the_model_unless_set():
+    assert group.limit_for({}, "bge-m3:latest", "join") == 0.74
+    assert group.limit_for({}, "bge-m3:latest", "member") == 0.72
+    assert group.limit_for({}, "nomic-embed-text:latest", "merge") == 0.90
+    assert group.limit_for({}, "something-else", "join") == 0.86
+    assert group.limit_for({"group_join": 0.5}, "bge-m3:latest", "join") == 0.5

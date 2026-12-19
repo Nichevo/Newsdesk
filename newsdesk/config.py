@@ -46,13 +46,13 @@ DEFAULTS: dict = {
     "embed_model": "",               # Ollama embedding model; empty = first installed of a preferred list (bge-m3, nomic-embed-text ...)
     "embed_per_run": 2000,           # articles turned into vectors per run
     "group_wait_hours": 36,          # non-English articles wait this long for their English version before grouping on the original
-    "group_join": 0.86,              # how close (0-1) an article must be to a story's centre to join it
-    "group_member_join": 0.88,       # ... and how close to at least one article already in it (stops topic/country lumps)
+    "group_join": None,              # how close (0-1) an article must be to a story's centre to join it (None = the model's own, see group.LIMITS)
+    "group_member_join": None,       # ... and how close to at least one article already in it (stops topic/country lumps)
     "group_country_bonus": 0.0,      # added when the article and story name the same country
     "group_country_penalty": 0.08,   # taken off when they name only different countries
     "group_window_days": 3,          # an article only joins stories seen within this many days of it
     "group_close_days": 4,           # stories with nothing new for this many days are closed
-    "group_merge": 0.90,             # two stories this close are merged
+    "group_merge": None,             # two stories this close are merged (None = the model's own)
     "storyline_join": 0.75,          # how close a story must be to a storyline to join it
     "storyline_seed_join": 0.62,     # how close a story must be to a pilot's description to join it
     "storyline_new_outlets": 4,      # a story covered by this many outlets that fits no storyline starts a new one

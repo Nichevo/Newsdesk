@@ -148,10 +148,11 @@ def main() -> None:
             rep = group.rebuild(con, s)
             secs = round(time.time() - t0, 1)
             with open(out / f"tune-join-{name}.txt", "w", encoding="utf-8") as f:
-                print(f"join {j}  member {s.get('group_member_join')}  merge {s.get('group_merge')}  "
+                model = group.meta(con, "model")
+                print(f"model {model}  join {j}  member {group.limit_for(s, model, 'member')}  merge {group.limit_for(s, model, 'merge')}  "
                       f"window {s.get('group_window_days')} d  ({secs} s)", file=f)
                 print(json.dumps(rep), file=f)
-                more = look(con, group, np, j, float(s.get("group_merge", 0.90)), f, random.Random(7))
+                more = look(con, group, np, j, group.limit_for(s, model, "merge"), f, random.Random(7))
             results[name] = {**rep, **more, "seconds": secs}
             print(f"{name}: {json.dumps(results[name])}", flush=True)
     (out / f"tune-summary-{int(time.time())}.json").write_text(json.dumps(results, indent=1), encoding="utf-8")
