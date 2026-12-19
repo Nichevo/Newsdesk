@@ -145,13 +145,28 @@ def parse_telegram(page: str, handle: str) -> list[dict]:
             continue
         when = m.xpath(".//time/@datetime")
         first = text.split("\n", 1)[0]
+        views = count(" ".join(m.xpath('.//span[contains(@class,"tgme_widget_message_views")]/text()')))
+        reactions = sum(count(x) or 0 for x in m.xpath('.//*[contains(@class,"tgme_reaction")]/text()[normalize-space()]'))
         items.append({
             "url": f"https://t.me/{post}", "headline": first[:200] + ("..." if len(first) > 200 else ""),
             "lead": text[:3000], "body": "", "image": None,
             "published_at": datetime.fromisoformat(when[0]).astimezone(timezone.utc).isoformat(timespec="seconds")
             if when else None,
+            "views": views, "reactions": reactions or None,
         })
     return items
+
+
+def count(text: str | None) -> int | None:
+    """Telegram's short counts: 950, 12.3K, 1.2M."""
+    m = re.search(r"([\d.,]+)\s*([KkMm]?)", text or "")
+    if not m:
+        return None
+    try:
+        v = float(m.group(1).replace(",", "."))
+    except ValueError:
+        return None
+    return int(v * {"k": 1e3, "m": 1e6}.get(m.group(2).lower(), 1))
 
 
 def store(con, source: dict, items: list[dict]) -> int:
@@ -170,6 +185,15 @@ def store(con, source: dict, items: list[dict]) -> int:
                 new += 1
                 con.execute("INSERT INTO articles_fts(rowid, headline, lead, english) VALUES (?,?,?,'')",
                             (cur.lastrowid, it["headline"], it.get("lead") or ""))
+            if it.get("views") is not None:      # Telegram: views (and reactions) each time the page is read
+                aid = cur.lastrowid if cur.rowcount else (con.execute(
+                    "SELECT id FROM articles WHERE url_key=?", (url_key(it["url"]),)).fetchone() or [None])[0]
+                if aid:
+                    con.execute("INSERT INTO attention(kind, target, source, metric, value, at) VALUES ('article',?,?,?,?,?)",
+                                (str(aid), "telegram", "views", it["views"], seen))
+                    if it.get("reactions"):
+                        con.execute("INSERT INTO attention(kind, target, source, metric, value, at) VALUES ('article',?,?,?,?,?)",
+                                    (str(aid), "telegram", "reactions", it["reactions"], seen))
     return new
 
 

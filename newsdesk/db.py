@@ -350,7 +350,43 @@ CREATE TABLE wiki_matches (       -- how each Wikipedia Current events item was 
 );
 """
 
-MIGRATIONS: list[str] = [SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4]
+SCHEMA_V5 = """
+CREATE TABLE attention (          -- readings of how much people look at or share something (extra data, not in the score)
+  id INTEGER PRIMARY KEY,
+  kind TEXT NOT NULL,             -- article, storyline
+  target TEXT NOT NULL,           -- article id or storyline id
+  source TEXT NOT NULL,           -- telegram, wikipedia, hn, bluesky
+  metric TEXT NOT NULL,           -- views, reactions, points, comments, posts, likes, reposts, or views:<lang>:<page>
+  value REAL NOT NULL,
+  at TEXT NOT NULL                -- when read (or the day, for daily counts)
+);
+CREATE INDEX attention_target ON attention(kind, target, source, metric, at);
+CREATE INDEX attention_at ON attention(source, at);
+CREATE TABLE wiki_top (           -- each day's most-read Wikipedia pages per language, matched to our stories
+  day TEXT NOT NULL,
+  lang TEXT NOT NULL,
+  rank INTEGER NOT NULL,
+  page TEXT NOT NULL,
+  views INTEGER NOT NULL,
+  story_id INTEGER,
+  sim REAL,
+  PRIMARY KEY (day, lang, page)
+);
+CREATE TABLE most_read (          -- outlets' own most-read / most-shared lists
+  day TEXT NOT NULL,
+  outlet TEXT NOT NULL,           -- nyt, guardian
+  list TEXT NOT NULL,             -- viewed, shared, emailed
+  rank INTEGER NOT NULL,
+  url TEXT NOT NULL,
+  url_key TEXT,
+  title TEXT,
+  article_id INTEGER,
+  seen_at TEXT NOT NULL,
+  PRIMARY KEY (day, outlet, list, url)
+);
+"""
+
+MIGRATIONS: list[str] = [SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5]
 
 
 def db_path() -> Path:
