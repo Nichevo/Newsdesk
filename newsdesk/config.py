@@ -77,6 +77,7 @@ DEFAULTS: dict = {
     "events_min_outlets": 2,         # only stories at least this many outlets carry
     "events_articles": 14,           # articles read per story, spread across outlets, sides and languages
     "events_again_growth": 0.5,      # read a story again once it has grown by this share of articles
+    "reader_think": False,           # let a thinking model think before translating reader paragraphs (slower, slightly better wording)
 }
 
 

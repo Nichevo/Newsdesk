@@ -20,17 +20,18 @@ from __future__ import annotations
 
 import json
 import logging
-from datetime import datetime, timezone
+import re
+from datetime import date, datetime, timedelta, timezone
 
 from newsdesk import gpu, score, translate
 
 log = logging.getLogger("newsdesk.events")
-PROMPT_VERSION = 1
+PROMPT_VERSION = 2
 KINDS = ["attack", "fighting", "protest", "election", "vote", "decision", "agreement", "talks", "statement", "sanction",
          "disaster", "accident", "crime", "court", "economy", "other"]
 CLAIM_KINDS = ["number", "blame", "fact", "denial", "forecast"]
 
-SYSTEM = """You pull facts out of news reports about one story. You get numbered articles (outlet, its country, and headline and summary, mostly in English).
+SYSTEM = """You pull facts out of news reports about one story. Today is TODAY. You get numbered articles (outlet, its country, the date it was published, and headline and summary, mostly in English).
 
 Return JSON only:
 {"events": [{"summary": "<one line in English: who did what>", "actor": "<who acted>", "action": "<verb phrase>", "target": "<to whom or what, or null>",
@@ -38,7 +39,7 @@ Return JSON only:
   "numbers": [{"what": "<e.g. dead, injured, arrested, USD, votes for>", "value": <number>, "unit": "<people, USD, % ... or null>"}],
   "items": [<article numbers that report it>]}],
  "claims": [{"topic": "<short name of what is claimed about, the same words for every version, e.g. 'death toll', 'who fired the missile'>",
-  "kind": "<one of: CLAIMS>", "what": "<the claim in one line in English>", "value": <number or null>, "unit": "<or null>",
+  "kind": "<one of: CLAIMS>", "what": "<the claim in one line in English>", "value": <number or null>, "unit": "<see rules, or null>",
   "by": "<who says it: a named person, government, army, group, or 'the outlet' when the outlet says it itself>",
   "items": [<article numbers that carry it>]}]}
 
@@ -47,6 +48,10 @@ Rules:
 - One event per real happening; most stories have 1-3. Do not list background from the past as a new event.
 - Put a number in claims too when outlets or speakers give it (tolls, amounts), so different versions can be compared. Give each version its own claim with the same topic.
 - Claims of blame and denials matter most where sides disagree. Keep each "what" short and neutral.
+- Dates: an event's day comes from the articles. Work out words like "on Friday" or "yesterday" from the article's own date. Never guess a year: use the year of the article dates unless the text names another.
+- Units: money as a currency code (USD, EUR, GBP, AUD ...); write "$?" when an outlet writes "$" or "dollars" without saying which dollars. Lengths of time (sentences, terms) in months, so "35 years 4 months" is 424 months. Use the same topic for every version of the same thing, whatever unit each outlet used.
+- Courts and accusations: do not state an accusation as proven. Say what someone was charged with, convicted of, or acquitted of, exactly as the articles say. If they were acquitted of part of it, say so and leave that part out of what they were convicted of.
+- Countries: ISO3 codes for countries involved. For the European Union use EUU.
 - Use the article numbers you were given."""
 
 
@@ -59,16 +64,18 @@ def waiting(con, s: dict, limit: int) -> list:
     grow = float(s.get("events_again_growth", 0.5))
     return con.execute(
         "SELECT id, title, articles, outlets FROM stories WHERE status<>'merged' AND outlets>=? "
-        "AND (events_at IS NULL OR articles >= COALESCE(events_articles,0) * (1+?) + 1) "
+        "AND (events_at IS NULL OR articles >= COALESCE(events_articles,0) * (1+?) + 1 "
+        "OR EXISTS (SELECT 1 FROM events e WHERE e.story_id=stories.id AND COALESCE(e.method_version,0)<?)) "
         "ORDER BY COALESCE(score,0) DESC, outlets DESC, last_seen DESC LIMIT ?",
-        (int(s.get("events_min_outlets", 2)), grow, limit)).fetchall()
+        (int(s.get("events_min_outlets", 2)), grow, PROMPT_VERSION, limit)).fetchall()
 
 
 def pick_articles(con, sid: int, n: int) -> list[dict]:
     """A spread of a story's articles: round-robin over left/centre/right/unrated outlets, one article per
     outlet at a time (newest first within an outlet), so every side and language gets a say."""
     rows = [dict(r) for r in con.execute(
-        "SELECT a.id, a.headline, COALESCE(a.lead,'') lead, a.language, a.seen_at, o.id outlet_id, o.name outlet, "
+        "SELECT a.id, a.headline, COALESCE(a.lead,'') lead, a.language, a.seen_at, "
+        "substr(COALESCE(a.published_at, a.seen_at),1,10) day, o.id outlet_id, o.name outlet, "
         "o.country, o.lean, o.establishment, "
         "(SELECT t.text FROM translations t WHERE t.article_id=a.id AND t.field='headline' ORDER BY t.made_at DESC LIMIT 1) en_h, "
         "(SELECT t.text FROM translations t WHERE t.article_id=a.id AND t.field='lead' ORDER BY t.made_at DESC LIMIT 1) en_l "
@@ -122,7 +129,34 @@ def _txt(x, most: int = 200) -> str | None:
     return t[:most] if t and t.lower() not in ("null", "none", "unknown", "n/a") else None
 
 
-def parse(text: str, n: int) -> dict:
+def _day(x) -> date | None:
+    try:
+        return date.fromisoformat(str(x)[:10])
+    except (TypeError, ValueError):
+        return None
+
+
+def fix_day(day: str | None, days: list[str]) -> str | None:
+    """An event day checked against the articles' own dates. A day far outside them (the model
+    guessed the year) gets the articles' year if that brings it in range; otherwise it is dropped."""
+    d = _day(day)
+    known = sorted(x for x in (_day(v) for v in days) if x)
+    if d is None or not known:
+        return d.isoformat() if d else None
+    lo, hi = known[0] - timedelta(days=60), known[-1] + timedelta(days=2)
+    if lo <= d <= hi:
+        return d.isoformat()
+    for y in (known[-1].year, known[-1].year - 1):
+        try:
+            c = d.replace(year=y)
+        except ValueError:
+            continue
+        if lo <= c <= hi:
+            return c.isoformat()
+    return None
+
+
+def parse(text: str, n: int, days: list[str] | None = None) -> dict:
     """The model's JSON, checked: unknown kinds become 'other', bad numbers and item numbers are dropped."""
     try:
         data = json.loads(text)
@@ -142,7 +176,7 @@ def parse(text: str, n: int) -> dict:
             "action": _txt(e.get("action"), 160) or _txt(e.get("summary"), 160), "target": _txt(e.get("target"), 120),
             "place": _txt(e.get("place"), 120),
             "countries": [c.upper() for c in e.get("countries") or [] if isinstance(c, str) and len(c) == 3 and c.isalpha()],
-            "day": day if day and len(day) == 10 and day[4] == "-" and day[7] == "-" else None,
+            "day": fix_day(day, days or []),
             "kind": e.get("kind") if e.get("kind") in KINDS else "other",
             "numbers": nums, "items": _items(e.get("items"), n)})
     for c in data.get("claims") or []:
@@ -156,13 +190,14 @@ def parse(text: str, n: int) -> dict:
     return {"events": events, "claims": claims}
 
 
-def ask(client, url: str, model: str, arts: list[dict]) -> dict:
-    items = [{"i": k, "outlet": a["outlet"] or "?", "country": a["country"] or "?",
+def ask(client, url: str, model: str, arts: list[dict], today: date | None = None) -> dict:
+    items = [{"i": k, "outlet": a["outlet"] or "?", "country": a["country"] or "?", "date": a.get("day"),
               "h": a["en_h"] or a["headline"], "l": ((a["en_l"] if a["en_h"] else a["lead"]) or "")[:600]}
              for k, a in enumerate(arts)]
-    system = SYSTEM.replace("KINDS", ", ".join(KINDS)).replace("CLAIMS", ", ".join(CLAIM_KINDS))
+    system = (SYSTEM.replace("KINDS", ", ".join(KINDS)).replace("CLAIMS", ", ".join(CLAIM_KINDS))
+              .replace("TODAY", (today or datetime.now(timezone.utc).date()).isoformat()))
     text = translate.chat_json(client, url, model, system, json.dumps({"articles": items}, ensure_ascii=False), ctx=16384)
-    return parse(text, len(arts))
+    return parse(text, len(arts), [a.get("day") for a in arts])
 
 
 def save(con, st, arts: list[dict], got: dict, by: str) -> None:
@@ -256,16 +291,88 @@ def for_story(con, sid: int) -> dict:
     for c in cls:
         c["outlet_info"] = [outs[o] for o in c["outlets"] if o in outs]
         c["sides"] = sorted({score.lean_side(o["lean"]) for o in c["outlet_info"]})
-        topics.setdefault(c["topic"], []).append(c)
+        topics.setdefault(topic_key(c["topic"]), []).append(c)
     disputed = [t for t, vs in topics.items() if differ(vs)]
     return {"events": evs, "topics": topics, "disputed": disputed}
 
 
+UNIT_WORDS = r"\b(in|of|the|number|amount|total|length|years?|months?|weeks?|days?|usd|eur|gbp|aud|dollars?|euros?|\$\??)\b"
+
+
+def topic_key(topic: str) -> str:
+    """Topics that differ only in a unit or filler word ('sentence (years)', 'sentence in months') go together."""
+    t = re.sub(r"\(.*?\)", " ", (topic or "").lower())
+    t = re.sub(UNIT_WORDS, " ", t)
+    t = re.sub(r"[^\w ]+", " ", t)
+    return re.sub(r"\s+", " ", t).strip() or (topic or "").lower()
+
+
+TIME = {"day": 1 / 30.4, "days": 1 / 30.4, "week": 12 / 52, "weeks": 12 / 52, "month": 1, "months": 1,
+        "year": 12, "years": 12}
+DOLLAR_LANDS = {"AUS": "AUD", "CAN": "CAD", "NZL": "NZD", "SGP": "SGD", "HKG": "HKD", "TWN": "TWD"}
+CURRENCY_WORDS = {"dollar": "$?", "dollars": "$?", "$": "$?", "us$": "USD", "euro": "EUR", "euros": "EUR",
+                  "€": "EUR", "£": "GBP", "pounds": "GBP", "yen": "JPY", "yuan": "CNY", "rubles": "RUB", "roubles": "RUB"}
+SCALE = {"thousand": 1e3, "million": 1e6, "millions": 1e6, "m": 1e6, "billion": 1e9, "billions": 1e9, "bn": 1e9,
+         "trillion": 1e12}
+
+
+def measure(c: dict) -> tuple[str, float] | None:
+    """A claim's value in a comparable form: (what it measures, value). Durations become months; money
+    keeps its currency, and an unspecified "$" from an outlet in a dollar country other than the US is
+    that country's dollar (never compared with US dollars)."""
+    if c.get("value") is None:
+        return None
+    v = float(c["value"])
+    words = (c.get("unit") or "").lower().replace(",", " ").split()
+    cur, dim = None, None
+    for w in words:
+        if w in SCALE:
+            v *= SCALE[w]
+        elif w in TIME and dim is None:
+            v, dim = v * TIME[w], "months"
+        elif w.upper() in ("USD", "EUR", "GBP", "AUD", "CAD", "NZD", "JPY", "CNY", "RUB", "INR", "CHF", "SGD", "HKD", "TWD"):
+            cur = w.upper()
+        elif w in CURRENCY_WORDS:
+            cur = CURRENCY_WORDS[w]
+        elif w in ("$?",):
+            cur = "$?"
+    if cur in ("$?", "USD"):
+        lands = {(o.get("country") or "").upper() for o in c.get("outlet_info") or []}
+        local = {DOLLAR_LANDS[x] for x in lands if x in DOLLAR_LANDS}
+        if cur == "$?":
+            cur = local.pop() if len(local) == 1 and len(lands) == 1 else ("USD" if lands and not local else "$?")
+        elif local and len(lands) == 1:
+            cur = "USD?"                          # an outlet abroad saying USD: not trusted to compare
+    if cur:
+        return (f"money {cur}", v) if not cur.endswith("?") else None
+    return (dim or ("unit " + " ".join(w for w in words if w not in SCALE)).strip(), v)
+
+
+MONTHS = "january|february|march|april|may|june|july|august|september|october|november|december"
+YEAR = re.compile(rf"\b(?:in|by|until|before|after|since|during|early|late|mid|end of|{MONTHS})[\s-]+(?:\d{{1,2}},?\s+)?(19[5-9]\d|20\d\d)\b",
+                  re.I)
+
+
 def differ(versions: list[dict]) -> bool:
-    """Do these claims on one topic disagree? Numbers more than 10% apart, or a blame claim beside a denial
-    or another blame naming someone else."""
-    vals = [v["value"] for v in versions if v["value"] is not None]
-    if len(vals) >= 2 and max(vals) > 0 and (max(vals) - min(vals)) / max(vals) > 0.10:
+    """Do these claims on one topic disagree?
+    - numbers measuring the same thing (same currency; durations in months) more than 10% apart, or any
+      difference in a length of time (sentences, terms are exact);
+    - different years named for the same thing ('a meeting in 2025' against 'in 2027');
+    - a denial beside other claims, or two blames naming different people."""
+    by_dim: dict[str, list[float]] = {}
+    for v in versions:
+        m = measure(v)
+        if m:
+            by_dim.setdefault(m[0], []).append(m[1])
+    for dim, vals in by_dim.items():
+        if len(vals) < 2 or max(vals) <= 0:
+            continue
+        gap = max(vals) - min(vals)
+        if (dim == "months" and gap >= 0.5) or gap / max(vals) > 0.10:
+            return True
+    years = [set(YEAR.findall(v.get("what") or "")) for v in versions if v.get("kind") in ("fact", "forecast")]
+    years = [y for y in years if y]
+    if len(years) >= 2 and any(not (a & b) for i, a in enumerate(years) for b in years[i + 1:]):
         return True
     kinds = {v["kind"] for v in versions}
     if "denial" in kinds and kinds - {"denial"}:
