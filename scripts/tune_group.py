@@ -109,6 +109,8 @@ def main() -> None:
     ap.add_argument("--joins", type=float, nargs="+", default=[0.74, 0.77, 0.80, 0.83])
     ap.add_argument("--merge", type=float, default=None)
     ap.add_argument("--window", type=float, default=None)
+    ap.add_argument("--members", type=float, nargs="+", default=[None], help="group_member_join values to try with each join")
+    ap.add_argument("--bonus", type=float, default=None, help="group_country_bonus")
     ap.add_argument("--keep-copy", action="store_true", help="reuse the copy from last time")
     a = ap.parse_args()
     out = Path(a.out)
@@ -128,6 +130,8 @@ def main() -> None:
         s["group_merge"] = a.merge
     if a.window:
         s["group_window_days"] = a.window
+    if a.bonus is not None:
+        s["group_country_bonus"] = a.bonus
     results = {}
     with db.opened() as con:
         group.attach(con)
@@ -135,17 +139,22 @@ def main() -> None:
         arts = con.execute("SELECT COUNT(*), MIN(seen_at), MAX(seen_at) FROM articles").fetchone()
         print(f"{arts[0]} articles ({arts[1]} to {arts[2]}), {n} with vectors, model {group.meta(con, 'model')}", flush=True)
         for j in a.joins:
+          for m in a.members:
             s["group_join"] = j
+            if m is not None:
+                s["group_member_join"] = m
+            name = f"{j:.2f}" + (f"-m{m:.2f}" if m is not None else "")
             t0 = time.time()
             rep = group.rebuild(con, s)
             secs = round(time.time() - t0, 1)
-            with open(out / f"tune-join-{j:.2f}.txt", "w", encoding="utf-8") as f:
-                print(f"join {j}  merge {s.get('group_merge')}  window {s.get('group_window_days')} d  ({secs} s)", file=f)
+            with open(out / f"tune-join-{name}.txt", "w", encoding="utf-8") as f:
+                print(f"join {j}  member {s.get('group_member_join')}  merge {s.get('group_merge')}  "
+                      f"window {s.get('group_window_days')} d  ({secs} s)", file=f)
                 print(json.dumps(rep), file=f)
                 more = look(con, group, np, j, float(s.get("group_merge", 0.90)), f, random.Random(7))
-            results[j] = {**rep, **more, "seconds": secs}
-            print(f"join {j}: {json.dumps(results[j])}", flush=True)
-    (out / "tune-summary.json").write_text(json.dumps(results, indent=1), encoding="utf-8")
+            results[name] = {**rep, **more, "seconds": secs}
+            print(f"{name}: {json.dumps(results[name])}", flush=True)
+    (out / f"tune-summary-{int(time.time())}.json").write_text(json.dumps(results, indent=1), encoding="utf-8")
     print(f"written to {out}")
 
 

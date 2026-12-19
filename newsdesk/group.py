@@ -10,9 +10,10 @@ How it works
    with its original text. Vectors live in vectors.sqlite beside news.sqlite, so the main
    database stays small; article vectors are dropped after `vector_keep_days`.
 2. group: articles are taken oldest first. Each one joins the closest open story seen
-   within `group_window_days` if it is at least `group_join` close (cosine of the vectors,
-   nudged up when they name the same country and down when they name only different ones);
-   otherwise it starts a new story. Wire copies follow their original. Stories that come
+   within `group_window_days` if it is at least `group_join` close to the story's centre
+   (cosine of the vectors, nudged down when they name only different countries) AND at least
+   `group_member_join` close to one article already in it; otherwise it starts a new story.
+   The member check stops a story's centre drifting into "everything about Korea". Wire copies follow their original. Stories that come
    out nearly the same (`group_merge`) are merged. Stories quiet for `group_close_days`
    close.
 3. storylines: a story covered by two or more outlets joins the closest storyline: a pilot
@@ -47,6 +48,7 @@ METHOD = 1
 EMBED_PREFER = ["bge-m3", "snowflake-arctic-embed2", "multilingual-e5", "nomic-embed-text-v2", "nomic-embed-text",
                 "mxbai-embed-large", "snowflake-arctic-embed", "all-minilm"]
 EMBED_BATCH = 64
+MEM_KEEP = 200            # newest member vectors kept per open story for the member check
 
 VEC_SCHEMA = """
 CREATE TABLE IF NOT EXISTS vec.meta (key TEXT PRIMARY KEY, value TEXT);
@@ -291,6 +293,7 @@ class Pool:
         self.last: list[float] = []
         self.countries: list[Counter] = []
         self.members: list[list[tuple[int, float]]] = []   # new (article id, closeness) this run
+        self.mem: list[list[np.ndarray]] = []               # member vectors (newest MEM_KEEP), for the member check
         self.touched: set[int] = set()
 
     @property
@@ -301,7 +304,7 @@ class Pool:
     def cen(self) -> np.ndarray:
         return self._cen[:len(self.ids)]
 
-    def add_story(self, sid, vsum, n, first, last, countries: Counter) -> int:
+    def add_story(self, sid, vsum, n, first, last, countries: Counter, mem: list | None = None) -> int:
         j = len(self.ids)
         if j >= self._sum.shape[0]:            # grow by doubling, not one row at a time
             self._sum = np.vstack([self._sum, np.zeros_like(self._sum)])
@@ -314,7 +317,14 @@ class Pool:
         self.last.append(last)
         self.countries.append(countries)
         self.members.append([])
+        self.mem.append(list(mem or [])[-MEM_KEEP:])
         return j
+
+    def closest_member(self, j: int, v: np.ndarray) -> float:
+        """Closeness to the nearest article already in the story (1.0 when none are known)."""
+        if not self.mem[j]:
+            return 1.0
+        return float(np.max(np.stack(self.mem[j]) @ v))
 
     def cset(self, j: int) -> set[str]:
         c, n = self.countries[j], max(1, self.n[j])
@@ -332,13 +342,16 @@ class Pool:
         for c in cs:
             self.countries[j][c] += 1
         self.members[j].append((aid, close))
+        self.mem[j].append(v)
+        if len(self.mem[j]) > MEM_KEEP:
+            del self.mem[j][0]
         self.touched.add(j)
 
 
 def country_nudge(a: set[str], b: set[str], s: dict) -> float:
     if not a or not b:
         return 0.0
-    return 0.03 if a & b else -0.08
+    return float(s.get("group_country_bonus", 0.0)) if a & b else -float(s.get("group_country_penalty", 0.08))
 
 
 def load_pool(con, since: str, dim: int) -> Pool:
@@ -351,6 +364,17 @@ def load_pool(con, since: str, dim: int) -> Pool:
             continue
         cs = Counter({c: r["n"] for c in split_list(r["countries"])})
         pool.add_story(r["id"], v, r["n"], ts(r["first_seen"]), ts(r["last_seen"]), cs)
+    pos = {sid: j for j, sid in enumerate(pool.ids)}
+    for part in chunks(list(pos)):
+        q = ",".join("?" * len(part))
+        for r in con.execute(f"SELECT sa.story_id, v.v FROM story_articles sa JOIN articles a ON a.id=sa.article_id "
+                             f"JOIN vec.avec v ON v.article_id=a.id WHERE sa.story_id IN ({q}) AND a.wire_of IS NULL "
+                             f"ORDER BY a.seen_at", part):
+            m = unpack16(r["v"])
+            if m.shape[0] == dim:
+                pool.mem[pos[r["story_id"]]].append(m)
+    for j in range(len(pool.mem)):
+        pool.mem[j] = pool.mem[j][-MEM_KEEP:]
     return pool
 
 
@@ -363,7 +387,8 @@ def cluster(con, s: dict, now: datetime | None = None, limit: int | None = None)
     if not model:
         return 0
     now = now or now_utc()
-    join_at = float(s.get("group_join", 0.80))
+    join_at = float(s.get("group_join", 0.86))
+    member_at = float(s.get("group_member_join", 0.90))
     window = float(s.get("group_window_days", 3)) * 86400
     rows = con.execute(
         "SELECT a.id, a.seen_at, v.v FROM articles a JOIN vec.avec v ON v.article_id=a.id AND v.model=? "
@@ -397,18 +422,18 @@ def cluster(con, s: dict, now: datetime | None = None, limit: int | None = None)
                         # a story touched in this batch has moved: compare with its current centre
                         raw = float(pool.cen[j] @ v) if j in pool.touched else float(row[j])
                         sc = raw + country_nudge(cs, pool.cset(j), s)
-                        if sc > best:
+                        if sc > best and sc >= join_at and pool.closest_member(j, v) >= member_at:
                             best_j, best = j, sc
                 for j in range(m0, len(pool.ids)):      # stories started in this batch
                     if pool.last[j] < t - window:
                         continue
                     sc = float(pool.cen[j] @ v) + country_nudge(cs, pool.cset(j), s)
-                    if sc > best:
+                    if sc > best and sc >= join_at and pool.closest_member(j, v) >= member_at:
                         best_j, best = j, sc
                 if best_j >= 0 and best >= join_at:
                     pool.join(best_j, aid, v, t, cs, best)
                 else:
-                    j = pool.add_story(None, v.copy(), 1, t, t, Counter(cs))
+                    j = pool.add_story(None, v.copy(), 1, t, t, Counter(cs), [v])
                     pool.members[j].append((aid, 1.0))
                     pool.touched.add(j)
                 placed += 1
