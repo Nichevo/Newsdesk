@@ -109,7 +109,8 @@ def article_rows(lang: str = "", country: str = "", limit: int = 60) -> list[dic
         where.append("a.id IN (SELECT article_id FROM mentions WHERE entity_id=?)")
         args.append(f"country:{country.upper()}")
     return _q(
-        "SELECT a.id, a.url, a.headline, a.language, a.published_at, a.unchecked, a.wire_of, a.keep_full, "
+        "SELECT a.id, a.url, a.headline, a.language, a.published_at, a.seen_at, a.unchecked, a.wire_of, a.keep_full, "
+        "(SELECT t.text FROM translations t WHERE t.article_id=a.id AND t.field='headline' ORDER BY t.made_at DESC LIMIT 1) en, "
         "o.name outlet, o.ownership, (SELECT group_concat(substr(entity_id,9), ' ') FROM mentions m "
         " WHERE m.article_id=a.id AND m.entity_id LIKE 'country:%') countries "
         f"FROM articles a JOIN sources s ON s.id=a.source_id LEFT JOIN outlets o ON o.id=s.outlet_id "
@@ -124,6 +125,30 @@ def api_sources() -> list[dict]:
 @app.get("/api/articles")
 def api_articles(lang: str = "", country: str = "", limit: int = Query(60, le=500)) -> list[dict]:
     return article_rows(lang, country, limit)
+
+
+def _english_cell(a) -> str:
+    """The English headline beside the original: the article itself, its translation, or a note that it is waiting."""
+    e = html.escape
+    if (a["language"] or "en") == "en":
+        return '<span class="muted">same</span>'
+    if a.get("en"):
+        return e(a["en"])
+    return '<span class="muted">waiting for translation</span>'
+
+
+def _when(a) -> str:
+    """When we saw it; an old date from the outlet is shown too, as feeds sometimes resend old pieces."""
+    e = html.escape
+    seen, pub = a["seen_at"], a["published_at"]
+    out = e(_ago(seen))
+    try:
+        gap = (datetime.fromisoformat(seen) - datetime.fromisoformat(pub)).total_seconds() / 86400
+    except (TypeError, ValueError):
+        gap = 0
+    if gap > 2:
+        out += f'<br><span class="muted" style="font-size:12px">dated {e(pub[:10])}</span>'
+    return out
 
 
 def _ago(iso: str | None) -> str:
@@ -183,9 +208,10 @@ def desk(lang: str = "", country: str = "") -> str:
         f'<tr><td><a href="{e(a["url"] or "#")}" target="_blank" rel="noopener">{e(a["headline"])}</a>'
         f'{"<span class=tag>copy</span>" if a["wire_of"] else ""}{"<span class=tag>unchecked</span>" if a["unchecked"] else ""}'
         f'{"<span class=tag>full text kept</span>" if a["keep_full"] else ""}</td>'
+        f'<td>{_english_cell(a)}</td>'
         f'<td>{e(a["outlet"] or "")}<span class="tag own-{e(a["ownership"] or "unknown")}">{e(a["ownership"] or "")}</span></td>'
-        f'<td>{e(a["language"] or "")}</td><td>{e(a["countries"] or "")}</td><td>{e(_ago(a["published_at"]))}</td></tr>'
-        for a in arts) or '<tr><td colspan="5" class="muted">None yet.</td></tr>'
+        f'<td>{e(a["language"] or "")}</td><td>{e(a["countries"] or "")}</td><td>{_when(a)}</td></tr>'
+        for a in arts) or '<tr><td colspan="6" class="muted">None yet.</td></tr>'
     lang_opts = "".join(f'<option value="{e(l)}"{" selected" if l == lang else ""}>{e(l)}</option>'
                         for l in sorted({r["language"] or "" for r in srcs if r["language"]}))
 
@@ -201,7 +227,7 @@ def desk(lang: str = "", country: str = "") -> str:
 <form class="filters" method="get"><select name="lang"><option value="">All languages</option>{lang_opts}</select>
 <input name="country" placeholder="Country code, e.g. UKR" value="{e(country)}" size="22"><button>Show</button>
 <a href="/search">Full search with more filters</a></form>
-<table><tr><th>Headline (original language)</th><th>Outlet</th><th>Lang</th><th>Countries</th><th>When</th></tr>{art_html}</table>
+<table><tr><th style="width:32%">Headline (original language)</th><th style="width:28%">In English</th><th>Outlet</th><th>Lang</th><th>Countries</th><th>When</th></tr>{art_html}</table>
 <h2>New articles by language</h2><table>{lang_table}</table>
 <h2>Sources</h2><p class="muted">Normal a day = the median of the last 14 days. Quiet = under a quarter of normal in the last 24 hours.
 Refused = the site said no; it is left alone until you run check.bat for it.</p>
@@ -1194,6 +1220,7 @@ def attention_page() -> str:
             for r in rows[:15]) + "</table></div>" for lang, rows in (d.get("wiki") or {}).items())
     tg = "".join(
         f'<tr><td><a href="{e(r["url"])}" target="_blank" rel="noopener">{e(r["headline"])}</a>{story(r["story_id"], "")}</td>'
+        f'<td>{_english_cell(r)}</td>'
         f'<td class="muted">{e(r["outlet"] or "")}</td><td class="n">{int(r["views"]):,}</td></tr>' for r in d.get("telegram") or [])
     lists = "".join(
         f'<tr><td class="muted">{e({"nyt": "NYT", "guardian": "Guardian"}.get(r["outlet"], r["outlet"]))} most {e(r["list"])}</td>'
@@ -1214,8 +1241,8 @@ def attention_page() -> str:
 <h2>What Wikipedia readers looked up{(" on " + e(d.get("day"))) if d.get("day") else ""}</h2>
 <p class="muted">Each language's most-read pages for the day, linked to one of our stories when the page is close enough in meaning.</p>
 <div class="grid4">{wiki or '<p class="muted">Loads once a day (yesterday\'s counts).</p>'}</div>
-<h2>Most viewed Telegram posts, last 24 hours</h2><table><tr><th>Post</th><th>Channel</th><th class="n">Views</th></tr>
-{tg or '<tr><td colspan=3 class="muted">None yet.</td></tr>'}</table>
+<h2>Most viewed Telegram posts, last 24 hours</h2><table><tr><th>Post</th><th>In English</th><th>Channel</th><th class="n">Views</th></tr>
+{tg or '<tr><td colspan=4 class="muted">None yet.</td></tr>'}</table>
 <h2>Outlets' own most-read lists</h2>{keys_note}<table><tr><th>List</th><th class="n">Rank</th><th>Article</th></tr>
 {lists or '<tr><td colspan=3 class="muted">None yet.</td></tr>'}</table>
 <h2>Most shared stories, last 3 days</h2><p class="muted">Links in stories 5+ outlets covered, looked up on Hacker News and Bluesky.</p>

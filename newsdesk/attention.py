@@ -419,7 +419,8 @@ def overview(con, day: str | None = None) -> dict:
         wiki.setdefault(r["lang"], []).append(dict(r))
     since = (datetime.now(timezone.utc) - timedelta(hours=24)).isoformat(timespec="seconds")
     tg = [dict(r) for r in con.execute(
-        "SELECT a.id, a.headline, a.url, o.name outlet, MAX(x.value) views, "
+        "SELECT a.id, a.headline, a.url, a.language, o.name outlet, MAX(x.value) views, "
+        "(SELECT t.text FROM translations t WHERE t.article_id=a.id AND t.field='headline' ORDER BY t.made_at DESC LIMIT 1) en, "
         "(SELECT sa.story_id FROM story_articles sa WHERE sa.article_id=a.id) story_id "
         "FROM attention x JOIN articles a ON a.id=CAST(x.target AS INTEGER) JOIN sources s ON s.id=a.source_id "
         "LEFT JOIN outlets o ON o.id=s.outlet_id WHERE x.kind='article' AND x.source='telegram' AND x.metric='views' "

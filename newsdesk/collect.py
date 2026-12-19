@@ -169,13 +169,16 @@ def count(text: str | None) -> int | None:
     return int(v * {"k": 1e3, "m": 1e6}.get(m.group(2).lower(), 1))
 
 
-def store(con, source: dict, items: list[dict]) -> int:
-    """Add new articles; returns how many were new."""
+def store(con, source: dict, items: list[dict], max_age_days: float = 14) -> int:
+    """Add new articles; returns how many were new. Items dated older than max_age_days are left out."""
     new = 0
     unchecked = 1 if source["kind"] == "telegram" else 0
     seen = now()
+    oldest = (datetime.now(timezone.utc) - timedelta(days=max_age_days)).isoformat(timespec="seconds") if max_age_days else ""
     with con:
         for it in items:
+            if oldest and it.get("published_at") and it["published_at"] < oldest:
+                continue
             cur = con.execute(
                 "INSERT OR IGNORE INTO articles(source_id, url, url_key, language, published_at, seen_at, headline, lead, "
                 "body, image, unchecked) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
@@ -197,7 +200,7 @@ def store(con, source: dict, items: list[dict]) -> int:
     return new
 
 
-def fetch_source(con, http: httpx.Client, source: dict) -> dict:
+def fetch_source(con, http: httpx.Client, source: dict, max_age_days: float = 14) -> dict:
     """Fetch one source and store what is new. Returns a small report."""
     started = now()
     fid = con.execute("INSERT INTO fetches(source_id, started_at) VALUES (?,?)", (source["id"], started)).lastrowid
@@ -225,7 +228,7 @@ def fetch_source(con, http: httpx.Client, source: dict) -> dict:
             if not items:
                 error = "no items found (layout changed or not a feed?)"
             save_raw(source["id"], {"at": started, "status": status, "url": str(r.url), "items": items})
-            new = store(con, source, items)
+            new = store(con, source, items, max_age_days)
         with con:
             if status in REFUSALS:
                 con.execute("UPDATE sources SET last_try=?, refused_at=?, refused_why=? WHERE id=?",
@@ -275,7 +278,7 @@ def run(con, s: dict, limit_seconds: float = 240, http: httpx.Client | None = No
         for src in due_sources(con, s):
             if time.monotonic() - start > limit_seconds:
                 break
-            rep = fetch_source(con, http, src)
+            rep = fetch_source(con, http, src, float(s.get("collect_max_age_days", 14)))
             total += rep["new"]
             if rep["error"]:
                 log.info("%s: %s", src["id"], rep["error"])
