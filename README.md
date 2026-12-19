@@ -54,6 +54,15 @@ a 90-day average with its spread (Leaning page, needs 10 rated articles). Fixes 
 (article or outlet) win over the model and are kept as test cases. Runs in idle time and overnight;
 stories several outlets covered go first. Storyline pages show coverage by side over time.
 
+## Attention (extra data)
+
+How much people read and share, kept apart from the score (it leans to online, mostly
+English-speaking audiences): Telegram views and reactions (read each time a channel is
+fetched), each day's most-read Wikipedia pages in 12 languages matched to our stories, daily
+readers of each pilot storyline's Wikipedia pages, the NYT and Guardian most-read lists
+(free keys in `.env`), and Hacker News and Bluesky shares of links in stories 5+ outlets
+covered (Bluesky needs `BSKY_HANDLE` and an app password in `.env`). See the Attention page.
+
 ## Sharing the GPU
 
 Another program (such as Forge) can pause Newsdesk's model use by writing
@@ -89,6 +98,7 @@ vectors wait; everything else carries on. See [docs/gpu-pause.md](docs/gpu-pause
 | `newsdesk/group.py`, `data/storylines.toml` | Vectors, stories, storylines, Wikipedia check |
 | `newsdesk/stories.py` | Reading stories for the pages, good/mixed marks |
 | `newsdesk/slant.py` | Left-right and establishment per article and outlet, hand fixes |
+| `newsdesk/attention.py` | Telegram views, Wikipedia readers, most-read lists, HN and Bluesky shares |
 | `newsdesk/gpu.py` | GPU pause file and state file for other programs |
 | `newsdesk/api.py` | Local API and the Desk page |
 

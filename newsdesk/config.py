@@ -54,6 +54,12 @@ DEFAULTS: dict = {
     "storyline_new_outlets": 4,      # a story covered by this many outlets that fits no storyline starts a new one
     "wiki_match": 0.70,              # a Wikipedia Current events item counts as found when a story is this close
     "vector_keep_days": 90,
+    "attention_on": True,            # extra data on how much people read and share (Telegram views, Wikipedia, most-read lists, HN, Bluesky); never in the score
+    "attention_wiki_langs": ["en", "es", "fr", "de", "ru", "ar", "zh", "ja", "pt", "hi", "fa", "tr"],
+    "attention_wiki_top": 200,       # most-read pages kept per language a day
+    "attention_wiki_match": 0.62,    # how close a page title must be to a story to link them
+    "attention_social_min_outlets": 5,   # only stories this many outlets covered are looked up on Hacker News and Bluesky
+    "attention_social_per_run": 60,  # most links looked up per run (polite)
     "slant_on": True,                # rate articles left-right and for/against the establishment with the local model (idle / quiet hours)
     "slant_model": "",               # Ollama model; empty = the translation model, else the first of the preferred list
     "slant_per_run": 150,            # articles per run (stories several outlets covered first, newest first)

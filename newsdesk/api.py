@@ -17,7 +17,7 @@ from datetime import datetime, timedelta, timezone
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
-from newsdesk import __version__, config, db, gdelt, geo, gpu, measure, pipeline, saved, search, slant, stats, stories, summary, ui, worker
+from newsdesk import __version__, attention, config, db, gdelt, geo, gpu, measure, pipeline, saved, search, slant, stats, stories, summary, ui, worker
 
 app = FastAPI(title="Newsdesk", version=__version__)
 
@@ -875,6 +875,7 @@ def story_page(sid: int) -> HTMLResponse:
         return RedirectResponse(f"/story/{d['merged_into']}", status_code=303)
     st = d["story"]
     scores = _ro(slant.article_scores, [a["id"] for a in d["articles"]]) or {}
+    att = _ro(attention.story, sid) or {}
     mark = (d.get("mark") or {}).get("mark")
     marks = "".join(
         f'<button name="mark" value="{v}" class="{"btn on" if mark == v else ""}">{n}</button> '
@@ -895,7 +896,7 @@ def story_page(sid: int) -> HTMLResponse:
 <form method="post" action="/story/{sid}/mark" class="filters">Is this one event? {marks}</form>
 <div id="hours"></div>
 <p class="muted">Languages: {facts(d["languages"])}<br>Owners: {facts(d["ownership"])}<br>Outlets based in: {facts(d["from"])}</p>
-<h2>Articles</h2>{arts}"""
+{_attention_box(att)}<h2>Articles</h2>{arts}"""
     script = ("const H=DATA.hours;if(H.length>1)chart('hours',H.map(r=>r[0]),[{name:'Articles',values:H.map(r=>r[1])}],"
               "{bars:true,height:140,xfmt:d=>d.slice(5,10)+' '+d.slice(11)+'h',note:'Articles by hour (UTC).'});")
     return HTMLResponse(ui.page(st["title"][:60], "/stories", body, data={"hours": d["hours"]}, script=script,
@@ -947,6 +948,7 @@ def api_storyline(lid: int, days: int = 90) -> dict:
     if d is None:
         raise HTTPException(404, "No such storyline")
     d["sides"] = _ro(slant.storyline_sides, lid, d["days"])
+    d["attention"] = _ro(attention.storyline, lid, d["days"])
     return d
 
 
@@ -957,6 +959,9 @@ chart('outs',L.days,[{name:'Outlets',values:L.outlets,color:'#1d7a35'}],{height:
 const C={independent:'#1d7a35',public:'#1d2bd8',state:'#c4361d',party:'#7a0f0f',unknown:'#8a8d99'};
 if(L.sides){const S=L.sides.sides;chart('sides',L.days,[{name:'Left',values:S.left,color:'#c4361d'},{name:'Centre',values:S.centre,color:'#8a8d99'},{name:'Right',values:S.right,color:'#1d2bd8'},{name:'No political angle / not rated',values:S.none,color:'#dcdee6'}],{stacked:true,bars:true,height:170,xfmt:f,note:'Articles a day by lean (the article\'s own score, else its outlet\'s average).'});
  if(L.sides.establishment.some(v=>v!=null))chart('est',L.days,[{name:'Average stance to those in power',values:L.sides.establishment,color:'#7a3fc4'}],{height:140,xfmt:f,note:'-3 against the people in power in the outlet\'s country, +3 repeats the official line.'});}
+const A=L.attention||{};const WC=['#1d2bd8','#c4361d','#1d7a35','#7a3fc4','#b25e00'];
+if(A.wiki&&Object.keys(A.wiki).length)chart('wiki',L.days,Object.entries(A.wiki).map(([k,v],i)=>({name:k,values:v,color:WC[i%5]})),{height:170,xfmt:f,note:'Attention (extra data): readers a day of these English Wikipedia pages.'});
+if(A.telegram&&A.telegram.some(v=>v))chart('tgv',L.days,[{name:'Telegram views',values:A.telegram,color:'#2a9fd6'}],{bars:true,height:140,xfmt:f,note:'Attention (extra data): views of this storyline\'s Telegram posts, by the day they were posted.'});
 chart('own',L.days,Object.entries(L.ownership).map(([k,v])=>({name:k,values:v,color:C[k]||'#575a66'})),{height:170,xfmt:f,note:'Who is writing: articles a day by outlet owner.'});
 """
 
@@ -972,7 +977,7 @@ def storyline_page(lid: int, days: int = 90) -> str:
     body = f"""{TRIAL}{_tabs("/storylines")}<h2>{e(l["title"])}{" <span class=tag>pilot</span>" if l["pilot"] else ""}</h2>
 <p class="muted">{e(l.get("kind") or "")} {_tags(l["countries"])}</p>
 {ui.range_picker(f"/storyline/{lid}", days)}
-<div id="arts"></div><div id="outs"></div><div id="sides"></div><div id="est"></div><div id="own"></div>
+<div id="arts"></div><div id="outs"></div><div id="sides"></div><div id="est"></div><div id="own"></div><div id="wiki"></div><div id="tgv"></div>
 <h2>Stories</h2><table><tr><th>Story</th><th class="n">Outlets</th><th class="n">Articles</th><th>Started</th></tr>
 {rows or '<tr><td colspan=4 class="muted">No stories yet.</td></tr>'}</table>"""
     return ui.page(l["title"][:60], "/stories", body, data=d, script=STORYLINE_JS, sub="One storyline over time")
@@ -1138,6 +1143,85 @@ async def slant_fix(request: Request) -> RedirectResponse:
     slant.add_fix(kind, target, lean, form.get("est", ""), form.get("note", ""))
     back = form.get("back", "/leaning")
     return RedirectResponse((back if back.startswith("/") and not back.startswith("//") else "/leaning") + "?saved=1", status_code=303)
+
+
+# ---------------------------------------------------------------------------------------------- attention
+
+ATTN_NOTE = ('<p class="muted">Attention is extra data on how much people read and share the news. It is not part of any score: '
+             'Wikipedia, Telegram, Hacker News, Bluesky and the most-read lists lean to online and mostly English-speaking audiences.</p>')
+
+
+def _attention_box(a: dict) -> str:
+    e = html.escape
+    t = a.get("totals") or {}
+    bits = []
+    if t.get("telegram_views"):
+        bits.append(f'Telegram views <b>{int(t["telegram_views"]):,}</b>')
+    if t.get("telegram_reactions"):
+        bits.append(f'reactions <b>{int(t["telegram_reactions"]):,}</b>')
+    if t.get("hn_posts"):
+        bits.append(f'Hacker News <b>{int(t["hn_points"]):,}</b> points, {int(t.get("hn_comments", 0)):,} comments')
+    if t.get("bluesky_posts"):
+        bits.append(f'Bluesky <b>{int(t["bluesky_posts"]):,}</b> posts, {int(t.get("bluesky_likes", 0)):,} likes, '
+                    f'{int(t.get("bluesky_reposts", 0)):,} reposts')
+    for m in a.get("lists") or []:
+        bits.append(f'#{m["rank"]} most {e(m["list"])} at {e({"nyt": "the NYT", "guardian": "the Guardian"}.get(m["outlet"], m["outlet"]))}')
+    wiki = ", ".join(f'{e(w["page"].replace("_", " "))} ({e(w["lang"])}, {w["views"]:,} readers on {e(w["day"][5:])})'
+                     for w in a.get("wiki") or [])
+    if wiki:
+        bits.append("Wikipedia: " + wiki)
+    if not bits:
+        return ""
+    return f'<div class="tile" style="margin:10px 0"><b style="font-size:14px">Attention</b> <span class="muted">(extra data, not in any score)</span><br>{" &middot; ".join(bits)}</div>'
+
+
+@app.get("/api/attention")
+def api_attention() -> dict:
+    return _ro(attention.overview) or {}
+
+
+@app.get("/attention", response_class=HTMLResponse)
+def attention_page() -> str:
+    e = html.escape
+    d = api_attention()
+    names = {"en": "English", "es": "Spanish", "fr": "French", "de": "German", "ru": "Russian", "ar": "Arabic", "zh": "Chinese",
+             "ja": "Japanese", "pt": "Portuguese", "hi": "Hindi", "fa": "Persian", "tr": "Turkish"}
+    story = lambda sid, title: f' &rarr; <a href="/story/{sid}">{e(title or "story")}</a>' if sid else ""
+    wiki = "".join(
+        f'<div><h3 style="margin:14px 0 4px">{e(names.get(lang, lang))}</h3><table>' + "".join(
+            f'<tr><td class="n muted">{r["rank"]}</td><td><a href="https://{e(lang)}.wikipedia.org/wiki/{e(r["page"])}" target="_blank" rel="noopener">'
+            f'{e(r["page"].replace("_", " "))}</a>{story(r["story_id"], r["title"])}</td><td class="n">{r["views"]:,}</td></tr>'
+            for r in rows[:15]) + "</table></div>" for lang, rows in (d.get("wiki") or {}).items())
+    tg = "".join(
+        f'<tr><td><a href="{e(r["url"])}" target="_blank" rel="noopener">{e(r["headline"])}</a>{story(r["story_id"], "")}</td>'
+        f'<td class="muted">{e(r["outlet"] or "")}</td><td class="n">{int(r["views"]):,}</td></tr>' for r in d.get("telegram") or [])
+    lists = "".join(
+        f'<tr><td class="muted">{e({"nyt": "NYT", "guardian": "Guardian"}.get(r["outlet"], r["outlet"]))} most {e(r["list"])}</td>'
+        f'<td class="n">{r["rank"]}</td><td><a href="{e(r["url"])}" target="_blank" rel="noopener">{e(r["title"] or r["url"])}</a>'
+        f'{story(r["story_id"], "our story")}</td></tr>' for r in d.get("lists") or [])
+    keys = d.get("keys") or {}
+    need = []
+    if not keys.get("nyt"):
+        need.append("NYT_API_KEY (free at developer.nytimes.com)")
+    if not keys.get("guardian"):
+        need.append("GUARDIAN_API_KEY (free at open-platform.theguardian.com)")
+    keys_note = f'<p class="muted">Add to .env for more lists: {e("; ".join(need))}.</p>' if need else ""
+    shared = "".join(
+        f'<tr><td><a href="/story/{r["id"]}">{e(r["title"])}</a></td><td class="n">{r["outlets"]}</td>'
+        f'<td class="n">{int(r["hn_points"]):,}</td><td class="n">{int(r["hn_comments"]):,}</td>'
+        f'<td class="n">{int(r["bsky_posts"]):,}</td><td class="n">{int(r["bsky_likes"]):,}</td></tr>' for r in d.get("shared") or [])
+    body = f"""{ATTN_NOTE}
+<h2>What Wikipedia readers looked up{(" on " + e(d.get("day"))) if d.get("day") else ""}</h2>
+<p class="muted">Each language's most-read pages for the day, linked to one of our stories when the page is close enough in meaning.</p>
+<div class="grid4">{wiki or '<p class="muted">Loads once a day (yesterday\'s counts).</p>'}</div>
+<h2>Most viewed Telegram posts, last 24 hours</h2><table><tr><th>Post</th><th>Channel</th><th class="n">Views</th></tr>
+{tg or '<tr><td colspan=3 class="muted">None yet.</td></tr>'}</table>
+<h2>Outlets' own most-read lists</h2>{keys_note}<table><tr><th>List</th><th class="n">Rank</th><th>Article</th></tr>
+{lists or '<tr><td colspan=3 class="muted">None yet.</td></tr>'}</table>
+<h2>Most shared stories, last 3 days</h2><p class="muted">Links in stories 5+ outlets covered, looked up on Hacker News and Bluesky.</p>
+<table><tr><th>Story</th><th class="n">Outlets</th><th class="n">HN points</th><th class="n">HN comments</th><th class="n">Bluesky posts</th>
+<th class="n">Bluesky likes</th></tr>{shared or '<tr><td colspan=6 class="muted">None yet.</td></tr>'}</table>"""
+    return ui.page("Attention", "/attention", body, sub="How much people read and share (extra data)")
 
 
 def main() -> None:
