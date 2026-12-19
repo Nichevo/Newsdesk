@@ -51,11 +51,12 @@ def coverage(con, days: int = 30, lang: str = "", ownership: str = "") -> dict:
         about[r["about"]] = about.get(r["about"], 0) + r["n"]
     total = con.execute(f"SELECT COUNT(*) {base}", args).fetchone()[0]
     outlets = [dict(r) for r in con.execute(
-        "SELECT o.id, o.name, COALESCE(o.country,'INT') country, o.ownership, o.languages, "
-        "(SELECT COUNT(*) FROM articles a JOIN sources s ON s.id=a.source_id WHERE s.outlet_id=o.id AND a.seen_at>=? "
-        " AND a.wire_of IS NULL) n, "
-        "(SELECT COUNT(*) FROM sources s WHERE s.outlet_id=o.id AND s.on_=1) feeds_on FROM outlets o ORDER BY n DESC",
-        (since,))]
+        "SELECT o.id, o.name, COALESCE(o.country,'INT') country, o.ownership, o.languages, COALESCE(c.n,0) n, "
+        "COALESCE(f.feeds_on,0) feeds_on FROM outlets o "
+        "LEFT JOIN (SELECT s.outlet_id, COUNT(*) n FROM articles a JOIN sources s ON s.id=a.source_id "
+        "           WHERE a.seen_at>=? AND a.wire_of IS NULL GROUP BY s.outlet_id) c ON c.outlet_id=o.id "
+        "LEFT JOIN (SELECT outlet_id, COUNT(*) feeds_on FROM sources WHERE on_=1 GROUP BY outlet_id) f ON f.outlet_id=o.id "
+        "ORDER BY n DESC", (since,))]
     names = {r["id"][8:]: r["name"] for r in con.execute("SELECT id, name FROM entities WHERE kind='country'")}
     return {
         "days": days, "total": total,

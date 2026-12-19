@@ -50,6 +50,7 @@ STEPS: list[Step] = [
     Step("attention", lambda con, s: attention.run(con, s), lambda s: 30),
     Step("slant", lambda con, s: slant.run(con, s), lambda s: 10, heavy=True),
     Step("tidy", lambda con, s: collect.clean_raw(s), lambda s: 1440, heavy=True),
+    Step("optimize", lambda con, s: (con.execute("PRAGMA optimize"), 1)[1], lambda s: 360),
     Step("summary", lambda con, s: (summary.write(con), 1)[1], lambda s: s["summary_every_minutes"]),
 ]
 

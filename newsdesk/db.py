@@ -395,7 +395,17 @@ CREATE INDEX IF NOT EXISTS stories_score ON stories(score);
 CREATE INDEX IF NOT EXISTS article_slants_article ON article_slants(article_id);
 """
 
-MIGRATIONS: list[str] = [SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6]
+# v7: speed. Copies of an article (search counted them by reading every article), articles by feed
+# (the map counted per outlet), feeds by outlet; ANALYZE so SQLite picks good plans.
+SCHEMA_V7 = """
+CREATE INDEX IF NOT EXISTS articles_wire_of ON articles(wire_of) WHERE wire_of IS NOT NULL;
+CREATE INDEX IF NOT EXISTS articles_source_seen ON articles(source_id, seen_at);
+CREATE INDEX IF NOT EXISTS sources_outlet ON sources(outlet_id);
+CREATE INDEX IF NOT EXISTS articles_language_seen ON articles(language, seen_at);
+ANALYZE;
+"""
+
+MIGRATIONS: list[str] = [SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7]
 
 
 def db_path() -> Path:
