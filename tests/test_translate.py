@@ -63,3 +63,33 @@ def test_no_ollama_is_quiet():
     with db.opened() as con:
         db.migrate(con)
         assert translate.run(con, {}, c) == 0
+
+
+def test_cut_off_replies_are_retried_smaller_and_noted():
+    from newsdesk import worker
+    fill(30)
+    calls = []
+
+    def handler(req):
+        if req.url.path == "/api/tags":
+            return httpx.Response(200, json={"models": [{"name": "qwen3.6:35b"}]})
+        body = json.loads(req.content)
+        calls.append(body)
+        items = json.loads(body["messages"][1]["content"])["items"]
+        if len(items) > 2:              # a big batch runs out of room
+            return httpx.Response(200, text=json.dumps({"message": {"content": '{"items": ['}, "done": True,
+                                                        "done_reason": "length"}) + "\n")
+        out = [{"i": it["i"], "h": "EN", "l": "lead"} for it in items]
+        return httpx.Response(200, text=json.dumps({"message": {"content": json.dumps({"items": out})}, "done": True,
+                                                    "done_reason": "stop"}) + "\n")
+    c = httpx.Client(transport=httpx.MockTransport(handler))
+    s = {"translate_per_run": 8, "translate_batch": 8}
+    with db.opened() as con:
+        want = min(8, con.execute("SELECT COUNT(*) FROM articles WHERE language<>'en' AND wire_of IS NULL").fetchone()[0])
+        step = worker.Step("translate", lambda con, s: translate.run(con, s, c), lambda s: 5, heavy=True)
+        r = worker.run_step(con, step, s)
+        assert r["done"] == want and "cut off" in r["note"]
+        assert all(b["think"] is False for b in calls)              # thinking off for translation by default
+        assert con.execute("SELECT note FROM runs ORDER BY id DESC").fetchone()[0] == r["note"]
+    assert translate.think_setting({"translate_think": "model"}, "translate_think", False) is None
+    assert translate.think_setting({}, "translate_think", False) is False

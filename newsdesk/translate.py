@@ -19,6 +19,29 @@ from newsdesk import gpu
 
 log = logging.getLogger("newsdesk.translate")
 
+
+class Cut(Exception):
+    """The model ran out of room (its token limit) before finishing the answer; the reply is unusable."""
+
+
+# what went wrong in model calls during the current step, for the run's note (reset by take_notes)
+_notes: dict[str, int] = {}
+
+
+def note(key: str, n: int = 1) -> None:
+    _notes[key] = _notes.get(key, 0) + n
+
+
+def take_notes() -> str | None:
+    """A short line for the runs table, e.g. '3 replies cut off (retried smaller)'; clears the notes."""
+    if not _notes:
+        return None
+    words = {"cut": "replies cut off (retried smaller)", "lost": "items given up after a cut",
+             "bad_json": "replies not readable"}
+    out = ", ".join(f"{n} {words.get(k, k)}" for k, n in sorted(_notes.items()))
+    _notes.clear()
+    return out
+
 # best first; tried on real headlines in 10 languages (Dec 2026): qwen3.6:35b made no clear errors,
 # qwen3.8:27b slipped on a place name, qwen3-coder changed meanings (so coder models are never picked)
 PREFER = ["qwen3.6", "qwen3.8", "gemma4", "translategemma", "qwen3", "qwen2.5", "gemma3", "aya-expanse", "aya",
@@ -49,14 +72,35 @@ def pick_model(client, url: str, want: str = "") -> str | None:
     return None
 
 
-def ask(client, url: str, model: str, items: list[dict]) -> dict[int, tuple[str, str]]:
+def think_setting(s: dict, key: str, default: bool | None):
+    """A step's thinking switch: True / False, or None for the model's own default ('model' in settings)."""
+    v = s.get(key, default)
+    return None if v in (None, "model", "") else bool(v)
+
+
+def split_retry(ask_one, items: list, label: str) -> dict:
+    """Ask for a batch; when the reply is cut off, ask again in two halves (down to one item each).
+    An item still cut off on its own is given up for this run (counted in the run's note)."""
+    try:
+        return ask_one(items)
+    except Cut:
+        if len(items) == 1:
+            note("lost")
+            log.info("%s: one item still cut off on its own; left for later", label)
+            return {}
+        mid = len(items) // 2
+        return {**split_retry(ask_one, items[:mid], label), **split_retry(ask_one, items[mid:], label)}
+
+
+def ask(client, url: str, model: str, items: list[dict], think: bool | None = False) -> dict[int, tuple[str, str]]:
     """Translate a batch. items: [{i, lang, h, l}] -> {i: (headline, lead)}."""
     payload = [{"i": it["i"], "language": LANG_NAMES.get(it["lang"], it["lang"]), "h": it["h"], "l": it["l"]}
                for it in items]
-    text = chat_json(client, url, model, SYSTEM, json.dumps({"items": payload}, ensure_ascii=False))
+    text = chat_json(client, url, model, SYSTEM, json.dumps({"items": payload}, ensure_ascii=False), think=think)
     try:
         data = json.loads(text)
     except ValueError:
+        note("bad_json")
         return {}
     rows = data.get("items", data) if isinstance(data, dict) else data
     out = {}
@@ -78,7 +122,8 @@ def chat_json(client, url: str, model: str, system: str, user: str, ctx: int = 8
 
     think: False asks a thinking model to answer straight away (much faster); None leaves the model's default.
     A model that does not take the switch is asked again without it.
-    stop: optional callable checked between pieces (at most twice a second); True stops with `Paused`."""
+    stop: optional callable checked between pieces (at most twice a second); True stops with `Paused`.
+    Raises `Cut` when the model hit its token limit before finishing (thinking at length can do that)."""
     body = {"model": model, "stream": True, "format": "json", "keep_alive": "5m",
             "options": {"temperature": 0, "num_ctx": ctx},
             "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}]}
@@ -86,6 +131,7 @@ def chat_json(client, url: str, model: str, system: str, user: str, ctx: int = 8
         body["think"] = think
     parts = []
     checked = 0.0
+    reason = None
     with client.stream("POST", f"{url}/api/chat", timeout=300, json=body) as r:
         if r.status_code == 400 and "think" in body:
             r.read()
@@ -102,9 +148,15 @@ def chat_json(client, url: str, model: str, system: str, user: str, ctx: int = 8
             if not line.strip():
                 continue
             try:
-                parts.append(json.loads(line).get("message", {}).get("content", ""))
+                d = json.loads(line)
             except ValueError:
                 continue
+            parts.append((d.get("message") or {}).get("content", "") or "")
+            if d.get("done"):
+                reason = d.get("done_reason")
+    if reason == "length":
+        note("cut")
+        raise Cut(f"{model} reached its token limit")
     return "".join(parts)
 
 
@@ -151,7 +203,8 @@ def run(con, s: dict, client=None) -> int:
             items = [{"i": n, "lang": a["language"], "h": a["headline"], "l": a["lead"][:400]} for n, a in enumerate(batch)]
             try:
                 with gpu.GUARD.using(client, model, "chat", url):
-                    got = ask(client, url, model, items)
+                    think = think_setting(s, "translate_think", False)
+                    got = split_retry(lambda xs: ask(client, url, model, xs, think), items, "Translation")
             except gpu.Paused:
                 log.info("Translation paused: another program has the GPU")
                 break

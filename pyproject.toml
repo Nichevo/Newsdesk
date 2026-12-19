@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "newsdesk"
-version = "0.7.1"
+version = "0.7.2"
 description = "Collects news from free sources, groups and ranks it, and pushes a summary to worldmodel."
 requires-python = ">=3.11"
 dependencies = [
