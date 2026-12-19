@@ -172,12 +172,17 @@ def pick_model(client, url: str, want: str = "") -> str | None:
         return None
     if want:
         return want if want in names else (f"{want}:latest" if f"{want}:latest" in names else None)
-    for p in EMBED_PREFER:
-        for n in sorted(names):
-            base = n.split("/")[-1]
-            if base.startswith(p) and not (p == "nomic-embed-text" and base.startswith("nomic-embed-text-v2")):
-                return n
-    return None
+    ranked = sorted((model_rank(n), n) for n in names if model_rank(n) < len(EMBED_PREFER))
+    return ranked[0][1] if ranked else None
+
+
+def model_rank(model: str | None) -> int:
+    """Place in EMBED_PREFER (lower is better); unknown models come last."""
+    base = (model or "").split("/")[-1]
+    for i, p in enumerate(EMBED_PREFER):
+        if base.startswith(p) and not (p == "nomic-embed-text" and base.startswith("nomic-embed-text-v2")):
+            return i
+    return len(EMBED_PREFER)
 
 
 def prefix(model: str) -> str:
@@ -241,16 +246,28 @@ def embed(con, s: dict, client=None, now: datetime | None = None) -> int:
         attach(con)
         model = meta(con, "model")
         wanted = s.get("embed_model", "")
+        if model and not wanted:
+            best = pick_model(client, url)
+            if best and model_rank(best) < model_rank(model):
+                # a better model was installed: make all vectors again with it, then group again once (see run)
+                log.warning("Embedding model %s is installed: moving from %s; stories are made again once its vectors are done",
+                            best, model)
+                with con:
+                    meta(con, "model", best)
+                    meta(con, "method", "switch")
+                model = best
         if not model or (wanted and wanted != model):
             model = pick_model(client, url, wanted)
             if not model:
                 log.info("No embedding model in Ollama (try: ollama pull bge-m3)")
                 return 0
             old = meta(con, "model")
-            if old and old != model:
-                log.warning("Embedding model changed from %s to %s: run newsdesk-group --rebuild", old, model)
             with con:
                 meta(con, "model", model)
+                if old and old != model:
+                    log.warning("Embedding model changed from %s to %s: stories are made again once its vectors are done",
+                                old, model)
+                    meta(con, "method", "switch")
         # pilot descriptions and Wikipedia items (few, cheap)
         extra = []
         for key, p in pilots().items():
@@ -684,7 +701,11 @@ def check_wikipedia(con, s: dict, now: datetime | None = None, days: int = 30) -
 def run(con, s: dict) -> int:
     """The worker's group step. After a change of method all stories are made again once."""
     attach(con)
-    if meta(con, "model") and meta(con, "method") != str(METHOD):
+    model = meta(con, "model")
+    if model and meta(con, "method") != str(METHOD):
+        if waiting_articles(con, model, 1, float(s.get("group_wait_hours", 36)),
+                            max_age_days=float(s.get("collect_max_age_days", 14))):
+            return 0                      # wait until every article that can have a vector has one
         log.info("Grouping method %s: making all stories again from the kept vectors", METHOD)
         rep = rebuild(con, s)
         log.info("Rebuilt: %s", rep)
@@ -712,6 +733,10 @@ def rebuild(con, s: dict) -> dict:
         con.execute("DELETE FROM wiki_matches")
         con.execute("DELETE FROM vec.svec")
         con.execute("DELETE FROM vec.lvec")
+        model = meta(con, "model")
+        if model:                         # vectors from an earlier model are no longer used
+            con.execute("DELETE FROM vec.avec WHERE model<>?", (model,))
+            con.execute("DELETE FROM vec.tvec WHERE model<>?", (model,))
     while cluster(con, s, limit=20000):
         pass
     with con:
