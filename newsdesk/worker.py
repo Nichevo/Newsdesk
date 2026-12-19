@@ -21,7 +21,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Callable
 
-from newsdesk import collect, config, db, fastpath, fulltext, gdelt, group, measure, pipeline, sources, summary, translate, wikipedia
+from newsdesk import collect, config, db, fastpath, fulltext, gdelt, gpu, group, measure, pipeline, sources, summary, translate, wikipedia
 
 log = logging.getLogger("newsdesk.worker")
 
@@ -153,13 +153,16 @@ def main() -> None:
     except ValueError as exc:
         print(f"The source list has a mistake: {exc}")
         raise SystemExit(1)
+    gpu.GUARD.start()
     print(f"Newsdesk worker running. Data in {config.home()}. Ctrl+C to stop.")
+    print(f"Other programs can pause its GPU use with {gpu.folder() / gpu.PAUSE}")
     try:
         while True:
             for r in once(con):
                 log.info("%s: %s", r["step"], r.get("error") or f"{r['done']} done")
             time.sleep(30)
     except KeyboardInterrupt:
+        gpu.GUARD.stop()
         beat("stopped")
         print("Stopped.")
 

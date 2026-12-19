@@ -17,7 +17,7 @@ from datetime import datetime, timedelta, timezone
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
-from newsdesk import __version__, config, db, gdelt, geo, measure, pipeline, saved, search, stats, stories, summary, ui, worker
+from newsdesk import __version__, config, db, gdelt, geo, gpu, measure, pipeline, saved, search, stats, stories, summary, ui, worker
 
 app = FastAPI(title="Newsdesk", version=__version__)
 
@@ -194,7 +194,7 @@ def desk(lang: str = "", country: str = "") -> str:
         f"<td class=\"s-refused\">{e(r['error'] or '')}</td></tr>" for r in _runs()) or \
         '<tr><td colspan="4" class="muted">None yet.</td></tr>'
     body = f"""<p><b>Worker:</b> {e("paused" if is_paused else hb.get("state") or "?")} <span class="muted">(last seen {e(_ago(hb.get("at")))})</span>
-&nbsp;<button id="toggle" data-action="{"/resume" if is_paused else "/pause"}">{"Resume" if is_paused else "Pause"}</button>
+&nbsp;<button id="toggle" data-action="{"/resume" if is_paused else "/pause"}">{"Resume" if is_paused else "Pause"}</button>{_gpu_line()}
 <span class="muted">&nbsp; Summary for worldmodel: <a href="/summary">/summary</a></span></p>
 <div class="tiles">{tiles_html}</div>
 <h2>Latest articles</h2>
@@ -228,6 +228,35 @@ def _ro(fn, *args):
 
 def _days(days: int) -> int:
     return max(1, min(int(days), 3650))
+
+
+def _gpu_line() -> str:
+    e = html.escape
+    p = gpu.pause_info()
+    if p["paused"]:
+        why = f": {e(p['reason'])}" if p.get("reason") else ""
+        till = f", until {e(_ago_or_time(p['until']))}" if p.get("until") else ""
+        return (f'<br><b class="s-quiet">GPU in use by {e(p["by"])} &middot; AI waiting</b> <span class="muted">since '
+                f'{e(_ago(datetime.fromtimestamp(p["since"], timezone.utc).isoformat()))}{till}{why}. Translation and new vectors '
+                f'wait; collecting and grouping go on.</span>')
+    return ""
+
+
+def _ago_or_time(t: float) -> str:
+    return datetime.fromtimestamp(t).strftime("%H:%M")
+
+
+@app.get("/api/gpu")
+def api_gpu() -> dict:
+    """The worker's GPU state file as it stands, plus the pause file read now."""
+    f = gpu.folder() / gpu.STATE
+    try:
+        state = json.loads(f.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        state = None
+    p = gpu.pause_info()
+    p.pop("mtime", None)
+    return {"folder": str(gpu.folder()), "state": state, "pause": p}
 
 
 @app.get("/api/stats")

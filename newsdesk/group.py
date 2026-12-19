@@ -38,7 +38,7 @@ from pathlib import Path
 
 import numpy as np
 
-from newsdesk import config, db
+from newsdesk import config, db, gpu
 
 log = logging.getLogger("newsdesk.group")
 METHOD = 1
@@ -183,6 +183,11 @@ def prefix(model: str) -> str:
 
 
 def embed_texts(client, url: str, model: str, texts: list[str]) -> list[np.ndarray]:
+    with gpu.GUARD.using(client, model, "embed", url):
+        return _embed_texts(client, url, model, texts)
+
+
+def _embed_texts(client, url: str, model: str, texts: list[str]) -> list[np.ndarray]:
     r = client.post(f"{url}/api/embed", timeout=300, json={
         "model": model, "input": [prefix(model) + t for t in texts], "truncate": True, "keep_alive": "10m"})
     r.raise_for_status()
@@ -212,7 +217,7 @@ def waiting_articles(con, model: str, limit: int, wait_hours: float, now: dateti
 
 def embed(con, s: dict, client=None, now: datetime | None = None) -> int:
     """Vectors for pilot descriptions, Wikipedia items and waiting articles. Returns articles done."""
-    if not s.get("group_on", True):
+    if not s.get("group_on", True) or gpu.paused():
         return 0
     import httpx
 
@@ -259,6 +264,9 @@ def embed(con, s: dict, client=None, now: datetime | None = None) -> int:
                                 [(r["id"], model, pack16(v)) for r, v in zip(part, vs)])
             done += len(part)
         return done
+    except gpu.Paused:
+        log.info("Vectors paused: another program has the GPU")
+        return 0
     finally:
         if own:
             client.close()
