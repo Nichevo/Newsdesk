@@ -26,7 +26,8 @@ DEFAULTS: dict = {
     "quiet_hours_from": 1,           # quiet hours, local time (heavy steps may run then)
     "quiet_hours_to": 6,
     "fast_every_minutes": 5,         # fast path: clean new articles, find copies, tag countries
-    "raw_keep_days": 90,             # raw copies of what sources sent; older days are deleted
+    "raw_keep_days": 90,
+    "collect_max_age_days": 14,      # feed items dated older than this are not taken in (some feeds resend old pieces); 0 = take all             # raw copies of what sources sent; older days are deleted
     "keep_full_score": 60,           # stories at or above this interest score keep full article text, never slimmed
     "full_text_per_day": 300,        # most full pages fetched a day (polite)
     "full_text_gap_seconds": 20,     # wait between two pages from the same site

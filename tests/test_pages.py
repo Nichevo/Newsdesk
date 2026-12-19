@@ -149,3 +149,21 @@ def test_coverage_map():
     r = client.get("/map?mode=gap&c=RUS")
     assert r.status_code == 200 and "Coverage gap" in r.text
     assert client.get("/api/coverage?days=7").json()["days"] == 7
+
+
+def test_desk_shows_english_beside_original_and_old_dates():
+    from newsdesk import collect
+    fill(30)
+    with db.opened() as con:
+        ru = con.execute("SELECT id FROM articles WHERE language='ru' LIMIT 1").fetchone()[0]
+        con.execute("INSERT INTO translations(article_id, field, by, text, made_at) VALUES (?,?,?,?,?)",
+                    (ru, "headline", "test", "Russia and Ukraine talks in Geneva (EN)", "2026-01-01"))
+        con.execute("UPDATE articles SET published_at='2025-06-01T00:00:00+00:00' WHERE id=?", (ru,))
+        con.commit()
+        src = {"id": con.execute("SELECT id FROM sources WHERE kind='rss' LIMIT 1").fetchone()[0], "kind": "rss", "language": "en"}
+        old = {"url": "https://x/old", "headline": "Old piece resent", "published_at": "2025-01-01T00:00:00+00:00"}
+        assert collect.store(con, src, [old]) == 0                       # older than 14 days: left out
+        assert collect.store(con, src, [old], max_age_days=0) == 1       # 0 takes everything
+    r = client.get("/")
+    assert "In English" in r.text and "Russia and Ukraine talks in Geneva (EN)" in r.text
+    assert "dated 2025-06-01" in r.text and ("waiting for translation" in r.text or "same" in r.text)
