@@ -174,19 +174,24 @@ def translate_paras(aid: int, lang: str, paras: list[dict], s: dict, client=None
                 time.sleep(5)
                 continue
             part = todo[k:k + CHUNK]
+            think = translate.think_setting(s, "reader_think", False)
+
+            def one(ids):
+                text = translate.chat_json(
+                    client, url, model, system,
+                    json.dumps({"items": [{"i": i, "text": paras[i]["orig"]} for i in ids]}, ensure_ascii=False),
+                    think=think, stop=gpu.paused)
+                try:
+                    got = json.loads(text).get("items", [])
+                except (ValueError, AttributeError):
+                    got = []
+                return {n: x for n, x in enumerate(got if isinstance(got, list) else [])}
             try:
                 with gpu.desk_using(model, url):
-                    text = translate.chat_json(
-                        client, url, model, system,
-                        json.dumps({"items": [{"i": i, "text": paras[i]["orig"]} for i in part]}, ensure_ascii=False),
-                        think=bool(s.get("reader_think", False)), stop=gpu.paused)
+                    rows = list(translate.split_retry(one, part, "Reader").values())
             except gpu.Paused:
                 continue                         # cut part-way: this chunk again once the pause ends
             k += CHUNK
-            try:
-                rows = json.loads(text).get("items", [])
-            except (ValueError, AttributeError):
-                rows = []
             for x in rows if isinstance(rows, list) else []:
                 try:
                     i = int(x.get("i"))

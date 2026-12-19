@@ -93,11 +93,11 @@ def step_times(con, days: int, by: str = "day") -> list[dict]:
     width = 10 if by == "day" else 13
     rows = con.execute(
         f"SELECT step, substr(started_at,1,{width}) t, COUNT(*) runs, SUM(COALESCE(done,0)) items, "
-        "SUM((julianday(finished_at)-julianday(started_at))*86400) secs, SUM(error IS NOT NULL) failed "
+        "SUM((julianday(finished_at)-julianday(started_at))*86400) secs, SUM(error IS NOT NULL) failed, SUM(error IS NULL AND note IS NOT NULL) troubled "
         "FROM runs WHERE started_at>=? AND finished_at IS NOT NULL GROUP BY step, t ORDER BY t", (since,)).fetchall()
     return [{"step": r["step"], "t": r["t"], "runs": r["runs"], "items": r["items"], "seconds": round(r["secs"] or 0, 1),
              "per_min": round(r["items"] / (r["secs"] / 60), 1) if r["secs"] and r["secs"] > 0 else None,
-             "failed": r["failed"]} for r in rows]
+             "failed": r["failed"], "troubled": r["troubled"] or 0} for r in rows]
 
 
 def fast_lag(con, days: int) -> list[dict]:

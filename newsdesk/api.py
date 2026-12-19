@@ -41,7 +41,7 @@ def _runs(limit: int = 20) -> list[dict]:
         return []
     with db.opened(readonly=True) as con:
         return [dict(r) for r in con.execute(
-            "SELECT step, method_version, started_at, finished_at, done, error FROM runs ORDER BY id DESC LIMIT ?", (limit,))]
+            "SELECT step, method_version, started_at, finished_at, done, error, note FROM runs ORDER BY id DESC LIMIT ?", (limit,))]
 
 
 @app.get("/health")
@@ -275,8 +275,8 @@ def desk(lang: str = "", country: str = "", sort: str = "newest") -> str:
 
     runs = "".join(
         f"<tr><td>{e(r['step'])}</td><td>{e(_ago(r['started_at']))}</td><td class=\"n\">{r['done'] or 0}</td>"
-        f"<td class=\"s-refused\">{e(r['error'] or '')}</td></tr>" for r in _runs()) or \
-        '<tr><td colspan="4" class="muted">None yet.</td></tr>'
+        f"<td class=\"s-refused\">{e(r['error'] or '')}</td><td class=\"muted\">{e(r.get('note') or '')}</td></tr>" for r in _runs()) or \
+        '<tr><td colspan="5" class="muted">None yet.</td></tr>'
     body = f"""<p><b>Worker:</b> {e("paused" if is_paused else hb.get("state") or "?")} <span class="muted">(last seen {e(_ago(hb.get("at")))})</span>
 &nbsp;<button id="toggle" data-action="{"/resume" if is_paused else "/pause"}">{"Resume" if is_paused else "Pause"}</button>{_gpu_line()}
 <span class="muted">&nbsp; Summary for worldmodel: <a href="/summary">/summary</a></span></p>
@@ -293,7 +293,7 @@ Left/right and establishment are the article's own measure; <i>in italics</i> = 
 <h2>Sources</h2><p class="muted">Normal a day = the median of the last 14 days. Quiet = under a quarter of normal in the last 24 hours.
 Refused = the site said no; it is left alone until you run check.bat for it.</p>
 <table><tr><th>Outlet and feed</th><th>Lang</th><th>Based</th><th>State</th><th>Last worked</th><th class="n">New, 24 h</th><th class="n">Normal a day</th></tr>{src_html}</table>
-<details><summary>Recent worker runs</summary><table><tr><th>Step</th><th>Started</th><th class="n">Done</th><th>Error</th></tr>{runs}</table></details>"""
+<details><summary>Recent worker runs</summary><table><tr><th>Step</th><th>Started</th><th class="n">Done</th><th>Error</th><th>Trouble</th></tr>{runs}</table></details>"""
     script = """document.getElementById('toggle').addEventListener('click',async ev=>{
   await fetch(ev.target.dataset.action,{method:'POST'});location.reload();});"""
     return ui.page("Desk", "/", body, script=script, sub="Collecting, measuring and grouping into stories (trial).")
@@ -471,7 +471,7 @@ chart('stepitems',sdays,steps.map(s=>({name:s,values:pick(sd,sdays,s,'items')}))
 chart('stepsecs',sdays,steps.map(s=>({name:s,values:pick(sd,sdays,s,'seconds')})),{bars:true,unit:' s',xfmt:d=>d.slice(5)});
 const sh=D.steps_hourly||[];const shours=[...new Set(sh.map(r=>r.t))].sort();
 chart('stephourly',shours,steps.map(s=>({name:s,values:pick(sh,shours,s,'seconds')})),{bars:true,stacked:true,unit:' s',xfmt:h=>h.slice(8,10)+' '+h.slice(11)+'h',note:'Seconds the worker spent on each step per hour. A tall bar is a busy hour; a step that keeps growing is the bottleneck.'});
-document.getElementById('steptable').innerHTML='<table><tr><th>Step</th><th class="n">Runs</th><th class="n">Items</th><th class="n">Seconds</th><th class="n">Items a minute</th><th class="n">Failed runs</th></tr>'+steps.map(s=>{const rs=sd.filter(r=>r.step===s);const runs=rs.reduce((a,r)=>a+r.runs,0),it=rs.reduce((a,r)=>a+r.items,0),sec=rs.reduce((a,r)=>a+r.seconds,0),f=rs.reduce((a,r)=>a+r.failed,0);return `<tr><td>${s}</td><td class="n">${fmt(runs)}</td><td class="n">${fmt(it)}</td><td class="n">${fmt(sec)}</td><td class="n">${sec>0?fmt(it/(sec/60)):'–'}</td><td class="n" style="color:${f?'#c4361d':'inherit'}">${f}</td></tr>`}).join('')+'</table>';
+document.getElementById('steptable').innerHTML='<table><tr><th>Step</th><th class="n">Runs</th><th class="n">Items</th><th class="n">Seconds</th><th class="n">Items a minute</th><th class="n">Failed runs</th><th class="n">Runs with trouble</th></tr>'+steps.map(s=>{const rs=sd.filter(r=>r.step===s);const runs=rs.reduce((a,r)=>a+r.runs,0),it=rs.reduce((a,r)=>a+r.items,0),sec=rs.reduce((a,r)=>a+r.seconds,0),f=rs.reduce((a,r)=>a+r.failed,0),tr=rs.reduce((a,r)=>a+(r.troubled||0),0);return `<tr><td>${s}</td><td class="n">${fmt(runs)}</td><td class="n">${fmt(it)}</td><td class="n">${fmt(sec)}</td><td class="n">${sec>0?fmt(it/(sec/60)):'–'}</td><td class="n" style="color:${f?'#c4361d':'inherit'}">${f}</td><td class="n" style="color:${tr?'#b7791f':'inherit'}">${tr}</td></tr>`}).join('')+'</table>';
 const ss=D.slow_sources||[];hbars('slowsrc',ss.map(r=>({label:r.source_id,value:r.avg_s,sub:`worst ${r.max_s} s over ${r.fetches} fetches`})));
 """
 

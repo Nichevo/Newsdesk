@@ -5,7 +5,7 @@ import httpx
 import numpy as np
 from fastapi.testclient import TestClient
 
-from newsdesk import db, fastpath, group, pipeline, sources, stories
+from newsdesk import db, fastpath, group, pipeline, sources, stories, translate
 from newsdesk.api import app
 
 TOPICS = {"kyiv": 0, "sudan": 1, "japan": 2, "tariff": 3}
@@ -251,6 +251,7 @@ def test_moves_to_a_better_model_when_installed_then_groups_again_once():
             return httpx.Response(200, json={"models": [{"name": "nomic-embed-text:latest"}, {"name": "bge-m3:latest"}]})
         return c2._transport.handle_request(req)
     c3 = httpx.Client(transport=httpx.MockTransport(both))
+    translate._models.clear()                            # as when the kept list runs out after 15 minutes
     with db.opened() as con:
         assert group.run(con, S) == 0                    # nothing new yet
         group.embed(con, {**S, "embed_per_run": 5}, c3)  # switches; only part of the vectors done

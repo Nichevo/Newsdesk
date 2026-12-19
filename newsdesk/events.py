@@ -190,13 +190,14 @@ def parse(text: str, n: int, days: list[str] | None = None) -> dict:
     return {"events": events, "claims": claims}
 
 
-def ask(client, url: str, model: str, arts: list[dict], today: date | None = None) -> dict:
+def ask(client, url: str, model: str, arts: list[dict], today: date | None = None, think: bool | None = None) -> dict:
     items = [{"i": k, "outlet": a["outlet"] or "?", "country": a["country"] or "?", "date": a.get("day"),
               "h": a["en_h"] or a["headline"], "l": ((a["en_l"] if a["en_h"] else a["lead"]) or "")[:600]}
              for k, a in enumerate(arts)]
     system = (SYSTEM.replace("KINDS", ", ".join(KINDS)).replace("CLAIMS", ", ".join(CLAIM_KINDS))
               .replace("TODAY", (today or datetime.now(timezone.utc).date()).isoformat()))
-    text = translate.chat_json(client, url, model, system, json.dumps({"articles": items}, ensure_ascii=False), ctx=16384)
+    text = translate.chat_json(client, url, model, system, json.dumps({"articles": items}, ensure_ascii=False), ctx=16384,
+                               think=think)
     return parse(text, len(arts), [a.get("day") for a in arts])
 
 
@@ -245,7 +246,12 @@ def run(con, s: dict, client=None) -> int:
                 continue
             try:
                 with gpu.GUARD.using(client, model, "chat", url):
-                    got = ask(client, url, model, arts)
+                    think = translate.think_setting(s, "events_think", None)
+                    try:
+                        got = ask(client, url, model, arts, think=think)
+                    except translate.Cut:            # too long: once more with half the articles
+                        arts = arts[:max(1, len(arts) // 2)]
+                        got = ask(client, url, model, arts, think=think)
             except gpu.Paused:
                 log.info("Events paused: another program has the GPU")
                 break
