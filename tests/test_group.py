@@ -170,3 +170,26 @@ def test_pages_and_marks():
     assert stories.load_marks()[str(sid)]["mark"] == "good"
     assert web.get("/api/stories/check").json()["good"] == 1
     assert web.get("/story/999999").status_code == 404
+
+
+def test_tune_script_on_a_copy(home, tmp_path_factory, monkeypatch):
+    import subprocess
+    import sys
+    from pathlib import Path
+    setup_news()
+    c, _ = fake_embedder()
+    with db.opened() as con:
+        group.embed(con, S, c)
+        group.cluster(con, S)
+        before = con.execute("SELECT COUNT(*) FROM stories").fetchone()[0]
+    out = tmp_path_factory.mktemp("tune")
+    script = Path(__file__).resolve().parents[1] / "scripts" / "tune_group.py"
+    r = subprocess.run([sys.executable, str(script), "--src", str(home), "--out", str(out), "--joins", "0.8", "0.9"],
+                       capture_output=True, text=True, env={**__import__("os").environ, "NEWSDESK_HOME": str(home)})
+    assert r.returncode == 0, r.stderr
+    summary = json.loads((out / "tune-summary.json").read_text(encoding="utf-8"))
+    assert summary["0.8"]["stories"] == 4
+    text = (out / "tune-join-0.80.txt").read_text(encoding="utf-8")
+    assert "Biggest 30 stories" in text and "Kyiv" in text
+    with db.opened() as con:                         # the live database was not touched
+        assert con.execute("SELECT COUNT(*) FROM stories").fetchone()[0] == before
