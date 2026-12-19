@@ -70,7 +70,13 @@ DEFAULTS: dict = {
     "slant_model": "",               # Ollama model; empty = the translation model, else the first of the preferred list
     "slant_per_run": 150,            # articles per run (stories several outlets covered first, newest first)
     "slant_batch": 8,                # articles per request to the model
-    "slant_min_articles": 10,        # rated articles an outlet needs (last 90 days) before it gets an average          # article vectors older than this are dropped (story vectors are kept)
+    "slant_min_articles": 10,        # rated articles an outlet needs (last 90 days) before it gets an average
+    "events_on": True,               # pull events (who did what, where, when, numbers) and claims from stories with the local model (idle / quiet hours)
+    "events_model": "",              # Ollama model; empty = the translation model, else the first of the preferred list
+    "events_per_run": 12,            # stories per run, most important first
+    "events_min_outlets": 2,         # only stories at least this many outlets carry
+    "events_articles": 14,           # articles read per story, spread across outlets, sides and languages
+    "events_again_growth": 0.5,      # read a story again once it has grown by this share of articles
 }
 
 

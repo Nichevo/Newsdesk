@@ -9,7 +9,7 @@ from __future__ import annotations
 import html
 import json
 
-PAGES = [("/", "Desk"), ("/stories", "Stories"), ("/stats", "Stats"), ("/pipeline", "Pipeline"), ("/search", "Search"), ("/compare", "Compare"), ("/leaning", "Leaning"), ("/attention", "Attention"), ("/map", "Map"), ("/history", "History")]
+PAGES = [("/", "Desk"), ("/stories", "Stories"), ("/events", "Events"), ("/stats", "Stats"), ("/pipeline", "Pipeline"), ("/search", "Search"), ("/compare", "Compare"), ("/leaning", "Leaning"), ("/attention", "Attention"), ("/map", "Map"), ("/history", "History")]
 
 STYLE = """
 *{box-sizing:border-box}
@@ -71,6 +71,10 @@ mark{background:#fde7a6;padding:0 1px}.result{padding:9px 0;border-bottom:1px so
 .sides i{display:block;height:100%}
 .sidecols{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}.sidecols div{font-size:13.5px}
 .sidecols h3{font-size:13px;margin:6px 0 2px}
+.rrow{display:grid;grid-template-columns:1fr 1fr;gap:22px;border-bottom:1px solid #eceef3}.rrow p{margin:8px 0;line-height:1.55}
+.rrow .orig{color:#3c3f4a}#paras>p{max-width:760px;line-height:1.6}.lead p{font-weight:600}
+@media(max-width:900px){.rrow{grid-template-columns:1fr;gap:0}}
+a.rd{font-size:12px;font-weight:600;margin-left:6px}
 """
 
 CHART_JS = r"""

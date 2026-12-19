@@ -405,7 +405,27 @@ CREATE INDEX IF NOT EXISTS articles_language_seen ON articles(language, seen_at)
 ANALYZE;
 """
 
-MIGRATIONS: list[str] = [SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7]
+# v8: events and claims pulled from stories (see events.py)
+SCHEMA_V8 = """
+ALTER TABLE stories ADD COLUMN events_at TEXT;          -- when events and claims were last pulled from it
+ALTER TABLE stories ADD COLUMN events_articles INTEGER; -- its article count at that time
+ALTER TABLE events ADD COLUMN kind TEXT;                -- attack, fighting, protest, election, vote, decision, agreement, talks, statement, sanction, disaster, accident, crime, court, economy, other
+ALTER TABLE events ADD COLUMN summary TEXT;             -- one line in English
+ALTER TABLE events ADD COLUMN countries TEXT;           -- ISO3 list
+ALTER TABLE events ADD COLUMN articles TEXT;            -- JSON list of article ids that report it
+ALTER TABLE events ADD COLUMN made_by TEXT;             -- model and prompt version
+ALTER TABLE events ADD COLUMN made_at TEXT;
+ALTER TABLE claims ADD COLUMN kind TEXT;                -- number, blame, fact, denial, forecast
+ALTER TABLE claims ADD COLUMN topic TEXT;               -- what is being claimed about; versions of one topic are compared
+ALTER TABLE claims ADD COLUMN articles TEXT;            -- JSON list of article ids that carry this version
+ALTER TABLE claims ADD COLUMN outlets TEXT;             -- JSON list of outlet ids that carry it
+ALTER TABLE claims ADD COLUMN made_by TEXT;
+CREATE INDEX IF NOT EXISTS events_story ON events(story_id);
+CREATE INDEX IF NOT EXISTS events_day ON events(day);
+CREATE INDEX IF NOT EXISTS claims_story ON claims(story_id);
+"""
+
+MIGRATIONS: list[str] = [SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8]
 
 
 def db_path() -> Path:
