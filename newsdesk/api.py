@@ -100,8 +100,15 @@ def source_rows() -> list[dict]:
     return rows
 
 
-def article_rows(lang: str = "", country: str = "", limit: int = 60) -> list[dict]:
+ARTICLE_SCORE = ("(SELECT MAX(st.score) FROM story_articles sa JOIN stories st ON st.id=sa.story_id "
+                 "WHERE sa.article_id=a.id)")
+
+
+def article_rows(lang: str = "", country: str = "", limit: int = 60, sort: str = "newest") -> list[dict]:
     where, args = ["1=1"], []
+    if sort == "score":
+        where.append("a.seen_at>=?")
+        args.append(_since(24))
     if lang:
         where.append("a.language=?")
         args.append(lang)
@@ -114,7 +121,46 @@ def article_rows(lang: str = "", country: str = "", limit: int = 60) -> list[dic
         "o.name outlet, o.ownership, (SELECT group_concat(substr(entity_id,9), ' ') FROM mentions m "
         " WHERE m.article_id=a.id AND m.entity_id LIKE 'country:%') countries "
         f"FROM articles a JOIN sources s ON s.id=a.source_id LEFT JOIN outlets o ON o.id=s.outlet_id "
-        f"WHERE {' AND '.join(where)} ORDER BY a.id DESC LIMIT ?", (*args, limit))
+        f"WHERE {' AND '.join(where)} ORDER BY {ARTICLE_SCORE + ' DESC, a.id DESC' if sort == 'score' else 'a.id DESC'} "
+        f"LIMIT ?", (*args, limit))
+
+
+def _leanings(rows: list[dict]) -> dict[int, dict]:
+    return _ro(slant.leanings, [r["id"] for r in rows]) or {}
+
+
+def _lean_cells(d: dict | None) -> str:
+    """Score, left/right and establishment cells for an article row."""
+    d = d or {}
+    return (f'<td class="n">{ui.score_badge(d.get("score"), d.get("story_id"))}</td>'
+            f'<td>{ui.lean_badge(d.get("lean"), d.get("lean_from"), d.get("why", ""))}</td>'
+            f'<td>{ui.est_badge(d.get("est"), d.get("est_from"), d.get("why", ""))}</td>')
+
+
+def _article_lean(d: dict | None) -> str:
+    """Left/right and establishment only (the story's score is shown once at the top)."""
+    d = d or {}
+    out = ""
+    if d.get("lean") is not None:
+        out += " &middot; " + ui.lean_badge(d["lean"], d.get("lean_from"), d.get("why", ""))
+    if d.get("est") is not None:
+        out += " " + ui.est_badge(d["est"], d.get("est_from"), d.get("why", ""))
+    if d.get("fixed"):
+        out += ' <span class="tag">set by hand</span>'
+    return out
+
+
+def _lean_tags(d: dict | None) -> str:
+    """The same as tags on one line, for result lists."""
+    d = d or {}
+    out = " &middot; " + ui.score_badge(d.get("score"), d.get("story_id"))
+    if d.get("lean") is not None:
+        out += " " + ui.lean_badge(d["lean"], d.get("lean_from"), d.get("why", ""))
+    if d.get("est") is not None:
+        out += " " + ui.est_badge(d["est"], d.get("est_from"), d.get("why", ""))
+    if d.get("fixed"):
+        out += ' <span class="tag">set by hand</span>'
+    return out
 
 
 @app.get("/api/sources")
@@ -123,8 +169,10 @@ def api_sources() -> list[dict]:
 
 
 @app.get("/api/articles")
-def api_articles(lang: str = "", country: str = "", limit: int = Query(60, le=500)) -> list[dict]:
-    return article_rows(lang, country, limit)
+def api_articles(lang: str = "", country: str = "", limit: int = Query(60, le=500), sort: str = "newest") -> list[dict]:
+    rows = article_rows(lang, country, limit, sort)
+    ln = _leanings(rows)
+    return [{**r, **{k: v for k, v in (ln.get(r["id"]) or {}).items() if k != "why"}} for r in rows]
 
 
 def _english_cell(a) -> str:
@@ -163,7 +211,7 @@ def _ago(iso: str | None) -> str:
 
 
 @app.get("/", response_class=HTMLResponse)
-def desk(lang: str = "", country: str = "") -> str:
+def desk(lang: str = "", country: str = "", sort: str = "newest") -> str:
     e = html.escape
     hb, is_paused = _heartbeat(), worker.paused()
     srcs = source_rows()
@@ -203,15 +251,18 @@ def desk(lang: str = "", country: str = "") -> str:
         f'<td class="n">{"" if r["normal_per_day"] is None else round(r["normal_per_day"])}</td></tr>' for r in srcs) \
         or '<tr><td colspan="7" class="muted">No sources yet: start the worker.</td></tr>'
 
-    arts = article_rows(lang, country)
+    sort = sort if sort in ("newest", "score") else "newest"
+    arts = article_rows(lang, country, sort=sort)
+    ln = _leanings(arts)
     art_html = "".join(
         f'<tr><td><a href="{e(a["url"] or "#")}" target="_blank" rel="noopener">{e(a["headline"])}</a>'
         f'{"<span class=tag>copy</span>" if a["wire_of"] else ""}{"<span class=tag>unchecked</span>" if a["unchecked"] else ""}'
         f'{"<span class=tag>full text kept</span>" if a["keep_full"] else ""}</td>'
         f'<td>{_english_cell(a)}</td>'
         f'<td>{e(a["outlet"] or "")}<span class="tag own-{e(a["ownership"] or "unknown")}">{e(a["ownership"] or "")}</span></td>'
+        f'{_lean_cells(ln.get(a["id"]))}'
         f'<td>{e(a["language"] or "")}</td><td>{e(a["countries"] or "")}</td><td>{_when(a)}</td></tr>'
-        for a in arts) or '<tr><td colspan="6" class="muted">None yet.</td></tr>'
+        for a in arts) or '<tr><td colspan="9" class="muted">None yet.</td></tr>'
     lang_opts = "".join(f'<option value="{e(l)}"{" selected" if l == lang else ""}>{e(l)}</option>'
                         for l in sorted({r["language"] or "" for r in srcs if r["language"]}))
 
@@ -225,9 +276,12 @@ def desk(lang: str = "", country: str = "") -> str:
 <div class="tiles">{tiles_html}</div>
 <h2>Latest articles</h2>
 <form class="filters" method="get"><select name="lang"><option value="">All languages</option>{lang_opts}</select>
-<input name="country" placeholder="Country code, e.g. UKR" value="{e(country)}" size="22"><button>Show</button>
+<input name="country" placeholder="Country code, e.g. UKR" value="{e(country)}" size="22">
+<select name="sort"><option value="newest">Newest first</option><option value="score"{" selected" if sort == "score" else ""}>Most important, last 24 h</option></select><button>Show</button>
 <a href="/search">Full search with more filters</a></form>
-<table><tr><th style="width:32%">Headline (original language)</th><th style="width:28%">In English</th><th>Outlet</th><th>Lang</th><th>Countries</th><th>When</th></tr>{art_html}</table>
+<p class="muted" style="margin:2px 0">Score = importance of the story the article is in (0-100; click it for the story).
+Left/right and establishment are the article's own measure; <i>in italics</i> = its outlet's average until the article is measured. Hover for the reasons.</p>
+<table><tr><th style="width:27%">Headline (original language)</th><th style="width:24%">In English</th><th>Outlet</th><th class="n">Score</th><th>Left/right</th><th>Establishment</th><th>Lang</th><th>Countries</th><th>When</th></tr>{art_html}</table>
 <h2>New articles by language</h2><table>{lang_table}</table>
 <h2>Sources</h2><p class="muted">Normal a day = the median of the last 14 days. Quiet = under a quarter of normal in the last 24 hours.
 Refused = the site said no; it is left alone until you run check.bat for it.</p>
@@ -323,10 +377,52 @@ const st=D.sources||[];document.getElementById('srcs').innerHTML='<table><tr><th
 """
 
 
+@app.get("/api/leaning-trend")
+def api_leaning_trend(days: int = 30, lang: str = "", country: str = "", ownership: str = "", based: str = "",
+                      line: int = 0, min_score: float = 0, basis: str = "both", outlet: str = "") -> dict:
+    return _ro(stats.leaning_trend, _days(days), lang[:8], country[:3], ownership[:20], based[:3], line,
+               max(0.0, min(min_score, 100.0)), basis, outlet[:60]) or {}
+
+
+LEAN_JS = r"""
+const L=DATA.leaning||{days:[]},ld=L.days||[];
+const lview=document.getElementById('lview');
+function drawLean(){const share=lview.value==='share';
+ const mk=(m,cols)=>Object.keys(cols).filter(k=>m[k]&&Object.keys(m[k]).length).map(k=>({name:({against:'non-establishment',official:'establishment'})[k]||k,color:cols[k],values:ld.map(d=>{const v=(m[k]||{})[d]||0;if(!share)return v;const t=Object.keys(m).reduce((a,x)=>a+((m[x]||{})[d]||0),0);return t?Math.round(1000*v/t)/10:0;})}));
+ const lc={...LEANC,'no angle':'#d6c9a8'},ec={...ESTC,'no angle':'#d6c9a8'};
+ chart('leanbars',ld,mk(L.lean||{},lc),{bars:true,stacked:true,unit:share?'%':'',xfmt:d=>d.slice(5)});
+ chart('estbars',ld,mk(L.est||{},ec),{bars:true,stacked:true,unit:share?'%':'',xfmt:d=>d.slice(5)});}
+lview.addEventListener('change',drawLean);drawLean();
+chart('leanavg',ld,[{name:'Average left (-) / right (+)',values:ld.map(d=>(L.lean_avg||{})[d]),color:'#1d2bd8'},{name:'Average non-establishment (-) / establishment (+)',values:ld.map(d=>(L.est_avg||{})[d]),color:'#0a6b6b'}],{height:170,xfmt:d=>d.slice(5),note:'Scale -3 to +3. Only articles with a political angle count towards the averages.'});
+"""
+
+
+def _leaning_form(days: int, f: dict, lines: list[dict]) -> str:
+    e = html.escape
+    sel = lambda v, cur: " selected" if str(v) == str(cur) else ""  # noqa: E731
+    return f"""<form class="filters" method="get" action="/stats#leaning"><input type="hidden" name="days" value="{days}">
+<select name="l_basis">{"".join(f'<option value="{k}"{sel(k, f["basis"])}>{n}</option>' for k, n in [("both", "Article, else outlet average"), ("article", "Measured articles only"), ("outlet", "Outlet averages")])}</select>
+<input name="l_lang" value="{e(f["lang"])}" placeholder="Language, e.g. ru" size="12">
+<input name="l_country" value="{e(f["country"])}" placeholder="Country named (ISO3)" size="16">
+<input name="l_based" value="{e(f["based"])}" placeholder="Outlets based in (ISO3)" size="18">
+<select name="l_own"><option value="">Any owner</option>{"".join(f'<option value="{k}"{sel(k, f["ownership"])}>{k}</option>' for k in stats.OWNERSHIP)}</select>
+<select name="l_line"><option value="0">Any storyline</option>{"".join(f'<option value="{r["id"]}"{sel(r["id"], f["line"])}>{e(r["title"][:50])}</option>' for r in lines)}</select>
+<select name="l_score">{"".join(f'<option value="{v}"{sel(v, f["min_score"])}>{n}</option>' for v, n in [(0, "Any story score"), (20, "Stories scoring 20+"), (40, "40+"), (60, "60+")])}</select>
+<input name="l_outlet" value="{e(f["outlet"])}" placeholder="Outlet id" size="12">
+<button>Show</button> <a href="/stats?days={days}#leaning">Clear</a>
+<select id="lview" style="margin-left:auto"><option value="count">Show counts</option><option value="share">Show shares (%)</option></select></form>"""
+
+
 @app.get("/stats", response_class=HTMLResponse)
-def stats_page(days: int = 30) -> str:
+def stats_page(days: int = 30, l_basis: str = "both", l_lang: str = "", l_country: str = "", l_based: str = "",
+               l_own: str = "", l_line: int = 0, l_score: float = 0, l_outlet: str = "") -> str:
     days = _days(days)
     data = _ro(stats.all_stats, days) or {}
+    f = {"basis": l_basis, "lang": l_lang, "country": l_country.upper(), "based": l_based.upper(), "ownership": l_own,
+         "line": l_line, "min_score": l_score, "outlet": l_outlet}
+    data["leaning"] = api_leaning_trend(days, l_lang, l_country, l_own, l_based, l_line, l_score, l_basis, l_outlet)
+    lt = data["leaning"]
+    mean = lambda v: "–" if v is None else f"{v:+.2f}"  # noqa: E731
     body = f"""{ui.range_picker("/stats", days)}
 <div class="tiles" id="tiles"></div>
 <h2>Articles a day</h2><p class="muted">New articles we kept each day (UTC), with how many were copies of another outlet's story and how many were Telegram posts.</p><div id="perday"></div>
@@ -337,9 +433,16 @@ def stats_page(days: int = 30) -> str:
 <h2>Top countries over time</h2><div class="grid4" id="smallmult"></div>
 <div class="grid2"><div><h2>Rising countries</h2><p class="muted">Named far more in the last 24 hours than their usual day over the week before.</p><div id="risingc"></div></div>
 <div><h2>Rising words</h2><p class="muted">Words in English headlines, and English versions of other languages, from at least 3 outlets in the last 24 hours, against the week before.</p><div id="risingw"></div></div></div>
+<h2 id="leaning">Left/right and establishment over time</h2>
+<p class="muted">Articles a day by leaning (wire copies left out). Basis: {html.escape(lt.get("basis_text") or "")}.
+Average in this view: left/right <b>{mean(lt.get("lean_mean"))}</b>, establishment <b>{mean(lt.get("est_mean"))}</b> (scale -3 to +3).
+"No angle" = measured, nothing political; "unrated" = not measured yet. More on the <a href="/leaning">Leaning</a> page.</p>
+{_leaning_form(days, f, lt.get("storylines") or [])}
+<div class="grid2"><div><h3>Left / centre / right</h3><div id="leanbars"></div></div><div><h3>Non-establishment / middle / establishment</h3><div id="estbars"></div></div></div>
+<div id="leanavg"></div>
 <h2>Collecting health</h2><div id="health"></div>
 <h2>Each source</h2><div id="srcs"></div>"""
-    return ui.page("Stats", "/stats", body, data=data, script=STATS_JS, sub="What we collect over time and what shows up")
+    return ui.page("Stats", "/stats", body, data=data, script=STATS_JS + LEAN_JS, sub="What we collect over time and what shows up")
 
 
 PIPE_JS = r"""
@@ -566,13 +669,15 @@ def search_page(q: str = "", lang: str = "", country: str = "", outlet: str = ""
     facets = (_saved_html("search") + facet("Language", "language", "lang") + facet("Owner", "ownership", "ownership")
               + facet("Countries named", "country", "country") + facet("Outlet", "outlet", "outlet", value=lambda r: r["id"]))
     pats = res.get("patterns") or []
+    ln = _leanings(res["rows"])
     items = "".join(
         f'<div class="result"><div class="h"><a href="{e(r["url"] or "#")}" target="_blank" rel="noopener">{_mark(r["headline"], pats)}</a>'
         f'{"<span class=tag>unchecked</span>" if r["unchecked"] else ""}{"<span class=tag>copy</span>" if r["wire_of"] else ""}'
         f'{copy_tag(r)}'
         f'{"<span class=tag>full text kept</span>" if r["keep_full"] else ""}</div>'
         f'<div class="muted">{e(r["outlet"] or "")}<span class="tag own-{e(r["ownership"])}">{e(r["ownership"])}</span>'
-        f' &middot; {e(r["language"] or "")} &middot; {e(_ago(r["seen_at"]))} &middot; {e(r["countries"] or "")}</div>'
+        f' &middot; {e(r["language"] or "")} &middot; {e(_ago(r["seen_at"]))} &middot; {e(r["countries"] or "")}'
+        f'{_lean_tags(ln.get(r["id"]))}</div>'
         f'{(chr(60) + "div class=en>EN: " + _mark(r["en_headline"], pats) + chr(60) + "/div>") if r.get("en_headline") else ""}'
         f'<div>{_mark((r["lead"] or "")[:320], pats)}</div></div>' for r in res["rows"])
     total = res.get("total", 0)
@@ -855,33 +960,46 @@ def _tags(countries: str | None) -> str:
 
 
 @app.get("/api/stories")
-def api_stories(days: float = 2, min_outlets: int = 2, country: str = "", line: int = 0, q: str = "") -> dict:
-    return _ro(stories.list_stories, max(0.04, min(days, 90)), max(1, min_outlets), country.upper()[:3], line, q[:100]) or {"rows": []}
+def api_stories(days: float = 2, min_outlets: int = 2, country: str = "", line: int = 0, q: str = "",
+                covered: str = "", sort: str = "score", min_score: float = 0) -> dict:
+    return _ro(stories.list_stories, max(0.04, min(days, 90)), max(1, min_outlets), country.upper()[:3], line, q[:100],
+               150, covered if covered in stories.COVERED else "", sort if sort in stories.SORTS else "score",
+               max(0.0, min(min_score, 100.0))) or {"rows": []}
 
 
 @app.get("/stories", response_class=HTMLResponse)
-def stories_page(days: float = 2, min_outlets: int = 2, country: str = "", line: int = 0, q: str = "") -> str:
+def stories_page(days: float = 2, min_outlets: int = 2, country: str = "", line: int = 0, q: str = "",
+                 covered: str = "", sort: str = "score", min_score: float = 0) -> str:
     e = html.escape
-    d = api_stories(days, min_outlets, country, line, q)
+    d = api_stories(days, min_outlets, country, line, q, covered, sort, min_score)
     sel = lambda v, cur: " selected" if v == cur else ""
     form = f"""<form class="filters" method="get">
 <select name="days">{"".join(f'<option value="{v}"{sel(v, days)}>{n}</option>' for v, n in [(0.25, "Last 6 hours"), (1, "Last day"), (2, "Last 2 days"), (7, "Last week"), (30, "Last 30 days")])}</select>
 <select name="min_outlets">{"".join(f'<option value="{v}"{sel(v, min_outlets)}>{n}</option>' for v, n in [(1, "All stories"), (2, "2+ outlets"), (3, "3+ outlets"), (5, "5+ outlets"), (10, "10+ outlets")])}</select>
 <input name="country" value="{e(country)}" placeholder="Country (ISO3)" size="12">
 <input name="q" value="{e(q)}" placeholder="Words in the title" size="22">
+<select name="covered">{"".join(f'<option value="{v}"{sel(v, covered)}>{n}</option>' for v, n in stories.COVERED_NAMES)}</select>
+<select name="min_score">{"".join(f'<option value="{v}"{sel(v, min_score)}>{n}</option>' for v, n in [(0, "Any score"), (20, "Score 20+"), (40, "Score 40+"), (60, "Score 60+")])}</select>
+<select name="sort">{"".join(f'<option value="{v}"{sel(v, sort)}>{n}</option>' for v, n in [("score", "Most important first"), ("outlets", "Most outlets first"), ("newest", "Latest first")])}</select>
 {f'<input type="hidden" name="line" value="{line}">' if line else ""}<button>Show</button> <a href="/stories">Clear</a></form>"""
     rows = "".join(
         f'<tr><td><a href="/story/{r["id"]}">{e(r["title"])}</a>{_tags(r["countries"])}'
         f'{(" <span class=muted>&middot; <a href=/storyline/" + str(r["line_id"]) + ">" + e(r["line_title"]) + "</a></span>") if r["line_id"] else ""}</td>'
+        f'<td class="n">{ui.score_badge(r["score"])}</td>'
+        f'<td>{ui.sides_bar((r["sides"] or {}).get("lean"), ui.LEAN_COLOURS, "Outlets left/centre/right")}<br>'
+        f'{ui.sides_bar((r["sides"] or {}).get("est"), ui.EST_COLOURS, "Outlets non-establishment/middle/establishment")}</td>'
         f'<td class="n">{r["outlets"]}</td><td class="n">{r["languages"]}</td><td class="n">{r["articles"]}</td>'
         f'<td class="muted">{e(_ago(r["first_seen"]))}</td><td class="muted">{e(_ago(r["last_seen"]))}</td></tr>' for r in d["rows"])
     tiles = (f'<div class="tiles"><div class="tile"><b>{d.get("all", 0):,}</b>stories in range</div>'
              f'<div class="tile"><b>{d.get("multi", 0):,}</b>covered by 2+ outlets</div>'
              f'<div class="tile"><b>{d.get("wide", 0):,}</b>covered by 5+ outlets</div></div>')
     body = f"""{TRIAL}{_tabs("/stories")}{form}{tiles}
-<p><b>{d.get("total", 0):,}</b> stories match{" (first 150 shown)" if d.get("total", 0) > 150 else ""}, biggest first.</p>
-<table><tr><th>Story</th><th class="n">Outlets</th><th class="n">Languages</th><th class="n">Articles</th><th>First seen</th><th>Latest</th></tr>
-{rows or '<tr><td colspan=6 class="muted">No stories yet. They appear once the embedding model has made vectors (needs Ollama) and the group step has run.</td></tr>'}</table>"""
+<p><b>{d.get("total", 0):,}</b> stories match{" (first 150 shown)" if d.get("total", 0) > 150 else ""}.</p>
+<p class="muted">Score = importance 0-100 (outlets, countries, languages, sides, pace, how long it lasts, Wikipedia).
+Who carries it: top bar <span style="color:#1d2bd8">left</span> / grey centre / <span style="color:#c4361d">right</span> outlets,
+bottom bar <span style="color:#7a3fc4">non-establishment</span> / grey middle / <span style="color:#0a6b6b">establishment</span>, by each outlet's measured average; pale = not measured yet.</p>
+<table><tr><th>Story</th><th class="n">Score</th><th>Who carries it</th><th class="n">Outlets</th><th class="n">Languages</th><th class="n">Articles</th><th>First seen</th><th>Latest</th></tr>
+{rows or '<tr><td colspan=8 class="muted">No stories yet. They appear once the embedding model has made vectors (needs Ollama) and the group step has run.</td></tr>'}</table>"""
     return ui.page("Stories", "/stories", body, sub="One event, many outlets (trial)")
 
 
@@ -900,7 +1018,7 @@ def story_page(sid: int) -> HTMLResponse:
     if "merged_into" in d:
         return RedirectResponse(f"/story/{d['merged_into']}", status_code=303)
     st = d["story"]
-    scores = _ro(slant.article_scores, [a["id"] for a in d["articles"]]) or {}
+    ln = _leanings(d["articles"])
     att = _ro(attention.story, sid) or {}
     mark = (d.get("mark") or {}).get("mark")
     marks = "".join(
@@ -912,7 +1030,7 @@ def story_page(sid: int) -> HTMLResponse:
         f'<div class="muted">{e(a["outlet"] or "")}<span class="tag own-{e(a["ownership"] or "unknown")}">{e(a["ownership"] or "unknown")}</span>'
         f' &middot; {e(a["language"] or "")} &middot; {e(_ago(a["seen_at"]))}'
         f'{" &middot; closeness " + format(1 - a["distance"], ".2f") if a["distance"] is not None and not a["wire_of"] else ""}'
-        f'{_slant_tags(scores.get(a["id"]))}</div>'
+        f'{_article_lean(ln.get(a["id"]))}</div>'
         f'{("<div class=en>EN: " + e(a["en"]) + "</div>") if a["en"] and a["language"] != "en" else ""}</div>' for a in d["articles"])
     facts = lambda rows: ", ".join(f"{e(str(k))} {v}" for k, v in rows[:12])
     line = f' &middot; storyline <a href="/storyline/{st["line_id"]}">{e(st["line_title"])}</a>' if st.get("line_id") else ""
@@ -920,13 +1038,49 @@ def story_page(sid: int) -> HTMLResponse:
 <p class="muted">{st["articles"]} articles from {st["outlets"]} outlets in {st["languages"]} languages &middot; {e(st["status"])}
 &middot; first seen {e(_ago(st["first_seen"]))}, latest {e(_ago(st["last_seen"]))}{line} {_tags(st["countries"])}</p>
 <form method="post" action="/story/{sid}/mark" class="filters">Is this one event? {marks}</form>
+{_score_box(d)}{_carriers_box(d)}
 <div id="hours"></div>
 <p class="muted">Languages: {facts(d["languages"])}<br>Owners: {facts(d["ownership"])}<br>Outlets based in: {facts(d["from"])}</p>
 {_attention_box(att)}<h2>Articles</h2>{arts}"""
-    script = ("const H=DATA.hours;if(H.length>1)chart('hours',H.map(r=>r[0]),[{name:'Articles',values:H.map(r=>r[1])}],"
+    script = ("const SH=DATA.score_history||[];if(SH.length>1)chart('scorehist',SH.map(r=>r[0]),[{name:'Score',values:SH.map(r=>r[1])}],"
+              "{height:120,xfmt:d=>d.slice(5,10)+' '+d.slice(11,13)+'h'});"
+              "const H=DATA.hours;if(H.length>1)chart('hours',H.map(r=>r[0]),[{name:'Articles',values:H.map(r=>r[1])}],"
               "{bars:true,height:140,xfmt:d=>d.slice(5,10)+' '+d.slice(11)+'h',note:'Articles by hour (UTC).'});")
-    return HTMLResponse(ui.page(st["title"][:60], "/stories", body, data={"hours": d["hours"]}, script=script,
+    return HTMLResponse(ui.page(st["title"][:60], "/stories", body, data={"hours": d["hours"], "score_history": d.get("score_history") or []}, script=script,
                                 sub="One story"))
+
+
+def _score_box(d: dict) -> str:
+    e = html.escape
+    sc = d.get("score")
+    if not sc:
+        return '<p class="muted">Not scored yet (the score step runs every 15 minutes).</p>'
+    from newsdesk import score as score_mod
+    rows = "".join(f'<tr><td>{e(k)}</td><td class="n">{sc["parts"].get(k, {}).get("points", 0):.1f} / {most}</td>'
+                   f'<td class="muted">{e(sc["parts"].get(k, {}).get("why", ""))}</td></tr>' for k, most in score_mod.PARTS)
+    return (f'<h2>Importance {ui.score_badge(sc["total"])}</h2><details><summary>How the score is made up</summary>'
+            f'<table><tr><th>Part</th><th class="n">Points</th><th>Why</th></tr>{rows}</table></details><div id="scorehist"></div>')
+
+
+def _carriers_box(d: dict) -> str:
+    e = html.escape
+
+    def cols(groups: dict, names: dict, colours: dict) -> str:
+        return '<div class="sidecols">' + "".join(
+            f'<div><h3 style="color:{colours[k] if k != "unrated" else "#575a66"}">{e(names[k])} ({len(v)})</h3>' + "".join(
+                f'<div><a href="/outlet/{e(o["id"] or "")}">{e(o["name"])}</a> <span class="muted">{e(o["country"] or "")}'
+                f' &middot; {o["n"]}</span></div>'
+                for o in v[:25]) + (f'<div class="muted">and {len(v) - 25} more</div>' if len(v) > 25 else "") + "</div>"
+            for k, v in groups.items()) + "</div>"
+    bl, be = d.get("by_lean") or {}, d.get("by_est") or {}
+    if not any(bl.values()):
+        return ""
+    return ('<h2>Who carries it</h2><p class="muted">Outlets by their measured average over 90 days '
+            '(see Leaning). The number is how many of this story\'s articles each sent.</p>'
+            + cols(bl, {"left": "Left", "centre": "Centre", "right": "Right", "unrated": "Not measured yet"}, ui.LEAN_COLOURS)
+            + '<div style="height:10px"></div>'
+            + cols(be, {"against": "Non-establishment", "middle": "Middle", "official": "Establishment",
+                        "unrated": "Not measured yet"}, ui.EST_COLOURS))
 
 
 @app.post("/story/{sid}/mark")

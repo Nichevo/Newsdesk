@@ -63,10 +63,20 @@ mark{background:#fde7a6;padding:0 1px}.result{padding:9px 0;border-bottom:1px so
 .saved .x{border:0;background:none;color:#9aa0ad;cursor:pointer;font-size:15px;padding:0 3px}.saved .x:hover{color:#c4361d}
 .facet a{display:flex;justify-content:space-between;font-size:13.5px;padding:1px 0}
 .note{background:#f4f5f9;border-radius:6px;padding:8px 12px;font-size:13.5px;color:#3c3f4a}
+.sc{display:inline-block;min-width:34px;text-align:center;font:700 12.5px system-ui;border-radius:4px;padding:1px 5px;color:#fff;background:#9aa0ad}
+.sc.s3{background:#7a1010}.sc.s2{background:#c4361d}.sc.s1{background:#e8730c}.sc.s0{background:#b9bcc7}
+.ln{font-size:12.5px;font-weight:600;white-space:nowrap}.ln.left{color:#1d2bd8}.ln.right{color:#c4361d}.ln.centre{color:#575a66}
+.ln.against{color:#7a3fc4}.ln.official{color:#0a6b6b}.ln.middle{color:#575a66}.ln.outlet{font-weight:400;font-style:italic;opacity:.8}
+.sides{display:inline-flex;height:10px;width:90px;border-radius:2px;overflow:hidden;background:#eceef3;vertical-align:middle}
+.sides i{display:block;height:100%}
+.sidecols{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}.sidecols div{font-size:13.5px}
+.sidecols h3{font-size:13px;margin:6px 0 2px}
 """
 
 CHART_JS = r"""
 const PAL=['#1d2bd8','#e8730c','#1d7a35','#c4361d','#7a3fc4','#0a8f8f','#b3197a','#6b6e7a','#c99a06','#3f7ad6','#8a5a2b','#2fa36b','#d4436f','#5c5fd6','#9aa0ad','#333'];
+const LEANC={left:'#1d2bd8',centre:'#9aa0ad',right:'#c4361d',unrated:'#e3e5ec'};
+const ESTC={against:'#7a3fc4',middle:'#9aa0ad',official:'#0a6b6b',unrated:'#e3e5ec'};
 const OWNC={independent:'#1d7a35',public:'#1d2bd8',state:'#c4361d',party:'#7a1010',unknown:'#9aa0ad'};
 const fmt=v=>v==null?'–':(Math.abs(v)>=1000?Math.round(v).toLocaleString():(Math.round(v*10)/10).toLocaleString());
 function el(tag,attrs,text){const e=document.createElementNS('http://www.w3.org/2000/svg',tag);for(const k in attrs)e.setAttribute(k,attrs[k]);if(text!=null)e.textContent=text;return e;}
@@ -129,3 +139,50 @@ def range_picker(path: str, days: int, extra: str = "") -> str:
     opts = [(1, "Day"), (7, "Week"), (30, "30 days"), (90, "90 days"), (365, "Year")]
     return '<div class="filters" style="display:flex;gap:6px;margin:10px 0">' + "".join(
         f'<a class="btn{" on" if d == days else ""}" href="{path}?days={d}{extra}">{label}</a>' for d, label in opts) + "</div>"
+
+
+LEAN_COLOURS = {"left": "#1d2bd8", "centre": "#9aa0ad", "right": "#c4361d", "unrated": "#e3e5ec"}
+EST_COLOURS = {"against": "#7a3fc4", "middle": "#9aa0ad", "official": "#0a6b6b", "unrated": "#e3e5ec"}
+
+
+def score_badge(score, story_id=None) -> str:
+    """Importance score 0-100 of the story an article is in."""
+    if score is None:
+        return '<span class="muted" title="Not in a scored story yet">–</span>'
+    band = 3 if score >= 60 else 2 if score >= 40 else 1 if score >= 20 else 0
+    b = f'<span class="sc s{band}" title="Importance of its story, 0-100">{score:.0f}</span>'
+    return f'<a href="/story/{int(story_id)}">{b}</a>' if story_id else b
+
+
+def lean_badge(v, source: str | None = None, why: str = "") -> str:
+    if v is None:
+        return '<span class="muted">–</span>'
+    side = "left" if v <= -0.75 else "right" if v >= 0.75 else "centre"
+    word = {"left": "left", "right": "right", "centre": "centre"}[side]
+    tip = ("Outlet's average (this article not measured yet)" if source == "outlet" else "This article") + \
+        (": " + why if why else "")
+    return (f'<span class="ln {side}{" outlet" if source == "outlet" else ""}" title="{html.escape(tip)}">'
+            f'{word} {v:+.1f}</span>')
+
+
+def est_badge(v, source: str | None = None, why: str = "") -> str:
+    if v is None:
+        return '<span class="muted">–</span>'
+    side = "against" if v <= -0.75 else "official" if v >= 0.75 else "middle"
+    word = {"against": "non-estab.", "official": "establishment", "middle": "middle"}[side]
+    tip = ("Outlet's average (this article not measured yet)" if source == "outlet" else "This article") + \
+        (": " + why if why else "")
+    return (f'<span class="ln {side}{" outlet" if source == "outlet" else ""}" title="{html.escape(tip)}">'
+            f'{word} {v:+.1f}</span>')
+
+
+def sides_bar(counts: dict | None, colours: dict, label: str) -> str:
+    """A small bar of outlets by side, e.g. left / centre / right, with the numbers on hover."""
+    counts = counts or {}
+    total = sum(counts.values())
+    if not total:
+        return '<span class="muted">–</span>'
+    tip = f"{label}: " + ", ".join(f"{k} {v}" for k, v in counts.items() if v)
+    return f'<span class="sides" title="{html.escape(tip)}">' + "".join(
+        f'<i style="width:{100 * counts.get(k, 0) / total:.1f}%;background:{c}"></i>' for k, c in colours.items()
+        if counts.get(k)) + "</span>"

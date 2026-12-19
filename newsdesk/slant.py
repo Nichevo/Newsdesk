@@ -319,3 +319,32 @@ def storyline_sides(con, lid: int, days_list: list[str]) -> dict:
             est.setdefault(r["d"], []).append(r["ae"])
     return {"sides": {k: [per.get(k, {}).get(d, 0) for d in days_list] for k in ("left", "centre", "right", "none")},
             "establishment": [round(statistics.fmean(est[d]), 2) if d in est else None for d in days_list]}
+
+
+def leanings(con, ids: list[int]) -> dict[int, dict]:
+    """For a list of articles: its own leaning if measured, else its outlet's average (marked as such),
+    and the importance score of the story it is in."""
+    own = article_scores(con, ids)
+    out: dict[int, dict] = {}
+    for part in [ids[i:i + 900] for i in range(0, len(ids), 900)]:
+        q = ",".join("?" * len(part))
+        for r in con.execute(
+                f"SELECT a.id, o.lean, o.establishment, "
+                f"(SELECT st.score FROM story_articles sa JOIN stories st ON st.id=sa.story_id WHERE sa.article_id=a.id "
+                f" ORDER BY st.score DESC LIMIT 1) score, "
+                f"(SELECT sa.story_id FROM story_articles sa WHERE sa.article_id=a.id LIMIT 1) story_id "
+                f"FROM articles a JOIN sources s ON s.id=a.source_id LEFT JOIN outlets o ON o.id=s.outlet_id "
+                f"WHERE a.id IN ({q})", part):
+            mine = own.get(r["id"]) or {}
+            d = {"score": r["score"], "story_id": r["story_id"], "lean": None, "lean_from": None,
+                 "est": None, "est_from": None, "why": mine.get("reasons") or "", "fixed": mine.get("by") == "fix"}
+            if mine.get("lean") is not None:
+                d["lean"], d["lean_from"] = mine["lean"], "article"
+            elif r["lean"] is not None:
+                d["lean"], d["lean_from"] = r["lean"], "outlet"
+            if mine.get("establishment") is not None:
+                d["est"], d["est_from"] = mine["establishment"], "article"
+            elif r["establishment"] is not None:
+                d["est"], d["est_from"] = r["establishment"], "outlet"
+            out[r["id"]] = d
+    return out
