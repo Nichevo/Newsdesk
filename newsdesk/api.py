@@ -503,7 +503,10 @@ def _trim_line() -> str:
 def pipeline_page(days: int = 7) -> str:
     days = _days(days)
     data = _ro(pipeline.all_pipeline, days) or {}
-    body = f"""{ui.range_picker("/pipeline", days)}
+    first = (_ro(lambda con: con.execute("SELECT MIN(seen_at) FROM articles").fetchone()[0]) or "")[:10]
+    since = f" Newsdesk has collected since {html.escape(first)}, so longer ranges show the same until then." if first else ""
+    body = f"""<p class="muted">The top of this page is always now and the last few hours or days. The Day / Week / 30 days buttons
+change the charts from <a href="#range">Waiting at each stage over time</a> down.</p>
 <h2>Stages of analysis now</h2><p class="muted">What each stage has done, what is waiting for it, and how long the oldest waiting item has waited (red when over an hour).
 Dashed boxes are stages still to be built; they show the backlog they will start with.</p>
 <div class="flow" id="flow"></div>
@@ -511,7 +514,8 @@ Dashed boxes are stages still to be built; they show the backlog they will start
 <h2>Waiting items by the day they arrived</h2><p class="muted">Darker = more of that stage's backlog. A block stuck on an early day is old work done last, not a fault.</p><div id="agetable"></div>
 <div class="grid2"><div><h2>Model time per hour, last 3 days</h2><div id="modeltime"></div></div>
 <div><h2>Why model steps waited</h2><div id="heldchart"></div></div></div>
-<h2>Waiting at each stage over time</h2><div id="backlog"></div>
+<h2 id="range">Waiting at each stage over time</h2>
+{ui.range_picker("/pipeline", days, anchor="range")}<p class="muted">Range for this chart and those below it.{since}</p><div id="backlog"></div>
 <h2>Done at each built stage over time</h2><div id="donechart"></div>
 <h2>Fast path delay</h2><div id="lag"></div>
 <div class="grid2"><div><h2>Items processed a day, by step</h2><div id="stepitems"></div></div>
