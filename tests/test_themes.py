@@ -46,3 +46,14 @@ def test_cyber_theme():
     assert "cyber" in got
     assert "cyber" not in t(["Power outage hits Auckland", "A certain minister resigns", "Certificate rules change"])
     assert "cyber" in t(["Advisory AA26-350A"], [("cyber",)])          # a cyber agency's own alert
+
+
+def test_sport_does_not_count_as_war_or_politics():
+    t = themes.themes_of
+    rugby = ["Parramatta pulls off a major recruitment coup as centre re-signs for the NRL season",
+             "Eels' attack fires in derby win as fans stage pitch invasion"]
+    assert not {"conflict", "politics", "society"} & set(t(rugby))
+    # the real thing, even when sport is mentioned, still counts
+    real = ["Army seizes power in coup; troops stop the national football match",
+            "Military government bans protests after the World Cup final"]
+    assert "conflict" in t(real) and "society" in t(real)
