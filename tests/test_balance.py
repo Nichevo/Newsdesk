@@ -82,3 +82,17 @@ def test_map_works_without_worldmodel():
     with db.opened() as con:
         assert figures.run(con, {"worldmodel_url": "http://127.0.0.1:9"}, httpx.Client(timeout=0.5)) == 0
     assert TestClient(app).get("/api/coverage").json()["figures"] is None
+
+
+def test_built_in_families_do_not_join_unrelated_outlets():
+    """An id like abc_au is read as 'abc in another language'. Outlets from different countries
+    landing in one family usually means two unrelated outlets share a name (ABC Australia, ABC US,
+    ABC Spain), which would count them as one voice. Politico and Politico Europe are one owner."""
+    import collections
+    from newsdesk import sources
+    fams = collections.defaultdict(set)
+    for o in sources.load(sources.BUILT_IN):
+        if o.get("country"):
+            fams[sources.family_of(o)].add(o["country"])
+    mixed = {f for f, cs in fams.items() if len(cs) > 1} - {"politico"}
+    assert not mixed, mixed
