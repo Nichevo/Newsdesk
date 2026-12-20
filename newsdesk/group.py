@@ -502,6 +502,7 @@ def cluster(con, s: dict, now: datetime | None = None, limit: int | None = None)
         con.execute("DELETE FROM vec.avec WHERE article_id IN (SELECT id FROM articles WHERE seen_at<?)",
                     (iso(now - timedelta(days=keep)),))
     link_storylines(con, s, touched)
+    merge_storylines(con, s)
     check_wikipedia(con, s, now)
     return placed
 
@@ -556,7 +557,9 @@ def merge_close(con, s: dict, touched: set[int]) -> set[int]:
             sims[g] = -2
         sims[(last < first[i] - 86400) | (first > last[i] + 86400)] = -2
         k = int(np.argmax(sims))
-        if sims[k] < at or (cs[i] and cs[k] and not cs[i] & cs[k]):
+        shared = bool(cs[i] and cs[k] and cs[i] & cs[k])
+        need = at - float(s.get("group_merge_same_country", 0.05)) if shared else at   # same place: a little looser
+        if sims[k] < need or (cs[i] and cs[k] and not shared):
             continue
         big, small = (i, k) if n[i] >= n[k] else (k, i)
         sums[big] += sums[small]
@@ -650,7 +653,7 @@ def link_storylines(con, s: dict, touched: set[int]) -> int:
             for l in lid:
                 if lc.get(l) and cs and not (lc[l] & cs):
                     continue
-                need = 0.04 if (lc.get(l) and not cs) else 0.0   # a story with no country needs to be closer
+                need = 0.02 if (lc.get(l) and not cs) else 0.0   # a story with no country needs to be closer
                 if l in lsum:
                     sc = float(unit(lsum[l]) @ v)
                     if sc >= join_at + need and sc > best_sc:
@@ -676,6 +679,71 @@ def link_storylines(con, s: dict, touched: set[int]) -> int:
             ln[best] = ln.get(best, 0) + 1
             con.execute("INSERT OR REPLACE INTO vec.lvec(storyline_id, v, n) VALUES (?,?,?)", (best, pack32(lsum[best]), ln[best]))
             done += 1
+    return done
+
+
+def storyline_countries(con) -> int:
+    """A made storyline's countries from its member stories (in 30%+ of them, else the most common one); its
+    first story alone may have had none or a stray one. Pilots keep the countries they were given."""
+    per: dict[int, Counter] = {}
+    n: Counter = Counter()
+    for r in con.execute("SELECT ls.storyline_id l, st.countries c FROM storyline_stories ls JOIN storylines l "
+                         "ON l.id=ls.storyline_id JOIN stories st ON st.id=ls.story_id WHERE l.pilot=0 AND l.key IS NULL "
+                         "AND l.closed IS NULL"):
+        n[r["l"]] += 1
+        per.setdefault(r["l"], Counter()).update(split_list(r["c"]))
+    changed = 0
+    with con:
+        for l, cc in per.items():
+            top = [c for c, k in cc.most_common(4) if k >= 0.3 * n[l]] or [c for c, _ in cc.most_common(1)]
+            new = ",".join(sorted(top))
+            if con.execute("UPDATE storylines SET countries=? WHERE id=? AND COALESCE(countries,'')<>?", (new, l, new)).rowcount:
+                changed += 1
+    return changed
+
+
+def merge_storylines(con, s: dict) -> int:
+    """Join storylines that turned out to be about the same thing (centres at least `storyline_merge` close and
+    sharing a country). The bigger one keeps going. Pilot and watched storylines are left alone: their centres are
+    broad, and a narrower storyline folded into one leaves its later stories fitting neither. Returns how many were
+    folded in."""
+    at = float(s.get("storyline_merge", 0.835))
+    storyline_countries(con)
+    rows = con.execute(
+        "SELECT l.id, l.countries, l.pilot, l.watched, l.key, lv.v, lv.n FROM storylines l JOIN vec.lvec lv "
+        "ON lv.storyline_id=l.id WHERE l.closed IS NULL").fetchall()
+    if len(rows) < 2:
+        return 0
+    sums = [unpack32(r["v"]) for r in rows]
+    cen = np.stack([unit(v) for v in sums])
+    n = [r["n"] or 0 for r in rows]
+    fixed = [bool(r["pilot"] or r["watched"] or r["key"]) for r in rows]
+    cs = [split_list(r["countries"]) for r in rows]
+    sims = cen @ cen.T
+    np.fill_diagonal(sims, -2)
+    gone: set[int] = set()
+    done = 0
+    for a, b in sorted(zip(*np.nonzero(np.triu(sims) >= at)), key=lambda p: -sims[p[0], p[1]]):
+        if a in gone or b in gone or fixed[a] or fixed[b]:
+            continue                      # pilots and watched storylines are never folded into or out of
+
+        if not (cs[a] and cs[b] and cs[a] & cs[b]):
+            continue
+        keep, drop = (a, b) if n[a] >= n[b] else (b, a)
+        if float(unit(sums[keep]) @ unit(sums[drop])) < at:
+            continue                      # not close enough (or the kept one has moved since)
+        sums[keep] = sums[keep] + sums[drop]
+        n[keep] += n[drop]
+        gone.add(drop)
+        k, d = rows[keep]["id"], rows[drop]["id"]
+        with con:
+            con.execute("UPDATE OR IGNORE storyline_stories SET storyline_id=? WHERE storyline_id=?", (k, d))
+            con.execute("DELETE FROM storyline_stories WHERE storyline_id=?", (d,))
+            con.execute("DELETE FROM links WHERE owner_kind='storyline' AND owner_id=?", (d,))
+            con.execute("DELETE FROM vec.lvec WHERE storyline_id=?", (d,))
+            con.execute("DELETE FROM storylines WHERE id=?", (d,))
+            con.execute("UPDATE vec.lvec SET v=?, n=? WHERE storyline_id=?", (pack32(sums[keep]), int(n[keep]), k))
+        done += 1
     return done
 
 
