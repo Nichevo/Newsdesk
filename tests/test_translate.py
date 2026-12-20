@@ -147,3 +147,30 @@ def test_old_pieces_held_back_from_grouping():
         st = {s["key"]: s for s in pipeline.now_counts(con)}
         assert st["group"]["held"] == 1 and st["group"]["waiting"] == before - 1
         assert "left out on purpose" in st["group"]["held_why"]
+
+
+def test_pipeline_flow_and_held_passes(monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    from fastapi.testclient import TestClient
+    from newsdesk import pipeline, worker
+    from newsdesk.api import app
+    fill(40)
+    now = datetime.now(timezone.utc)
+    with db.opened() as con:
+        with con:
+            con.execute("UPDATE articles SET seen_at=?", ((now - timedelta(minutes=30)).isoformat(),))
+            for k in range(3):
+                con.execute("INSERT INTO runs(step, method_version, started_at, finished_at, done) VALUES ('translate',1,?,?,?)",
+                            ((now - timedelta(hours=k + 1)).isoformat(), (now - timedelta(hours=k + 1, minutes=-5)).isoformat(), 30))
+        fl = {f["key"]: f for f in pipeline.flow(con, pipeline.now_counts(con))}
+    t = fl["translate"]
+    assert t["done_6h"] == 15.0 and t["arrive_6h"] > 0 and t["by_day"] and t["state"] in ("catching up", "falling behind", "clear")
+    assert sum(t["by_day"].values()) == t["waiting"]
+    worker.note_pass(True, False)
+    worker.note_pass(False, True)
+    hw = pipeline.heavy_waits(1)
+    assert hw[-1]["passes"] == 2 and hw[-1]["held_pct"] == 50 and hw[-1]["paused_pct"] == 50
+    r = TestClient(app).get("/pipeline")
+    assert r.status_code == 200 and "Keeping up?" in r.text and "Model time per hour" in r.text
+    d = TestClient(app).get("/api/pipeline").json()
+    assert d["flow"] and d["model_time"]
