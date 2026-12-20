@@ -196,15 +196,47 @@ def count(text: str | None) -> int | None:
     return int(v * {"k": 1e3, "m": 1e6}.get(m.group(2).lower(), 1))
 
 
-def store(con, source: dict, items: list[dict], max_age_days: float = 14) -> int:
-    """Add new articles; returns how many were new. Items dated older than max_age_days are left out."""
+def room(con, source: dict, s: dict, at: datetime | None = None) -> int | None:
+    """How many more new articles this source may add now under the daily caps (None: no cap).
+
+    The caps are per UTC day and spread over it: by hour h a capped outlet may have taken (h+1)/24 of
+    its cap, so a busy feed does not use the whole day's room in the morning."""
+    caps = []
+    at = at or datetime.now(timezone.utc)
+    day = at.strftime("%Y-%m-%dT00:00:00")
+    share = (at.hour + 1) / 24
+    o = con.execute("SELECT o.id, o.family, o.ownership FROM sources s JOIN outlets o ON o.id=s.outlet_id WHERE s.id=?",
+                    (source["id"],)).fetchone()
+    if o is None:
+        return None
+    cap = int(s.get("outlet_daily_cap", 0) or 0)
+    if cap > 0:
+        n = con.execute("SELECT COUNT(*) FROM articles a JOIN sources s ON s.id=a.source_id WHERE s.outlet_id=? AND a.seen_at>=?",
+                        (o["id"], day)).fetchone()[0]
+        caps.append(int(cap * share) + 1 - n)
+    cap = int(s.get("state_family_daily_cap", 0) or 0)
+    if cap > 0 and o["ownership"] in ("state", "party"):
+        n = con.execute("SELECT COUNT(*) FROM articles a JOIN sources s ON s.id=a.source_id JOIN outlets o ON o.id=s.outlet_id "
+                        "WHERE o.family=? AND a.seen_at>=?", (o["family"] or o["id"], day)).fetchone()[0]
+        caps.append(int(cap * share) + 1 - n)
+    return max(0, min(caps)) if caps else None
+
+
+def store(con, source: dict, items: list[dict], max_age_days: float = 14, limit: int | None = None) -> int:
+    """Add new articles; returns how many were new. Items dated older than max_age_days are left out, and
+    with `limit` no more than that many are added (the rest are counted in `store.capped`)."""
     new = 0
+    store.capped = 0
     unchecked = 1 if source["kind"] == "telegram" else 0
     seen = now()
     oldest = (datetime.now(timezone.utc) - timedelta(days=max_age_days)).isoformat(timespec="seconds") if max_age_days else ""
     with con:
         for it in items:
             if oldest and it.get("published_at") and it["published_at"] < oldest:
+                continue
+            if limit is not None and new >= limit:
+                if not con.execute("SELECT 1 FROM articles WHERE url_key=?", (url_key(it["url"]),)).fetchone():
+                    store.capped += 1
                 continue
             cur = con.execute(
                 "INSERT OR IGNORE INTO articles(source_id, url, url_key, language, published_at, seen_at, headline, lead, "
@@ -227,12 +259,12 @@ def store(con, source: dict, items: list[dict], max_age_days: float = 14) -> int
     return new
 
 
-def fetch_source(con, http: httpx.Client, source: dict, max_age_days: float = 14) -> dict:
+def fetch_source(con, http: httpx.Client, source: dict, max_age_days: float = 14, s: dict | None = None) -> dict:
     """Fetch one source and store what is new. Returns a small report."""
     started = now()
     fid = con.execute("INSERT INTO fetches(source_id, started_at) VALUES (?,?)", (source["id"], started)).lastrowid
     con.commit()
-    status, items, new, error = None, [], 0, None
+    status, items, new, error, capped = None, [], 0, None, 0
     try:
         if source["kind"] == "telegram":
             url = f"https://t.me/s/{source['address']}"
@@ -255,7 +287,8 @@ def fetch_source(con, http: httpx.Client, source: dict, max_age_days: float = 14
             if not items:
                 error = "no items found (layout changed or not a feed?)"
             save_raw(source["id"], {"at": started, "status": status, "url": str(r.url), "items": items})
-            new = store(con, source, items, max_age_days)
+            new = store(con, source, items, max_age_days, room(con, source, s or {}))
+            capped = store.capped
         with con:
             if status in REFUSALS:
                 con.execute("UPDATE sources SET last_try=?, refused_at=?, refused_why=? WHERE id=?",
@@ -273,10 +306,11 @@ def fetch_source(con, http: httpx.Client, source: dict, max_age_days: float = 14
         with con:
             con.execute("UPDATE sources SET last_try=? WHERE id=?", (started, source["id"]))
     with con:
-        con.execute("UPDATE fetches SET finished_at=?, status=?, items=?, new_items=?, error=? WHERE id=?",
-                    (now(), status, len(items), new, error, fid))
+        con.execute("UPDATE fetches SET finished_at=?, status=?, items=?, new_items=?, error=?, capped=? WHERE id=?",
+                    (now(), status, len(items), new, error, capped or None, fid))
     newest = max((i["published_at"] for i in items if i.get("published_at")), default=None)
-    return {"source": source["id"], "status": status, "items": len(items), "new": new, "error": error, "newest": newest}
+    return {"source": source["id"], "status": status, "items": len(items), "new": new, "error": error, "newest": newest,
+            "capped": capped}
 
 
 def due_sources(con, s: dict, at: datetime | None = None) -> list[dict]:
@@ -305,7 +339,7 @@ def run(con, s: dict, limit_seconds: float = 240, http: httpx.Client | None = No
         for src in due_sources(con, s):
             if time.monotonic() - start > limit_seconds:
                 break
-            rep = fetch_source(con, http, src, float(s.get("collect_max_age_days", 14)))
+            rep = fetch_source(con, http, src, float(s.get("collect_max_age_days", 14)), s)
             total += rep["new"]
             if rep["error"]:
                 log.info("%s: %s", src["id"], rep["error"])
