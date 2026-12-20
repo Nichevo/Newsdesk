@@ -52,19 +52,30 @@ def coverage(con, days: int = 30, lang: str = "", ownership: str = "") -> dict:
     total = con.execute(f"SELECT COUNT(*) {base}", args).fetchone()[0]
     outlets = [dict(r) for r in con.execute(
         "SELECT o.id, o.name, COALESCE(o.country,'INT') country, o.ownership, o.languages, COALESCE(c.n,0) n, "
-        "COALESCE(f.feeds_on,0) feeds_on FROM outlets o "
+        "COALESCE(f.feeds_on,0) feeds_on, o.family, COALESCE(k.capped,0) capped FROM outlets o "
+        "LEFT JOIN (SELECT s.outlet_id, SUM(x.capped) capped FROM fetches x JOIN sources s ON s.id=x.source_id "
+        "           WHERE x.started_at>=? GROUP BY s.outlet_id) k ON k.outlet_id=o.id "
         "LEFT JOIN (SELECT s.outlet_id, COUNT(*) n FROM articles a JOIN sources s ON s.id=a.source_id "
         "           WHERE a.seen_at>=? AND a.wire_of IS NULL GROUP BY s.outlet_id) c ON c.outlet_id=o.id "
         "LEFT JOIN (SELECT outlet_id, COUNT(*) feeds_on FROM sources WHERE on_=1 GROUP BY outlet_id) f ON f.outlet_id=o.id "
-        "ORDER BY n DESC", (since,))]
+        "ORDER BY n DESC", (since, since))]
     names = {r["id"][8:]: r["name"] for r in con.execute("SELECT id, name FROM entities WHERE kind='country'")}
     return {
         "days": days, "total": total,
         "from": {r["c"]: {"articles": r["n"], "outlets": r["outlets"], "langs": r["langs"]} for r in from_rows},
         "about": about,
         "flows": [[r["src"], r["about"], r["n"]] for r in flows],
-        "outlets": outlets, "names": names,
+        "outlets": outlets, "names": names, "figures": _figures(),
     }
+
+
+def _figures() -> dict | None:
+    """Population and GDP per country (from worldmodel; see figures.py), or None when not read yet."""
+    from newsdesk import figures
+    f = figures.load()
+    if not f:
+        return None
+    return {"pop": f.get("pop") or {}, "gdp": f.get("gdp") or {}, "year": f.get("year"), "made_at": f.get("made_at")}
 
 
 def world_json() -> dict:

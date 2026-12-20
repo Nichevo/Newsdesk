@@ -28,6 +28,8 @@ DEFAULTS: dict = {
     "fast_every_minutes": 5,         # fast path: clean new articles, find copies, tag countries
     "raw_keep_days": 90,             # raw copies of what sources sent; older days are deleted
     "collect_max_age_days": 14,      # feed items dated older than this are not taken in or grouped (some feeds resend old pieces); 0 = take all
+    "outlet_daily_cap": 400,         # most new articles taken from one outlet a day (UTC), spread over the day; 0 = no cap
+    "state_family_daily_cap": 250,   # most a day from one state- or party-run owner (TASS, RIA and RT together count as one); 0 = no cap
     "keep_full_score": 60,           # stories at or above this interest score keep full article text, never slimmed
     "full_text_per_day": 1000,       # most full pages fetched a day (still one page per site per gap, robots.txt obeyed)
     "full_text_gap_seconds": 20,     # wait between two pages from the same site

@@ -461,8 +461,14 @@ CREATE TABLE snapshot_days (    -- days whose storyline snapshots are written
 );
 """
 
+SCHEMA_V13 = """
+ALTER TABLE outlets ADD COLUMN family TEXT;            -- owner family: outlets with one owner count once (see sources.family_of)
+CREATE INDEX IF NOT EXISTS outlets_family ON outlets(family);
+ALTER TABLE fetches ADD COLUMN capped INTEGER;         -- new items left out by the daily cap
+"""
+
 MIGRATIONS: list[str] = [SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8, SCHEMA_V9,
-                         SCHEMA_V10, SCHEMA_V11, SCHEMA_V12]
+                         SCHEMA_V10, SCHEMA_V11, SCHEMA_V12, SCHEMA_V13]
 
 
 def db_path() -> Path:

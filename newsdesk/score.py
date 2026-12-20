@@ -109,10 +109,12 @@ def run(con, s: dict, now: datetime | None = None, story_ids: list[int] | None =
             f"SELECT id, first_seen, last_seen, languages FROM stories WHERE id IN ({q})", part)}
         outs: dict[int, list[dict]] = {}
         for r in con.execute(
-                f"SELECT DISTINCT sa.story_id, o.id oid, o.country, o.ownership, o.lean, o.establishment "
+                f"SELECT DISTINCT sa.story_id, COALESCE(o.family, o.id) oid, o.country, o.ownership, o.lean, o.establishment "
                 f"FROM story_articles sa JOIN articles a ON a.id=sa.article_id JOIN sources s ON s.id=a.source_id "
                 f"JOIN outlets o ON o.id=s.outlet_id WHERE sa.story_id IN ({q})", part):
-            outs.setdefault(r["story_id"], []).append(dict(r))
+            got = outs.setdefault(r["story_id"], [])
+            if all(x["oid"] != r["oid"] for x in got):  # one owner family counts once (TASS, RIA and RT; BBC in 13 languages)
+                got.append(dict(r))
         n24 = {r[0]: r[1] for r in con.execute(
             f"SELECT sa.story_id, COUNT(*) FROM story_articles sa JOIN articles a ON a.id=sa.article_id "
             f"WHERE sa.story_id IN ({q}) AND a.seen_at>=? GROUP BY sa.story_id", (*part, day_ago))}

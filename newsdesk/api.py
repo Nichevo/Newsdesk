@@ -832,7 +832,21 @@ function gapOf(id){const a=(D.about[id]||0), f=(D.from[id]||{}).articles||0;
   if(a<3&&!f)return null; if(!f)return -99; const r=Math.log2(((f/sumF)+1e-6)/((a/sumA)+1e-6)); return r;}
 function gapLabel(g){if(g===null)return '';if(g===-99)return 'no outlet from here';const k=Math.max(-4,Math.min(4,Math.round(g)));return k<=-2?'heard about far more than from':k===-1?'somewhat under-heard':k===0?'balanced':k===1?'somewhat over-heard':'heard from far more than about';}
 function gapColour(g){if(g===null)return '#fbfbfb';if(g===-99)return '#67000d';const k=Math.max(-4,Math.min(4,Math.round(g)));return GAP[k+4];}
+const FG=D.figures||null, basis0=new URLSearchParams(location.search).get('b')||'from';
+let basis=basis0;
+const cnt=id=>basis==='about'?(D.about[id]||0):((D.from[id]||{}).articles||0);
+const sumB=()=>basis==='about'?sumA:sumF;
+const figSum=k=>FG?Object.values(FG[k]||{}).reduce((a,b)=>a+b,0)||1:1;
+const SUMP=figSum('pop'), SUMG=figSum('gdp');
+// share of our articles against its share of the world's people (or GDP): log2 of the ratio, 0 = in line
+function perOf(id,k){if(!FG||id==='INT')return null;const v=(FG[k]||{})[id];if(!v)return null;
+  const n=cnt(id), w=v/(k==='pop'?SUMP:SUMG);
+  if(!n)return w>=(k==='pop'?0.002:0.002)?-99:null;
+  return Math.log2((n/sumB())/w);}
+function perLabel(g,k){if(g===null)return '';if(g===-99)return 'none, though '+(k==='pop'?'many people live there':'a big economy');
+  const x=Math.pow(2,g);return x>=1?`${x.toFixed(x>=10?0:1)}× its share of ${k==='pop'?'people':'GDP'}`:`${(1/x).toFixed(1/x>=10?0:1)}× less than its share of ${k==='pop'?'people':'GDP'}`;}
 function fill(id){
+  if(mode==='pop'||mode==='gdp')return gapColour(perOf(id,mode));
   if(mode==='about'){const max=Math.max(1,...Object.values(D.about));return seq(D.about[id]||0,max);}
   if(mode==='from'){const max=Math.max(1,...Object.values(D.from).map(x=>x.articles));return seq((D.from[id]||{}).articles||0,max);}
   return gapColour(gapOf(id));
@@ -855,9 +869,24 @@ function draw(){
   legend();
 }
 function tip(id){const a=D.about[id]||0,f=D.from[id]||{};
-  return `${nm(id)}: talked about in ${a.toLocaleString()} articles; ${(f.articles||0).toLocaleString()} articles from ${f.outlets||0} outlet${f.outlets==1?'':'s'} based here`;}
+  const per=(mode==='pop'||mode==='gdp')?'; '+(basis==='about'?'talked about ':'news from it ')+perLabel(perOf(id,mode),mode):'';
+  return `${nm(id)}: talked about in ${a.toLocaleString()} articles; ${(f.articles||0).toLocaleString()} articles from ${f.outlets||0} outlet${f.outlets==1?'':'s'} based here${per}`;}
+function figLines(id){if(!FG)return '';const p=(FG.pop||{})[id],g=(FG.gdp||{})[id];if(!p&&!g)return '';
+  const a=D.about[id]||0,f=(D.from[id]||{}).articles||0;
+  return `<p class="muted">${p?`${(100*p/SUMP).toFixed(2)}% of the world's people`:''}${p&&g?' · ':''}${g?`${(100*g/SUMG).toFixed(2)}% of world GDP`:''}<br>
+  News from it: ${p?`${sig(f/(p/1e6))} articles per million people`:''}${g?` · ${sig(f/(g/1e9))} per $1bn GDP`:''}<br>
+  ${p?`From it: ${perLabel(perOf2(id,'pop','from'),'pop')}. About it: ${perLabel(perOf2(id,'pop','about'),'pop')}.`:''}</p>`;}
+const sig=v=>!v?'0':v>=100?Math.round(v).toLocaleString():Number(v.toPrecision(2)).toString();
+function perOf2(id,k,b){const keep=basis;basis=b;const g=perOf(id,k);basis=keep;return g;}
 function legend(){
   const L=document.getElementById('legend');
+  document.getElementById('basis').style.display=(mode==='pop'||mode==='gdp')?'':'none';
+  if(mode==='pop'||mode==='gdp'){
+    if(!FG){L.innerHTML='<span>Population and GDP come from worldmodel. They are read once worldmodel is running (Settings: worldmodel_url), within the hour.</span>';return;}
+    const w=mode==='pop'?'people':'GDP';
+    L.innerHTML=`<span><i style="background:#67000d"></i>None, though a big share of ${w}</span>`+
+    [[-3,`8× less than its share of ${w}`],[-2,''],[-1,'2× less'],[0,'In line'],[1,'2× more'],[2,''],[3,`8× more than its share of ${w}`]].map(([g,t])=>`<span><i style="background:${gapColour(g)}${t?'':';margin-left:-8px'}"></i>${t}</span>`).join('')+
+    `<span><i style="background:#f7f7f7;border:1px solid #ccc"></i>No figure</span>`;return;}
   if(mode==='gap'){L.innerHTML=`<span><i style="background:#67000d"></i>Talked about, no outlet from here</span>`+
     [[-3,'Heard about far more than from'],[-2,''],[-1,'Somewhat under-heard'],[0,'Balanced'],[1,'Somewhat over-heard'],[2,''],[3,'Heard from far more than about']].map(([g,t])=>`<span><i style="background:${gapColour(g)}${t?'':';margin-left:-8px'}"></i>${t}</span>`).join('')+
     `<span><i style="background:#f7f7f7;border:1px solid #ccc"></i>Little or nothing</span>`;}
@@ -876,11 +905,11 @@ function panel(){
   P.innerHTML=`<h2>${nm(sel)}</h2>
   <p>Talked about in <b>${a.toLocaleString()}</b> articles${a?` (${(100*a/sumA).toFixed(1)}% of country mentions)`:''}.<br>
   <b>${(f.articles||0).toLocaleString()}</b> articles from <b>${f.outlets||0}</b> outlet${f.outlets==1?'':'s'} based here.<br>
-  ${a?`<b>${a?Math.round(100*self/a):0}%</b> of what we read about it comes from its own outlets.`:''}</p>
+  ${a?`<b>${a?Math.round(100*self/a):0}%</b> of what we read about it comes from its own outlets.`:''}</p>${figLines(sel)}
   <p><a href="/search?country=${sel}">Search articles about it</a> &middot; <a href="/map?${qs}&mode=${mode}">Close</a></p>
   ${by.length?`<h3>Who reports on it (by outlet's country)</h3>${bars(by.slice(0,12).map(r=>[nm(r[0]),r[2]]),by[0][2])}`:''}
   ${talks.length?`<h3>What its outlets talk about</h3>${bars(talks.map(r=>[nm(r[1]),r[2]]),talks[0][2])}`:''}
-  <h3>Our outlets based here</h3>${outs.length?outs.map(o=>`<div class="bar"><span>${o.name}</span><span class="tag own-${o.ownership}">${o.ownership}</span><span class="muted">${(o.languages||'')} &middot; ${o.n.toLocaleString()} articles${o.feeds_on?'':' &middot; feeds off'}</span></div>`).join(''):'<p class="muted">None yet. Its view only reaches us through other countries\u2019 outlets.</p>'}`;
+  <h3>Our outlets based here</h3>${outs.length?outs.map(o=>`<div class="bar"><span>${o.name}</span><span class="tag own-${o.ownership}">${o.ownership}</span><span class="muted">${(o.languages||'')} &middot; ${o.n.toLocaleString()} articles${o.capped?` &middot; ${o.capped.toLocaleString()} left out by the daily cap`:''}${o.feeds_on?'':' &middot; feeds off'}</span></div>`).join(''):'<p class="muted">None yet. Its view only reaches us through other countries\u2019 outlets.</p>'}`;
 }
 function summaryHtml(){
   const rows=Object.keys(D.about).filter(id=>id!=='INT').map(id=>({id,a:D.about[id],f:(D.from[id]||{}).articles||0})).sort((x,y)=>y.a-x.a);
@@ -892,11 +921,17 @@ function summaryHtml(){
 document.querySelectorAll('[data-mode]').forEach(b=>b.addEventListener('click',e=>{e.preventDefault();mode=b.dataset.mode;
   document.querySelectorAll('[data-mode]').forEach(x=>x.classList.toggle('on',x===b));const u=new URL(location);u.searchParams.set('mode',mode);history.replaceState(null,'',u);draw();panel();}));
 document.querySelectorAll('[data-mode]').forEach(x=>x.classList.toggle('on',x.dataset.mode===mode));
+document.querySelectorAll('[data-b]').forEach(b=>{b.classList.toggle('on',b.dataset.b===basis);b.addEventListener('click',e=>{e.preventDefault();basis=b.dataset.b;
+  document.querySelectorAll('[data-b]').forEach(x=>x.classList.toggle('on',x===b));const u=new URL(location);u.searchParams.set('b',basis);history.replaceState(null,'',u);draw();panel();});});
 draw();panel();
 // tables under the map
-const T=Object.keys({...D.about,...D.from}).map(id=>({id,a:D.about[id]||0,f:(D.from[id]||{}).articles||0,o:(D.from[id]||{}).outlets||0,g:gapOf(id)})).sort((x,y)=>y.a-x.a);
-document.getElementById('ctable').innerHTML='<table><tr><th>Country</th><th class="num">Talked about</th><th class="num">From its outlets</th><th class="num">Outlets</th><th>Coverage</th></tr>'+
-  T.slice(0,60).map(r=>`<tr><td><a href="#" data-c="${r.id}">${nm(r.id)}</a></td><td class="num">${r.a.toLocaleString()}</td><td class="num">${r.f.toLocaleString()}</td><td class="num">${r.o}</td><td><i style="display:inline-block;width:12px;height:10px;background:${gapColour(r.g)}"></i> ${gapLabel(r.g)}</td></tr>`).join('')+'</table>';
+const T=Object.keys({...D.about,...D.from,...(FG?FG.pop:{})}).filter(id=>id!=='INT'||D.from[id]).map(id=>({id,a:D.about[id]||0,f:(D.from[id]||{}).articles||0,o:(D.from[id]||{}).outlets||0,g:gapOf(id),
+  p:FG?(FG.pop||{})[id]:null,gd:FG?(FG.gdp||{})[id]:null})).sort((x,y)=>(y.a+y.f)-(x.a+x.f)||(y.p||0)-(x.p||0));
+const fmt1=v=>v==null?'':v.toFixed(v>=10?0:1);
+document.getElementById('ctable').innerHTML='<table><tr><th>Country</th><th class="num">Talked about</th><th class="num">From its outlets</th><th class="num">Outlets</th><th>Coverage</th>'+
+  (FG?'<th class="num">People (m)</th><th class="num">From it per m people</th><th class="num">From it per $1bn GDP</th>':'')+'</tr>'+
+  T.slice(0,80).map(r=>`<tr><td><a href="#" data-c="${r.id}">${nm(r.id)}</a></td><td class="num">${r.a.toLocaleString()}</td><td class="num">${r.f.toLocaleString()}</td><td class="num">${r.o}</td><td><i style="display:inline-block;width:12px;height:10px;background:${gapColour(r.g)}"></i> ${gapLabel(r.g)}</td>`+
+  (FG?`<td class="num">${r.p?fmt1(r.p/1e6):''}</td><td class="num">${r.p?sig(r.f/(r.p/1e6)):''}</td><td class="num">${r.gd?sig(r.f/(r.gd/1e9)):''}</td>`:'')+'</tr>').join('')+'</table>';
 document.querySelectorAll('[data-c]').forEach(a=>a.addEventListener('click',e=>{e.preventDefault();sel=a.dataset.c;draw();panel();window.scrollTo({top:0,behavior:'smooth'});}));
 """
 
@@ -917,10 +952,13 @@ def map_page(days: int = 30, lang: str = "", ownership: str = "") -> str:
 {sel("ownership", ownership, [("", "Any owner"), ("independent", "Independent"), ("public", "Public broadcaster"), ("state", "State-controlled"), ("party", "Party or government"), ("unknown", "Unknown")])}
 </form>
 <div class="filters" style="display:flex;gap:6px"><a class="btn" href="#" data-mode="about">Talked about</a>
-<a class="btn" href="#" data-mode="from">News from</a><a class="btn" href="#" data-mode="gap">Coverage gap</a></div></div>
+<a class="btn" href="#" data-mode="from">News from</a><a class="btn" href="#" data-mode="gap">Coverage gap</a>
+<a class="btn" href="#" data-mode="pop">Per person</a><a class="btn" href="#" data-mode="gdp">Per GDP</a></div>
+<div class="filters" id="basis" style="display:flex;gap:6px"><span class="muted">compare</span><a class="btn" href="#" data-b="from">News from it</a><a class="btn" href="#" data-b="about">Talked about</a></div></div>
 <p class="muted" style="margin:4px 0"><b>Talked about</b>: articles naming the country. <b>News from</b>: articles by outlets based there.
 <b>Coverage gap</b>: its share of what we read from it compared with its share of what we read about it. Dark red means it is talked about
-but we have no outlet of its own, so its view only reaches us second hand. {data.get("total", 0):,} articles in this range, wire copies left out.</p>
+but we have no outlet of its own, so its view only reaches us second hand. <b>Per person</b> and <b>Per GDP</b>: its share of our articles
+(from it, or about it) against its share of the world's people or GDP; in line is pale grey. {data.get("total", 0):,} articles in this range, wire copies left out.</p>
 <div class="mapwrap"><div><div id="worldmap"></div><div id="legend" class="legend"></div><div id="ctable"></div></div>
 <div id="cpanel" class="cpanel"></div></div>"""
     script = f"const WORLD={geo.world()};" + MAP_JS

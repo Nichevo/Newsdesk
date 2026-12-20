@@ -583,9 +583,10 @@ def refresh(con, story_ids: set[int]) -> None:
     with con:
         for sid in story_ids:
             st = con.execute(
-                "SELECT COUNT(*) n, COUNT(DISTINCT s.outlet_id) o, COUNT(DISTINCT a.language) l, MIN(a.seen_at) f, MAX(a.seen_at) t "
+                "SELECT COUNT(*) n, COUNT(DISTINCT COALESCE(o.family, s.outlet_id)) o, COUNT(DISTINCT a.language) l, "
+                "MIN(a.seen_at) f, MAX(a.seen_at) t "
                 "FROM story_articles sa JOIN articles a ON a.id=sa.article_id JOIN sources s ON s.id=a.source_id "
-                "WHERE sa.story_id=?", (sid,)).fetchone()
+                "LEFT JOIN outlets o ON o.id=s.outlet_id WHERE sa.story_id=?", (sid,)).fetchone()
             if not st["n"]:
                 continue
             cc = Counter()
@@ -799,7 +800,22 @@ def run(con, s: dict) -> int:
         rep = rebuild(con, s)
         log.info("Rebuilt: %s", rep)
         return rep["articles_placed"]
+    recount_families(con)
     return cluster(con, s)
+
+
+FAMILY_COUNT = "1"  # outlets of one owner count once; bump to count again
+
+
+def recount_families(con) -> int:
+    """Once: recount the outlets of recent stories by owner family (TASS, RIA and RT count as one)."""
+    if meta(con, "family_count") == FAMILY_COUNT:
+        return 0
+    ids = {r[0] for r in con.execute("SELECT id FROM stories WHERE status<>'merged' AND last_seen>=datetime('now','-30 days')")}
+    refresh(con, ids)
+    with con:
+        meta(con, "family_count", FAMILY_COUNT)
+    return len(ids)
 
 
 # ---------------------------------------------------------------------------------------------- rebuild
