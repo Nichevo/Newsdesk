@@ -164,6 +164,6 @@ def test_desk_shows_english_beside_original_and_old_dates():
         old = {"url": "https://x/old", "headline": "Old piece resent", "published_at": "2025-01-01T00:00:00+00:00"}
         assert collect.store(con, src, [old]) == 0                       # older than 14 days: left out
         assert collect.store(con, src, [old], max_age_days=0) == 1       # 0 takes everything
-    r = client.get("/")
+    r = client.get("/articles")
     assert "In English" in r.text and "Russia and Ukraine talks in Geneva (EN)" in r.text
     assert "dated 2025-06-01" in r.text and ("waiting for translation" in r.text or "same" in r.text)

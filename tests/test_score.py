@@ -59,9 +59,9 @@ def test_pages_show_score_and_leanings():
     with db.opened() as con:
         sid = con.execute("SELECT id FROM stories WHERE title LIKE '%Japan%'").fetchone()[0]
     web = TestClient(app)
-    r = web.get("/")
+    r = web.get("/articles")
     assert r.status_code == 200 and 'class="sc' in r.text and "Left/right" in r.text and 'class="ln ' in r.text
-    assert web.get("/?sort=score").status_code == 200
+    assert web.get("/articles?sort=score").status_code == 200
     j = web.get("/api/articles?limit=5").json()
     assert "score" in j[0] and "lean" in j[0]
     r = web.get("/stories?min_outlets=1")
