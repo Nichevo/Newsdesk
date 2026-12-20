@@ -61,9 +61,15 @@ SORTS = {"score": "COALESCE(st.score,0) DESC, st.outlets DESC", "outlets": "st.o
 
 
 def list_stories(con, days: float = 2, min_outlets: int = 2, country: str = "", line: int = 0, q: str = "",
-                 limit: int = 150, covered: str = "", sort: str = "score", min_score: float = 0, theme: str = "") -> dict:
+                 limit: int = 150, covered: str = "", sort: str = "score", min_score: float = 0, theme: str = "",
+                 entity: str = "", moving: bool = False) -> dict:
     where = ["st.status<>'merged'", "st.last_seen>=?", "st.outlets>=?"]
     args: list = [_since(days), min_outlets]
+    if entity:
+        where.append("EXISTS (SELECT 1 FROM story_entities x WHERE x.story_id=st.id AND x.entity_id=?)")
+        args.append(entity)
+    if moving:
+        where.append("st.market_moving=1")
     if theme:
         where.append("(','||st.themes||',') LIKE ?")
         args.append(f"%,{theme},%")
@@ -84,7 +90,9 @@ def list_stories(con, days: float = 2, min_outlets: int = 2, country: str = "", 
     w = " AND ".join(where)
     rows = con.execute(
         f"SELECT st.id, st.title, st.status, st.countries, st.first_seen, st.last_seen, st.articles, st.outlets, st.languages, "
-        f"st.score, st.sides, st.themes, l.id line_id, l.title line_title, l.pilot FROM stories st "
+        f"st.score, st.sides, st.themes, st.market_moving, st.started_at, "
+        f"(SELECT group_concat(e.name, '|') FROM story_entities x JOIN entities e ON e.id=x.entity_id WHERE x.story_id=st.id) entity_names, "
+        f"l.id line_id, l.title line_title, l.pilot FROM stories st "
         f"LEFT JOIN storyline_stories ls ON ls.story_id=st.id LEFT JOIN storylines l ON l.id=ls.storyline_id "
         f"WHERE {w} ORDER BY {SORTS.get(sort, SORTS['score'])}, st.last_seen DESC LIMIT ?", (*args, limit)).fetchall()
     t = con.execute(f"SELECT COUNT(*) n, SUM(st.articles) a FROM stories st WHERE {w}", args).fetchone()
@@ -131,6 +139,10 @@ def story(con, sid: int) -> dict | None:
         by_est[score.est_side(o["est"])].append(o)
     std = dict(st)
     std["sides"] = json.loads(std["sides"]) if std.get("sides") else None
+    ents = con.execute("SELECT e.id, e.kind, e.name FROM story_entities x JOIN entities e ON e.id=x.entity_id "
+                       "WHERE x.story_id=? ORDER BY x.articles DESC", (sid,)).fetchall()
+    std["entities"] = [dict(r) for r in ents]
+    std["entity_names"] = "|".join(r["name"] for r in ents)
     return {"story": std, "articles": [dict(a) for a in arts], "languages": by("language"),
             "by_lean": by_lean, "by_est": by_est, "score": score.latest_parts(con, sid),
             "score_history": score.history(con, sid),
