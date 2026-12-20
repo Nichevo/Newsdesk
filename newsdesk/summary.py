@@ -2,31 +2,83 @@
 
 Written to out/summary.json (and served at /summary) every `summary_every_minutes`.
 worldmodel reads only this, never the database. The format is versioned: a reader should
-check `format` and ignore fields it does not know.
+check `format` and ignore fields it does not know. Fields are only ever added within a format.
+
+Format 1: top_stories (ids), stories (id -> compact story), entities (company/sector id -> story ids),
+countries (ISO3 -> story ids), alerts, war_updates, week.
 """
 
 from __future__ import annotations
 
 import json
 import sqlite3
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from newsdesk import __version__, config
 
 FORMAT = 1
 
 
+TOP_HOURS = 72
+TOP_N = 30
+ENTITY_DAYS = 7
+PER_ENTITY = 20
+COUNTRY_DAYS = 3
+PER_COUNTRY = 10
+
+
+def _since(hours: float) -> str:
+    return (datetime.now(timezone.utc) - timedelta(hours=hours)).isoformat(timespec="seconds")
+
+
 def build(con: sqlite3.Connection) -> dict:
-    """The package as it stands. The skeleton has no stories yet, so the lists are empty."""
+    """The package as it stands: top stories, story ids per entity and per country, and each story once in `stories`.
+
+    A reader polls this file (or GET /summary) instead of calling the API story by story."""
+    from newsdesk import entities
+    base = f"http://127.0.0.1:{config.API_PORT}"
+    cols = entities.STORY_COLS
+    top = con.execute(f"SELECT {cols} FROM stories st WHERE st.status<>'merged' AND st.last_seen>=? AND st.outlets>=2 "
+                      "ORDER BY COALESCE(st.score,0) DESC, st.outlets DESC LIMIT ?", (_since(TOP_HOURS), TOP_N)).fetchall()
+    keep: dict[int, sqlite3.Row] = {r["id"]: r for r in top}
+    by_entity: dict[str, list[int]] = {}
+    for r in con.execute(
+            f"SELECT x.entity_id eid, {cols} FROM story_entities x JOIN stories st ON st.id=x.story_id "
+            "WHERE st.status<>'merged' AND st.last_seen>=? ORDER BY x.entity_id, COALESCE(st.score,0) DESC, st.last_seen DESC",
+            (_since(ENTITY_DAYS * 24),)):
+        ids = by_entity.setdefault(r["eid"], [])
+        if len(ids) < PER_ENTITY:
+            ids.append(r["id"])
+            keep.setdefault(r["id"], r)
+    by_country: dict[str, list[int]] = {}
+    for r in con.execute(f"SELECT {cols} FROM stories st WHERE st.status<>'merged' AND st.last_seen>=? AND st.outlets>=2 "
+                         "AND st.countries IS NOT NULL AND st.countries<>'' ORDER BY COALESCE(st.score,0) DESC",
+                         (_since(COUNTRY_DAYS * 24),)):
+        added = False
+        for c in r["countries"].split(","):
+            ids = by_country.setdefault(c, [])
+            if c and len(ids) < PER_COUNTRY:
+                ids.append(r["id"])
+                added = True
+        if added:
+            keep.setdefault(r["id"], r)
+    stories = {}
+    for sid, r in keep.items():
+        d = entities.story_row(con, {k: r[k] for k in r.keys() if k != "eid"}, base)
+        stories[str(sid)] = d
     return {
         "format": FORMAT,
         "newsdesk_version": __version__,
         "made_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-        "top_stories": [],     # the top stories of the last three days, with score parts
-        "countries": {},       # ISO3 -> top stories now, last 30 days, open storylines, counts
-        "alerts": [],          # watched storylines that jumped
-        "war_updates": [],     # fast updates, matched to worldmodel's wars
-        "week": None,          # the latest weekly report's short version
+        "api": base,
+        "top_stories": [r["id"] for r in top],   # story ids, most important first (last 3 days, 2+ outlets)
+        "stories": stories,                      # id -> headline, started/first/last seen, size, score, leaning, themes,
+                                                 #       countries, entities, market_moving, outlet names, link
+        "entities": {k: v for k, v in sorted(by_entity.items())},  # entity id -> story ids (last 7 days, by score)
+        "countries": {k: v for k, v in sorted(by_country.items()) if v},  # ISO3 -> story ids (last 3 days, by score)
+        "alerts": [],          # watched storylines that jumped (to come)
+        "war_updates": [],     # fast updates, matched to worldmodel's wars (to come)
+        "week": None,          # the latest weekly report's short version (to come)
     }
 
 

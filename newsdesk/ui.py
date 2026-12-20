@@ -26,6 +26,7 @@ th{color:#575a66;font-weight:600}td.n,th.n{text-align:right;font-variant-numeric
 .s-ok{color:#1d7a35}.s-quiet,.s-failing{color:#b25e00}.s-refused{color:#c4361d}.s-off,.s-never{color:#8a8d99}
 .tag{font-size:11.5px;border:1px solid #dcdee6;border-radius:4px;padding:0 5px;margin-left:4px;color:#575a66;white-space:nowrap}
 a.tag.theme{text-decoration:none;border-color:#c9d3e8;color:#3d4f7a;background:#f4f6fb}
+.tag.ent{border-color:#b9d8c4;color:#1f5f3a;background:#f2f8f4}.tag.moving{border-color:#d9a400;color:#7a5c00;background:#fff8e0}
 .own-state,.own-party{border-color:#c4361d;color:#c4361d}.own-public{border-color:#1d2bd8;color:#1d2bd8}.own-official{border-color:#6b4fa0;color:#6b4fa0}
 .own-independent{border-color:#1d7a35;color:#1d7a35}
 button,.btn{font:600 13px system-ui;padding:6px 12px;border-radius:6px;border:1px solid #1d2bd8;background:#fff;color:#1d2bd8;cursor:pointer;text-decoration:none;display:inline-block}

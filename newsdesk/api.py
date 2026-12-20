@@ -17,7 +17,7 @@ from datetime import datetime, timedelta, timezone
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
-from newsdesk import __version__, attention, config, events, reader, db, gdelt, geo, gpu, measure, pipeline, saved, search, slant, stats, stories, summary, themes, ui, worker
+from newsdesk import __version__, attention, config, entities, events, reader, db, gdelt, geo, gpu, measure, pipeline, saved, search, slant, stats, stories, summary, themes, ui, worker
 
 app = FastAPI(title="Newsdesk", version=__version__)
 
@@ -535,8 +535,10 @@ def _query(q="", lang="", country="", outlet="", ownership="", kind="", since=""
 @app.get("/api/search")
 def api_search(q: str = "", lang: str = "", country: str = "", outlet: str = "", ownership: str = "", kind: str = "",
                since: str = "", until: str = "", copies: bool = False, sort: str = "newest", match: str = "words",
-               case: bool = False, field: str = "all", limit: int = Query(50, le=500), offset: int = 0) -> dict:
+               case: bool = False, field: str = "all", limit: int = Query(50, le=500), offset: int = 0,
+               entity: str = "") -> dict:
     qq = _query(q, lang, country, outlet, ownership, kind, since, until, copies, sort, match, case, field, limit, offset)
+    qq.entity = entity.strip()
     return _ro(search.run, qq) or {"total": 0, "rows": [], "facets": {}}
 
 
@@ -957,7 +959,8 @@ TRIAL = ('<p class="muted" style="background:#fff7e0;border:1px solid #f0d78c;pa
 
 
 def _tabs(active: str) -> str:
-    tabs = [("/stories", "Stories"), ("/storylines", "Storylines"), ("/stories/check", "Check")]
+    tabs = [("/stories", "Stories"), ("/storylines", "Storylines"), ("/entities", "Companies and sectors"),
+            ("/stories/check", "Check")]
     return '<div class="filters" style="display:flex;gap:6px;margin:10px 0">' + "".join(
         f'<a class="btn{" on" if h == active else ""}" href="{h}">{n}</a>' for h, n in tabs) + "</div>"
 
@@ -971,19 +974,30 @@ def _tags(countries: str | None) -> str:
     return "".join(f'<span class="tag">{html.escape(c)}</span>' for c in (countries or "").split(",") if c)
 
 
+def _moving(r: dict) -> str:
+    return ' <span class="tag moving" title="Markets news, or economy news about a company or sector">market-moving</span>' \
+        if r.get("market_moving") else ""
+
+
+def _ents(names: str | None) -> str:
+    return "".join(f'<span class="tag ent">{html.escape(n)}</span>' for n in (names or "").split("|")[:6] if n)
+
+
 @app.get("/api/stories")
 def api_stories(days: float = 2, min_outlets: int = 2, country: str = "", line: int = 0, q: str = "",
-                covered: str = "", sort: str = "score", min_score: float = 0, theme: str = "") -> dict:
+                covered: str = "", sort: str = "score", min_score: float = 0, theme: str = "", entity: str = "",
+                moving: bool = False) -> dict:
     return _ro(stories.list_stories, max(0.04, min(days, 90)), max(1, min_outlets), country.upper()[:3], line, q[:100],
                150, covered if covered in stories.COVERED else "", sort if sort in stories.SORTS else "score",
-               max(0.0, min(min_score, 100.0)), theme if theme in themes.THEMES else "") or {"rows": []}
+               max(0.0, min(min_score, 100.0)), theme if theme in themes.THEMES else "", entity[:80], moving) or {"rows": []}
 
 
 @app.get("/stories", response_class=HTMLResponse)
 def stories_page(days: float = 2, min_outlets: int = 2, country: str = "", line: int = 0, q: str = "",
-                 covered: str = "", sort: str = "score", min_score: float = 0, theme: str = "") -> str:
+                 covered: str = "", sort: str = "score", min_score: float = 0, theme: str = "", entity: str = "",
+                 moving: bool = False) -> str:
     e = html.escape
-    d = api_stories(days, min_outlets, country, line, q, covered, sort, min_score, theme)
+    d = api_stories(days, min_outlets, country, line, q, covered, sort, min_score, theme, entity, moving)
     sel = lambda v, cur: " selected" if v == cur else ""
     form = f"""<form class="filters" method="get">
 <select name="days">{"".join(f'<option value="{v}"{sel(v, days)}>{n}</option>' for v, n in [(0.25, "Last 6 hours"), (1, "Last day"), (2, "Last 2 days"), (7, "Last week"), (30, "Last 30 days")])}</select>
@@ -994,9 +1008,11 @@ def stories_page(days: float = 2, min_outlets: int = 2, country: str = "", line:
 <select name="covered">{"".join(f'<option value="{v}"{sel(v, covered)}>{n}</option>' for v, n in stories.COVERED_NAMES)}</select>
 <select name="min_score">{"".join(f'<option value="{v}"{sel(v, min_score)}>{n}</option>' for v, n in [(0, "Any score"), (20, "Score 20+"), (40, "Score 40+"), (60, "Score 60+")])}</select>
 <select name="sort">{"".join(f'<option value="{v}"{sel(v, sort)}>{n}</option>' for v, n in [("score", "Most important first"), ("outlets", "Most outlets first"), ("newest", "Latest first")])}</select>
-{f'<input type="hidden" name="line" value="{line}">' if line else ""}<button>Show</button> <a href="/stories">Clear</a></form>"""
+<label><input type="checkbox" name="moving" value="true"{" checked" if moving else ""}> Market-moving only</label>
+{f'<input type="hidden" name="line" value="{line}">' if line else ""}{f'<input type="hidden" name="entity" value="{e(entity)}">' if entity else ""}<button>Show</button> <a href="/stories">Clear</a>{f' <span class="tag ent">{e(entity)}</span>' if entity else ""}</form>"""
     rows = "".join(
         f'<tr><td><a href="/story/{r["id"]}">{e(r["title"])}</a>{_tags(r["countries"])}{_themes(r.get("themes"))}'
+        f'{_ents(r.get("entity_names"))}{_moving(r)}'
         f'{(" <span class=muted>&middot; <a href=/storyline/" + str(r["line_id"]) + ">" + e(r["line_title"]) + "</a></span>") if r["line_id"] else ""}</td>'
         f'<td class="n">{ui.score_badge(r["score"])}</td>'
         f'<td>{ui.sides_bar((r["sides"] or {}).get("lean"), ui.LEAN_COLOURS, "Outlets left/centre/right")}<br>'
@@ -1014,6 +1030,88 @@ bottom bar <span style="color:#7a3fc4">non-establishment</span> / grey middle / 
 <table><tr><th>Story</th><th class="n">Score</th><th>Who carries it</th><th class="n">Outlets</th><th class="n">Languages</th><th class="n">Articles</th><th>First seen</th><th>Latest</th></tr>
 {rows or '<tr><td colspan=8 class="muted">No stories yet. They appear once the embedding model has made vectors (needs Ollama) and the group step has run.</td></tr>'}</table>"""
     return ui.page("Stories", "/stories", body, sub="One event, many outlets (trial)")
+
+
+def _base(request: Request) -> str:
+    return str(request.base_url).rstrip("/")
+
+
+def _entity_or_404(con, eid: str) -> dict:
+    r = con.execute("SELECT id, kind, name, worldmodel_id, tickers, source FROM entities WHERE id=?", (eid,)).fetchone()
+    if not r:
+        raise HTTPException(404, f"No entity {eid}. Add it to a names file in var\\in (read again within 15 minutes).")
+    d = dict(r)
+    d["tickers"] = json.loads(d["tickers"]) if d["tickers"] else []
+    d["names"] = {}
+    for n in con.execute("SELECT language, name FROM entity_names WHERE entity_id=? ORDER BY language, name", (eid,)):
+        d["names"].setdefault(n[0], []).append(n[1])
+    return d
+
+
+@app.get("/api/entities")
+def api_entities(kind: str = "", days: float = 7) -> dict:
+    """Companies, sectors and other non-country entities, with how many stories and articles named them lately."""
+    rows = _ro(entities.listing, kind[:20], max(0.04, min(days, 90))) or []
+    return {"entities": rows, "problems": entities.problems(), "retagging": entities.retagging()}
+
+
+@app.get("/api/entity/{eid}")
+def api_entity(eid: str) -> dict:
+    if not db.db_path().exists():
+        raise HTTPException(503, "No database yet")
+    with db.opened(readonly=True) as con:
+        return _entity_or_404(con, eid)
+
+
+@app.get("/api/entity/{eid}/stories")
+def api_entity_stories(request: Request, eid: str, since: str = "", min_outlets: int = 1,
+                       limit: int = Query(100, ge=1, le=500)) -> dict:
+    """Stories about one entity, most important first. since = ISO date/time, or 24h / 7d (default 7 days)."""
+    if not db.db_path().exists():
+        raise HTTPException(503, "No database yet")
+    with db.opened(readonly=True) as con:
+        ent = _entity_or_404(con, eid)
+        rows = entities.entity_stories(con, eid, since, max(1, min_outlets), limit, _base(request))
+    return {"entity": ent, "since": entities.since_value(since), "stories": rows}
+
+
+@app.get("/api/entity/{eid}/articles")
+def api_entity_articles(request: Request, eid: str, since: str = "", limit: int = Query(200, ge=1, le=1000)) -> dict:
+    """Articles that name one entity, newest first, with outlet, score, left/right and establishment."""
+    if not db.db_path().exists():
+        raise HTTPException(503, "No database yet")
+    with db.opened(readonly=True) as con:
+        ent = _entity_or_404(con, eid)
+        rows = entities.entity_articles(con, eid, since, limit, _base(request))
+    return {"entity": ent, "since": entities.since_value(since), "articles": rows}
+
+
+@app.get("/entities", response_class=HTMLResponse)
+def entities_page(kind: str = "", days: float = 7) -> str:
+    e = html.escape
+    d = api_entities(kind, days)
+    kinds = sorted({r["kind"] for r in d["entities"]})
+    sel = lambda v, cur: " selected" if v == cur else ""
+    form = (f'<form class="filters" method="get"><select name="kind"><option value="">Every kind</option>'
+            + "".join(f'<option value="{e(k)}"{sel(k, kind)}>{e(k)}</option>' for k in kinds)
+            + f'</select><select name="days">'
+            + "".join(f'<option value="{v}"{sel(v, days)}>{n}</option>' for v, n in [(1, "Last day"), (7, "Last week"), (30, "Last 30 days")])
+            + '</select><button>Show</button></form>')
+    rows = "".join(
+        f'<tr><td><a href="/stories?entity={e(r["id"])}&days={days:g}&min_outlets=1">{e(r["name"])}</a></td><td>{e(r["kind"])}</td>'
+        f'<td>{e(", ".join(r["tickers"]))}</td><td class="n">{r["stories"]:,}</td><td class="n">{r["articles"]:,}</td>'
+        f'<td class="muted">{e(r["source"] or "")}</td></tr>' for r in d["entities"])
+    probs = "".join(f"<li>{e(p)}</li>" for p in d["problems"])
+    rt = d.get("retagging")
+    body = f"""{_tabs("/entities")}{form}
+<p class="muted">Companies, sectors and other things other apps asked Newsdesk to watch, from the name files in var\\in
+(MarketMonitor writes marketmonitor.json). Names are matched like country names (case matters); stock tickers count as
+$NVDA, (NVDA) or NASDAQ: NVDA, and bare only when 3+ capital letters. A story is about one when 2+ of its articles (or a quarter) name it.</p>
+{f'<p class="muted">Tagging the last week of articles again after a names change (from article {rt["next"]:,} to {rt["upto"]:,}).</p>' if rt else ""}
+{f'<p><b>Problems reading the name files:</b></p><ul>{probs}</ul>' if probs else ""}
+<table><tr><th>Name</th><th>Kind</th><th>Tickers</th><th class="n">Stories</th><th class="n">Articles</th><th>From</th></tr>
+{rows or '<tr><td colspan=6 class="muted">None yet. Another app adds them by writing a names file into var\\in.</td></tr>'}</table>"""
+    return ui.page("Companies and sectors", "/stories", body, sub="Named things other apps watch")
 
 
 @app.get("/api/story/{sid}")
@@ -1049,7 +1147,7 @@ def story_page(sid: int) -> HTMLResponse:
     line = f' &middot; storyline <a href="/storyline/{st["line_id"]}">{e(st["line_title"])}</a>' if st.get("line_id") else ""
     body = f"""{TRIAL}{_tabs("")}<h2>{e(st["title"])}</h2>
 <p class="muted">{st["articles"]} articles from {st["outlets"]} outlets in {st["languages"]} languages &middot; {e(st["status"])}
-&middot; first seen {e(_ago(st["first_seen"]))}, latest {e(_ago(st["last_seen"]))}{line} {_tags(st["countries"])}{_themes(st.get("themes"))}</p>
+&middot; started {e(_ago(st.get("started_at") or st["first_seen"]))}, first seen {e(_ago(st["first_seen"]))}, latest {e(_ago(st["last_seen"]))}{line} {_tags(st["countries"])}{_themes(st.get("themes"))}{_ents(st.get("entity_names"))}{_moving(st)}</p>
 <form method="post" action="/story/{sid}/mark" class="filters">Is this one event? {marks}</form>
 {_score_box(d)}{_events_box(_ro(events.for_story, sid) or {})}{_carriers_box(d)}
 <div id="hours"></div>

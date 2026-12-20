@@ -76,6 +76,8 @@ vectors wait; everything else carries on. See [docs/gpu-pause.md](docs/gpu-pause
 - Every hour it writes `var\out\summary.json` (also at `GET /summary`). worldmodel reads
   only that, never the database.
 - worldmodel sends back the names to look for and figure moves (into `var\in\`).
+- Other local apps can add their own names file (companies, sectors, tickers) and read stories about
+  them through a read-only API and the summary. See [docs/other-apps.md](docs/other-apps.md).
 - Either app runs without the other.
 
 ## Layout
@@ -85,7 +87,8 @@ vectors wait; everything else carries on. See [docs/gpu-pause.md](docs/gpu-pause
 | `newsdesk/config.py` | Data folder and settings |
 | `newsdesk/db.py` | Tables and migrations |
 | `newsdesk/worker.py` | Steps, schedule, idle and quiet-hours rule, pause |
-| `newsdesk/summary.py` | The package for worldmodel |
+| `newsdesk/summary.py` | The package for worldmodel and other apps |
+| `newsdesk/entities.py` | Companies and sectors from other apps' names files, stories about them |
 | `newsdesk/sources.py`, `data/sources.toml` | Outlets, ownership labels, feeds |
 | `newsdesk/collect.py` | Polite fetching, raw copies, storing articles |
 | `newsdesk/fastpath.py`, `names.py` | Wire copies and country tags (16 languages) |
