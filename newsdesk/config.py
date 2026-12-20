@@ -82,6 +82,10 @@ DEFAULTS: dict = {
     "events_articles": 14,           # articles read per story, spread across outlets, sides and languages
     "events_again_growth": 0.5,      # read a story again once it has grown by this share of articles
     "events_think": "model",         # thinking before pulling out events: "model" (its own default), True or False
+    "report_on": True,               # write up each week (Monday to Monday, PC time) once it is over; kept as made
+    "report_ai": True,               # add a short write-up of the week from the local model (marked AI (local))
+    "report_model": "",              # Ollama model for it; empty = the events model, else the translation model
+    "report_think": False,           # thinking before writing it up: "model", True or False
     "reader_think": False,           # let a thinking model think before translating reader paragraphs (slower, slightly better wording)
 }
 

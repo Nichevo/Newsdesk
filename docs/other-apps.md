@@ -64,3 +64,6 @@ score, lean, lean_from, establishment, establishment_from, story_id`.
 - `entities`: entity id -> story ids (last 7 days, by score, up to 20 each)
 - `countries`: ISO3 -> story ids (last 3 days, up to 10 each)
 - `stories`: story id -> the story as above, once for every id named in the lists
+- `week`: the latest finished week's report, short: `week` (2026-W51), `from`, `to`, `totals`, `top` (up to 8 stories with link),
+  `rising`, `quiet` (storylines), `ai` (overview + points from the local model, or null), `link` to the full report.
+  The full report is `GET /api/week?week=2026-W51` (or no week for this week so far); past weeks at `GET /api/weeks`.

@@ -17,7 +17,7 @@ from datetime import datetime, timedelta, timezone
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
-from newsdesk import __version__, attention, config, entities, events, reader, db, gdelt, geo, gpu, measure, pipeline, saved, search, slant, stats, stories, summary, themes, ui, worker
+from newsdesk import __version__, attention, config, entities, events, reader, db, gdelt, geo, gpu, measure, pipeline, report, saved, search, slant, stats, stories, summary, themes, ui, worker
 
 app = FastAPI(title="Newsdesk", version=__version__)
 
@@ -1441,6 +1441,113 @@ def events_page(days: int = 7, kind: str = "", country: str = "") -> str:
 <table><tr><th>Day</th><th>Kind</th><th>Event</th><th class="n">Score</th><th class="n">Outlets</th><th class="n">Claim topics</th></tr>
 {items or '<tr><td colspan=6 class="muted">No events read yet.</td></tr>'}</table>"""
     return ui.page("Events", "/events", body, sub="What happened, from the stories")
+
+
+def _week_body(con, week: str) -> dict | None:
+    if week in ("", "now"):
+        return report.build(con, report.week_start())
+    try:
+        report.start_of(week)
+    except ValueError:
+        return None
+    return report.load(con, week)
+
+
+@app.get("/api/week")
+def api_week(week: str = "") -> dict:
+    """A week's report: a finished week as it was written up, or this week so far (week empty or "now")."""
+    got = _ro(_week_body, week[:10])
+    if got is None:
+        raise HTTPException(404, "No report for that week.")
+    return got
+
+
+@app.get("/api/weeks")
+def api_weeks() -> list[dict]:
+    return _ro(report.weeks) or []
+
+
+def _week_html(b: dict, past: list[dict]) -> str:
+    e = html.escape
+    t = b["totals"]
+    tiles = "".join(f'<div class="tile"><span class="muted">{e(a)}</span><b>{v:,}</b></div>' for a, v in [
+        ("Articles", t["articles"]), ("Outlets", t["outlets"]), ("Languages", t["languages"]),
+        ("Stories (2+ outlets)", t["stories"]), ("Storylines that moved", t["storylines"])])
+
+    def chips(cs):
+        return "".join(f'<a class="tag" href="/stories?country={e(c)}">{e(c)}</a>' for c in cs[:6])
+
+    def sides(x):
+        sd = x.get("sides")
+        return f' <span class="muted">left {sd["left"]} · centre {sd["centre"]} · right {sd["right"]}</span>' if sd else ""
+
+    moving = '<span class="tag moving">markets</span>'
+
+    def line_link(x):
+        ln = x.get("storyline")
+        return f' · storyline <a href="/storyline/{ln["id"]}">{e(ln["title"])}</a>' if ln else ""
+
+    ai = b.get("ai")
+    ai_html = ""
+    if ai:
+        pts = "".join(f"<li>{e(x)}</li>" for x in ai.get("points") or [])
+        watch = "".join(f"<li>{e(x)}</li>" for x in ai.get("watch") or [])
+        ai_html = (f'<div class="card"><h2>The week in short <span class="tag">AI (local): {e(ai.get("model") or "")}</span></h2>'
+                   f'<p>{e(ai["overview"])}</p>{f"<ul>{pts}</ul>" if pts else ""}'
+                   f'{f"<p class=muted>To watch:</p><ul>{watch}</ul>" if watch else ""}</div>')
+    elif b.get("finished"):
+        ai_html = ('<p class="muted">The short write-up from the local model is added when the PC is idle'
+                   + (f' ({e(b["ai_failed"])})' if b.get("ai_failed") else "") + '.</p>')
+    top = "".join(
+        f'<tr><td class="n">{ui.score_badge(x["score"])}</td><td><a href="/story/{x["id"]}">{e(x["title"])}</a>'
+        f'{moving if x["market_moving"] else ""}'
+        f'{"".join(f"<div class=muted>{e(h)}</div>" for h in x.get("happened") or [])}'
+        f'<div class="muted">{x["outlets"]} outlets · {x["languages"]} language{"" if x["languages"] == 1 else "s"} · {x["this_week"]} articles this week{sides(x)}'
+        f'{line_link(x)}'
+        f' {chips(x["countries"])}</div></td></tr>' for x in b["top"])
+
+    def line_rows(rows, what):
+        if not rows:
+            return f'<p class="muted">{what}</p>'
+        return "<ul>" + "".join(
+            f'<li><a href="/storyline/{r["id"]}">{e(r["title"])}</a> <span class="muted">'
+            + (f'{r["this_week"]} articles' + (f', {r["last_week"]} the week before' if r.get("last_week") else ", new")
+               if "this_week" in r else f'{r["before"]} articles in the 3 weeks before, last {e((r.get("last_seen") or "")[:10])}')
+            + (f' · top story: <a href="/story/{r["top_story"]["id"]}">{e(r["top_story"]["title"])}</a>' if r.get("top_story") else "")
+            + "</span></li>" for r in rows) + "</ul>"
+
+    themes_html = "".join(f'<tr><td><a href="/stories?theme={e(r["theme"])}">{e(r["name"])}</a></td><td class="n">{r["stories"]}</td>'
+                          f'<td><a href="/story/{r["top"]["id"]}">{e(r["top"]["title"])}</a></td></tr>' for r in b["themes"])
+    countries_html = "".join(f'<tr><td><a href="/stories?country={e(r["country"])}">{e(r["name"])}</a></td><td class="n">{r["stories"]}</td>'
+                             f'<td><a href="/story/{r["top"]["id"]}">{e(r["top"]["title"])}</a></td></tr>' for r in b["countries"])
+    ahead = "".join(f'<tr><td class="muted">{e(r["day"])}</td><td><a href="/story/{r["story_id"]}">{e(r["summary"])}</a>'
+                    f'<div class="muted">{e(r["title"])}</div></td></tr>' for r in b["ahead"])
+    gd = "".join(f'<li>{e(r["country"])}: {r["force"]:,} force events against a usual {r["force_usual"]:,} '
+                 f'({r["force_ratio"]} times)</li>' for r in b["gdelt"])
+    bs = b.get("both_sides") or {}
+    weeks_html = " ".join(f'<a href="/week/{e(w["week"])}">{e(w["from"] or w["week"])}</a>' for w in past[:12])
+    state = ("Written up " + e(b["made_at"][:16].replace("T", " ")) + " UTC, kept as made." if b.get("finished")
+             else "This week so far, worked out now. It is written up and kept once the week is over.")
+    return f"""<h2>Week of {e(b["from"])} to {e(b["to"])} <span class="muted">{e(b["week"])}</span></h2>
+<p class="muted">{state} <a href="/week">This week so far</a>{" · Past weeks: " + weeks_html if weeks_html else ""}</p>
+<div class="tiles">{tiles}</div>{ai_html}
+<h2>Biggest stories</h2><p class="muted">By score, then outlets. {bs.get("left_and_right", 0)} of {bs.get("top", 0)} were carried by both left and right outlets.</p>
+<table>{top or '<tr><td class="muted">No stories yet.</td></tr>'}</table>
+<div class="grid2"><div><h2>Storylines this week</h2>{line_rows(b["storylines"], "No storylines moved.")}</div>
+<div><h2>Rising fast, still small</h2>{line_rows(b["rising"], "Nothing grew several times over.")}
+<h2>Went quiet</h2>{line_rows(b["quiet"], "No busy storyline went quiet.")}</div></div>
+<div class="grid2"><div><h2>By theme</h2>{f'<table><tr><th>Theme</th><th class="n">Stories</th><th>Biggest</th></tr>{themes_html}</table>' if themes_html else '<p class="muted">No stories with a theme this week.</p>'}</div>
+<div><h2>By country</h2><table><tr><th>Country</th><th class="n">Stories</th><th>Biggest</th></tr>{countries_html}</table></div></div>
+<h2>Coming up</h2><p class="muted">Things the week's news says will happen in the next two weeks (from events the local model pulled out).</p>
+<table>{ahead or '<tr><td class="muted">Nothing dated ahead yet.</td></tr>'}</table>
+{f'<h2>Stood out in GDELT</h2><p class="muted">Countries with far more use-of-force events than in their usual week.</p><ul>{gd}</ul>' if gd else ""}"""
+
+
+@app.get("/week", response_class=HTMLResponse)
+@app.get("/week/{week}", response_class=HTMLResponse)
+def week_page(week: str = "") -> str:
+    b = api_week(week)
+    return ui.page("Week", "/week", _week_html(b, api_weeks()), sub="The week's news, written up")
 
 
 @app.get("/api/stories/check")
