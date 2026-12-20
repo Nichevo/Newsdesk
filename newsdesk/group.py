@@ -704,9 +704,10 @@ def storyline_countries(con) -> int:
 
 def merge_storylines(con, s: dict) -> int:
     """Join storylines that turned out to be about the same thing (centres at least `storyline_merge` close and
-    sharing a country). The bigger one keeps going; a pilot or watched storyline is always the one kept, and two of
-    them are never merged. Returns how many were folded in."""
-    at = float(s.get("storyline_merge", 0.82))
+    sharing a country). The bigger one keeps going. Pilot and watched storylines are left alone: their centres are
+    broad, and a narrower storyline folded into one leaves its later stories fitting neither. Returns how many were
+    folded in."""
+    at = float(s.get("storyline_merge", 0.835))
     storyline_countries(con)
     rows = con.execute(
         "SELECT l.id, l.countries, l.pilot, l.watched, l.key, lv.v, lv.n FROM storylines l JOIN vec.lvec lv "
@@ -723,15 +724,13 @@ def merge_storylines(con, s: dict) -> int:
     gone: set[int] = set()
     done = 0
     for a, b in sorted(zip(*np.nonzero(np.triu(sims) >= at)), key=lambda p: -sims[p[0], p[1]]):
-        if a in gone or b in gone or (fixed[a] and fixed[b]):
-            continue
+        if a in gone or b in gone or fixed[a] or fixed[b]:
+            continue                      # pilots and watched storylines are never folded into or out of
+
         if not (cs[a] and cs[b] and cs[a] & cs[b]):
             continue
-        keep, drop = (a, b) if (fixed[a] or (not fixed[b] and n[a] >= n[b])) else (b, a)
-        # folding into a pilot or watched storyline needs to be closer: its centre is broad, and stories that would
-        # have followed the folded one may then fit neither
-        need = at + float(s.get("storyline_merge_fixed_extra", 0.04)) if fixed[keep] else at
-        if float(unit(sums[keep]) @ unit(sums[drop])) < need:
+        keep, drop = (a, b) if n[a] >= n[b] else (b, a)
+        if float(unit(sums[keep]) @ unit(sums[drop])) < at:
             continue                      # not close enough (or the kept one has moved since)
         sums[keep] = sums[keep] + sums[drop]
         n[keep] += n[drop]

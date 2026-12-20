@@ -293,9 +293,9 @@ def test_storylines_about_the_same_thing_are_joined():
                 ids.append(lid)
             pilot = con.execute("SELECT id FROM storylines WHERE pilot=1 LIMIT 1").fetchone()[0]
             con.execute(f"UPDATE stories SET countries='UKR' WHERE id IN ({','.join(map(str, sids))})")
-        assert group.merge_storylines(con, {"storyline_merge": 0.82}) >= 1
+        assert group.merge_storylines(con, {"storyline_merge": 0.835}) >= 1
         left = {r[0] for r in con.execute("SELECT id FROM storylines")}
         assert ids[0] in left and ids[1] not in left and ids[2] in left and pilot in left
         assert {r[0] for r in con.execute("SELECT story_id FROM storyline_stories WHERE storyline_id=?", (ids[0],))} >= {sids[0], sids[1]}
-        assert group.merge_storylines(con, {"storyline_merge": 0.82}) == 0
+        assert group.merge_storylines(con, {"storyline_merge": 0.835}) == 0
         assert con.execute("SELECT countries FROM storylines WHERE id=?", (ids[0],)).fetchone()[0] == "UKR"   # from its stories
