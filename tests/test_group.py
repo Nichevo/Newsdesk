@@ -293,7 +293,15 @@ def test_storylines_about_the_same_thing_are_joined():
                 ids.append(lid)
             pilot = con.execute("SELECT id FROM storylines WHERE pilot=1 LIMIT 1").fetchone()[0]
             con.execute(f"UPDATE stories SET countries='UKR' WHERE id IN ({','.join(map(str, sids))})")
+            # rows that point at the storyline that will be folded in must not block the merge
+            con.execute("INSERT INTO forecasts(storyline_id, made_at, horizon_days, kind, chance, method) VALUES (?,?,?,?,?,?)",
+                        (ids[1], "2026-01-02", 30, "escalate", 0.3, "test"))
+            con.execute("INSERT INTO snapshots(storyline_id, day) VALUES (?,?)", (ids[1], "2026-01-02"))
+            con.execute("INSERT INTO upcoming(storyline_id, day, what) VALUES (?,?,?)", (ids[1], "2026-02-01", "vote"))
         assert group.merge_storylines(con, {"storyline_merge": 0.835}) >= 1
+        assert con.execute("SELECT COUNT(*) FROM forecasts WHERE storyline_id=?", (ids[1],)).fetchone()[0] == 0
+        assert con.execute("SELECT COUNT(*) FROM snapshots WHERE storyline_id=?", (ids[1],)).fetchone()[0] == 0
+        assert con.execute("SELECT storyline_id FROM upcoming WHERE what='vote'").fetchone()[0] == ids[0]
         left = {r[0] for r in con.execute("SELECT id FROM storylines")}
         assert ids[0] in left and ids[1] not in left and ids[2] in left and pilot in left
         assert {r[0] for r in con.execute("SELECT story_id FROM storyline_stories WHERE storyline_id=?", (ids[0],))} >= {sids[0], sids[1]}

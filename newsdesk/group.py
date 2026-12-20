@@ -703,6 +703,15 @@ def storyline_countries(con) -> int:
     return changed
 
 
+def forget_storylines(con, where: str, args: tuple = ()) -> None:
+    """Before storylines are deleted: drop what only made sense for them (their forecasts and daily
+    snapshots) and unhook dated items, so the foreign keys hold."""
+    ids = f"SELECT id FROM storylines WHERE {where}"
+    con.execute(f"DELETE FROM forecasts WHERE storyline_id IN ({ids})", args)
+    con.execute(f"DELETE FROM snapshots WHERE storyline_id IN ({ids})", args)
+    con.execute(f"UPDATE upcoming SET storyline_id=NULL WHERE storyline_id IN ({ids})", args)
+
+
 def merge_storylines(con, s: dict) -> int:
     """Join storylines that turned out to be about the same thing (centres at least `storyline_merge` close and
     sharing a country). The bigger one keeps going. Pilot and watched storylines are left alone: their centres are
@@ -742,6 +751,8 @@ def merge_storylines(con, s: dict) -> int:
             con.execute("DELETE FROM storyline_stories WHERE storyline_id=?", (d,))
             con.execute("DELETE FROM links WHERE owner_kind='storyline' AND owner_id=?", (d,))
             con.execute("DELETE FROM vec.lvec WHERE storyline_id=?", (d,))
+            con.execute("UPDATE upcoming SET storyline_id=? WHERE storyline_id=?", (k, d))
+            forget_storylines(con, "id=?", (d,))
             con.execute("DELETE FROM storylines WHERE id=?", (d,))
             con.execute("UPDATE vec.lvec SET v=?, n=? WHERE storyline_id=?", (pack32(sums[keep]), int(n[keep]), k))
         done += 1
@@ -834,6 +845,7 @@ def rebuild(con, s: dict) -> dict:
                 pass
         con.execute("DELETE FROM links WHERE owner_kind IN ('story','storyline')")
         con.execute("DELETE FROM stories")
+        forget_storylines(con, "pilot=0")
         con.execute("DELETE FROM storylines WHERE pilot=0")
         con.execute("DELETE FROM wiki_matches")
         con.execute("DELETE FROM vec.svec")
