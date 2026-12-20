@@ -1394,20 +1394,89 @@ def api_leaning(country: str = "") -> dict:
 
 
 LEANING_JS = r"""
-const O=(DATA.outlets||[]).filter(o=>o.lean!=null&&o.establishment!=null);
-const host=document.getElementById('plot');
-if(!O.length){host.innerHTML='<p class="muted">No outlet has enough rated articles yet (each needs 10 in the last 90 days). Rating runs in idle time and overnight.</p>';}
-else{const W=900,H=520,P=50,X=v=>P+(v+3)/6*(W-2*P),Y=v=>H-P-(v+3)/6*(H-2*P);
- const C={independent:'#1d7a35',public:'#1d2bd8',state:'#c4361d',party:'#7a0f0f',unknown:'#8a8d99'};
- let s=`<svg viewBox="0 0 ${W} ${H}" style="width:100%;max-width:${W}px;font:11px system-ui">`;
+const ALL=(DATA.outlets||[]).filter(o=>o.lean!=null&&o.establishment!=null);
+const host=document.getElementById('plot'), ctl=document.getElementById('plotctl');
+const C={independent:'#1d7a35',public:'#1d2bd8',state:'#c4361d',party:'#7a0f0f',official:'#6b4fa0',unknown:'#8a8d99'};
+const NAMES={independent:'Independent',public:'Public broadcaster',state:'State-controlled',party:'Party or government',official:'Official body',unknown:'Unknown'};
+const esc=t=>String(t==null?'':t).replace(/[<&"]/g,c=>({'<':'&lt;','&':'&amp;','"':'&quot;'}[c]));
+const st={own:new Set(Object.keys(C)),country:'',lang:'',min:10,find:'',scale:'fit',labels:'room',zoom:null};
+if(!ALL.length){host.innerHTML='<p class="muted">No outlet has enough rated articles yet (each needs 10 in the last 90 days). Rating runs in idle time and overnight.</p>';}
+else{
+ const owners=Object.keys(C).filter(k=>ALL.some(o=>(o.ownership||'unknown')===k));
+ const countries=[...new Set(ALL.map(o=>o.country).filter(Boolean))].sort();
+ const langs=[...new Set(ALL.map(o=>o.languages).filter(Boolean))].sort();
+ ctl.innerHTML=`<div class="filters">
+ ${owners.map(k=>`<label style="color:${C[k]}"><input type="checkbox" data-own="${k}" checked> ${NAMES[k]} (${ALL.filter(o=>(o.ownership||'unknown')===k).length})</label>`).join(' ')}
+ </div><div class="filters">
+ <select id="pcountry"><option value="">All countries</option>${countries.map(c=>`<option>${esc(c)}</option>`).join('')}</select>
+ <select id="plang"><option value="">All languages</option>${langs.map(c=>`<option>${esc(c)}</option>`).join('')}</select>
+ <label>At least <select id="pmin">${[10,25,50,100,250].map(v=>`<option value="${v}">${v}</option>`).join('')}</select> rated articles</label>
+ <input id="pfind" placeholder="Find an outlet" size="16">
+ <select id="pscale"><option value="fit">Scale: fit to the outlets shown</option><option value="full">Scale: full -3 to +3</option></select>
+ <select id="plabels"><option value="room">Labels where there is room</option><option value="all">All labels</option><option value="none">No labels (point at a dot)</option></select>
+ <button id="preset" type="button">Reset zoom</button></div>
+ <p class="muted" style="margin:2px 0">Drag across the chart to zoom into a crowd; Reset zoom goes back.</p>`;
+ ctl.querySelectorAll('[data-own]').forEach(b=>b.addEventListener('change',()=>{b.checked?st.own.add(b.dataset.own):st.own.delete(b.dataset.own);draw();}));
+ const on=(id,ev,f)=>document.getElementById(id).addEventListener(ev,f);
+ on('pcountry','change',e=>{st.country=e.target.value;st.zoom=null;draw();});
+ on('plang','change',e=>{st.lang=e.target.value;st.zoom=null;draw();});
+ on('pmin','change',e=>{st.min=+e.target.value;draw();});
+ on('pfind','input',e=>{st.find=e.target.value.toLowerCase();draw();});
+ on('pscale','change',e=>{st.scale=e.target.value;st.zoom=null;draw();});
+ on('plabels','change',e=>{st.labels=e.target.value;draw();});
+ on('preset','click',()=>{st.zoom=null;draw();});
+ draw();
+}
+function draw(){
+ const O=ALL.filter(o=>st.own.has(o.ownership||'unknown')&&(!st.country||o.country===st.country)&&(!st.lang||o.languages===st.lang)&&(o.rated||0)>=st.min);
+ const W=900,H=560,P=56;
+ let x0=-3,x1=3,y0=-3,y1=3;
+ if(st.zoom){[x0,x1,y0,y1]=st.zoom;}
+ else if(st.scale==='fit'&&O.length){
+  const xs=O.map(o=>o.lean),ys=O.map(o=>o.establishment),pad=(a,b)=>Math.max(.15,(b-a)*.08);
+  x0=Math.min(...xs,0);x1=Math.max(...xs,0);y0=Math.min(...ys,0);y1=Math.max(...ys,0);
+  const px=pad(x0,x1),py=pad(y0,y1);x0-=px;x1+=px;y0-=py;y1+=py;}
+ const X=v=>P+(v-x0)/(x1-x0)*(W-2*P),Y=v=>H-P-(v-y0)/(y1-y0)*(H-2*P);
+ const inView=o=>o.lean>=x0&&o.lean<=x1&&o.establishment>=y0&&o.establishment<=y1;
+ let s=`<svg id="lsvg" viewBox="0 0 ${W} ${H}" style="width:100%;max-width:${W}px;font:11px system-ui;user-select:none">`;
  s+=`<rect x="${P}" y="${P}" width="${W-2*P}" height="${H-2*P}" fill="#fafbfd" stroke="#dcdee6"/>`;
- s+=`<line x1="${X(0)}" x2="${X(0)}" y1="${P}" y2="${H-P}" stroke="#c5c8d3" stroke-dasharray="3 3"/><line x1="${P}" x2="${W-P}" y1="${Y(0)}" y2="${Y(0)}" stroke="#c5c8d3" stroke-dasharray="3 3"/>`;
- s+=`<text x="${P}" y="${H-P+18}" fill="#575a66">Left</text><text x="${W-P}" y="${H-P+18}" text-anchor="end" fill="#575a66">Right</text>`;
- s+=`<text x="${P-6}" y="${P+4}" text-anchor="end" fill="#575a66">Official</text><text x="${P-6}" y="${P+16}" text-anchor="end" fill="#575a66">line</text><text x="${P-6}" y="${H-P}" text-anchor="end" fill="#575a66">Against</text>`;
- O.forEach(o=>{const x=X(o.lean),y=Y(o.establishment),c=C[o.ownership]||'#575a66';
-  s+=`<a href="/outlet/${encodeURIComponent(o.id)}"><circle cx="${x}" cy="${y}" r="5" fill="${c}" fill-opacity=".8"><title>${o.name.replace(/[<&"]/g,'')} (${o.country||''}): lean ${o.lean}, establishment ${o.establishment}, ${o.rated} rated</title></circle>`+
-   `<text x="${x+7}" y="${y+4}" fill="#3c3f4a">${o.name.replace(/[<&"]/g,'').slice(0,22)}</text></a>`;});
- host.innerHTML=s+'</svg>';}
+ const step=(a,b)=>{const r=b-a;return r>4?1:r>2?.5:r>1?.25:r>.5?.1:.05;};
+ const sx=step(x0,x1),sy=step(y0,y1);
+ for(let v=Math.ceil(x0/sx)*sx;v<=x1+1e-9;v+=sx){const x=X(v);s+=`<line x1="${x}" x2="${x}" y1="${P}" y2="${H-P}" stroke="${Math.abs(v)<1e-9?'#b3b7c4':'#eceef3'}" ${Math.abs(v)<1e-9?'stroke-dasharray="3 3"':''}/><text x="${x}" y="${H-P+14}" text-anchor="middle" fill="#8a8d99">${(+v.toFixed(2))}</text>`;}
+ for(let v=Math.ceil(y0/sy)*sy;v<=y1+1e-9;v+=sy){const y=Y(v);s+=`<line x1="${P}" x2="${W-P}" y1="${y}" y2="${y}" stroke="${Math.abs(v)<1e-9?'#b3b7c4':'#eceef3'}" ${Math.abs(v)<1e-9?'stroke-dasharray="3 3"':''}/><text x="${P-6}" y="${y+4}" text-anchor="end" fill="#8a8d99">${(+v.toFixed(2))}</text>`;}
+ s+=`<text x="${P}" y="${H-P+30}" fill="#575a66">&larr; Left</text><text x="${W-P}" y="${H-P+30}" text-anchor="end" fill="#575a66">Right &rarr;</text>`;
+ s+=`<text x="${P}" y="${P-8}" fill="#575a66">&uarr; Official line</text><text x="${P}" y="${H-12}" fill="#575a66">&darr; Against those in power</text>`;
+ // labels: most-rated first, skip any that would overlap a label or dot already placed
+ const shown=O.filter(inView).sort((a,b)=>(b.rated||0)-(a.rated||0));
+ const boxes=shown.map(o=>[X(o.lean)-5,Y(o.establishment)-5,X(o.lean)+5,Y(o.establishment)+5]);
+ const hit=(b)=>boxes.some(c=>b[0]<c[2]&&b[2]>c[0]&&b[1]<c[3]&&b[3]>c[1]);
+ let dots='',labels='',hidden=0;
+ shown.forEach(o=>{const x=X(o.lean),y=Y(o.establishment),c=C[o.ownership||'unknown']||'#575a66';
+  const match=st.find&&o.name.toLowerCase().includes(st.find);
+  const r=match?7:5, dim=st.find&&!match;
+  dots+=`<a href="/outlet/${encodeURIComponent(o.id)}"><circle cx="${x}" cy="${y}" r="${r}" fill="${c}" fill-opacity="${dim?.25:.85}" stroke="${match?'#000':'#fff'}" stroke-width="${match?2:1}"><title>${esc(o.name)} (${esc(o.country||'')}, ${esc(o.ownership||'')}): lean ${o.lean>0?'+':''}${o.lean}, establishment ${o.establishment>0?'+':''}${o.establishment}, ${o.rated} rated</title></circle></a>`;
+  const name=esc(o.name.slice(0,24)), w=name.length*5.6+4;
+  let want=st.labels==='all'||match||(st.labels==='room'&&!dim);
+  if(!want)return;
+  const right=x+w+8<W-P;const b=right?[x+7,y-7,x+7+w,y+6]:[x-7-w,y-7,x-7,y+6];
+  if(st.labels==='room'&&!match&&hit(b)){hidden++;return;}
+  boxes.push(b);
+  labels+=`<text x="${right?x+8:x-8}" y="${y+4}" text-anchor="${right?'start':'end'}" fill="${match?'#000':'#3c3f4a'}" font-weight="${match?600:400}" pointer-events="none">${name}</text>`;});
+ s+=dots+labels+`<rect id="lsel" x="0" y="0" width="0" height="0" fill="#1d2bd8" fill-opacity=".08" stroke="#1d2bd8" stroke-dasharray="3 2" visibility="hidden"/></svg>`;
+ const out=O.length-shown.length;
+ host.innerHTML=s+`<p class="muted">${shown.length} outlets shown${out?`, ${out} outside the zoomed area`:''}${hidden?`; ${hidden} labels left off where crowded (point at a dot for its name, or zoom in)`:''}.</p>`;
+ // drag to zoom
+ const svg=document.getElementById('lsvg'),sel=document.getElementById('lsel');
+ const pt=ev=>{const r=svg.getBoundingClientRect();return [(ev.clientX-r.left)*W/r.width,(ev.clientY-r.top)*H/r.height];};
+ let a=null;
+ svg.addEventListener('mousedown',ev=>{if(ev.target.closest('a'))return;a=pt(ev);ev.preventDefault();});
+ svg.addEventListener('mousemove',ev=>{if(!a)return;const b=pt(ev);sel.setAttribute('x',Math.min(a[0],b[0]));sel.setAttribute('y',Math.min(a[1],b[1]));
+  sel.setAttribute('width',Math.abs(b[0]-a[0]));sel.setAttribute('height',Math.abs(b[1]-a[1]));sel.setAttribute('visibility','visible');});
+ window.onmouseup=ev=>{if(!a)return;const b=pt(ev),A=a;a=null;sel.setAttribute('visibility','hidden');
+  if(Math.abs(b[0]-A[0])<12||Math.abs(b[1]-A[1])<12)return;
+  const ix=px=>x0+(px-P)/(W-2*P)*(x1-x0),iy=py=>y0+(H-P-py)/(H-2*P)*(y1-y0);
+  st.zoom=[ix(Math.min(A[0],b[0])),ix(Math.max(A[0],b[0])),iy(Math.max(A[1],b[1])),iy(Math.min(A[1],b[1]))];draw();};
+}
 """
 
 
@@ -1430,7 +1499,7 @@ def leaning_page(country: str = "") -> str:
 country's conventions) and <b>establishment</b> (-3 against the people in power in the outlet's country .. +3 repeats the official line).
 An outlet's numbers are the average of its last 90 days (±: how much its articles vary). These are a model's reading with its own blind spots:
 fix anything that looks wrong on the outlet page, and fixes become test cases. Dot colour: owner.</p>
-<div id="plot"></div>
+<div id="plotctl"></div><div id="plot"></div>
 <table><tr><th>Outlet</th><th>Country</th><th class="n">Lean</th><th class="n">Establishment</th><th class="n">Rated (90 days)</th>
 <th class="n">With a political angle</th></tr>{rows or '<tr><td colspan=6 class="muted">Nothing rated yet.</td></tr>'}</table>
 <details><summary>{len(waiting)} outlets with nothing rated yet</summary><p class="muted">{later}</p></details>"""
