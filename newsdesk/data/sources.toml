@@ -45,14 +45,14 @@ name = "NPR"
 country = "USA"
 lang = "en"
 ownership = "public"
-feeds = [["world", "https://feeds.npr.org/1004/rss.xml"]]
+feeds = [["world", "https://feeds.npr.org/1004/rss.xml"], ["news", "https://feeds.npr.org/1001/rss.xml"], ["politics", "https://feeds.npr.org/1014/rss.xml"]]
 [[outlet]]
 id = "fox"
 name = "Fox News"
 country = "USA"
 lang = "en"
 ownership = "independent"
-feeds = [["world", "https://moxie.foxnews.com/google-publisher/world.xml"]]
+feeds = [["world", "https://moxie.foxnews.com/google-publisher/world.xml"], ["us", "https://moxie.foxnews.com/google-publisher/us.xml"], ["politics", "https://moxie.foxnews.com/google-publisher/politics.xml"]]
 [[outlet]]
 id = "abc_au"
 name = "ABC News (Australia)"
@@ -337,7 +337,7 @@ name = "El Pais"
 country = "ESP"
 lang = "es"
 ownership = "independent"
-feeds = [["world", "https://feeds.elpais.com/mrss-s/pages/ep/site/elpais.com/section/internacional/portada"]]
+feeds = [["world", "https://feeds.elpais.com/mrss-s/pages/ep/site/elpais.com/section/internacional/portada"], ["spain", "https://feeds.elpais.com/mrss-s/pages/ep/site/elpais.com/section/espana/portada"]]
 [[outlet]]
 id = "bbc_es"
 name = "BBC Mundo"
@@ -649,7 +649,7 @@ name = "CNN Indonesia"
 country = "IDN"
 lang = "id"
 ownership = "independent"
-feeds = [["world", "https://www.cnnindonesia.com/internasional/rss"]]
+feeds = [["world", "https://www.cnnindonesia.com/internasional/rss"], ["national", "https://www.cnnindonesia.com/nasional/rss"]]
 [[outlet]]
 id = "bbc_id"
 name = "BBC Indonesia"
@@ -1553,3 +1553,148 @@ ownership = "official"
 notes = "national cyber security agency"
 every = 180
 feeds = [["alerts", "https://www.cyber.gov.au/rss/alerts"], ["news", "https://www.cyber.gov.au/rss/news"]]
+
+# ---------------- Gap fill 2026-12-21: home news from thinly covered countries (checked live) ----------------
+[[outlet]]
+id = "pbs"
+name = "PBS NewsHour"
+country = "USA"
+lang = "en"
+ownership = "public"
+feeds = [["headlines", "https://www.pbs.org/newshour/feeds/rss/headlines"]]
+[[outlet]]
+id = "cbs"
+name = "CBS News"
+country = "USA"
+lang = "en"
+ownership = "independent"
+feeds = [["latest", "https://www.cbsnews.com/latest/rss/main"]]
+[[outlet]]
+id = "abcnews"
+name = "ABC News (US)"
+country = "USA"
+lang = "en"
+ownership = "independent"
+feeds = [["top", "https://abcnews.go.com/abcnews/topstories"]]
+[[outlet]]
+id = "nbc"
+name = "NBC News"
+country = "USA"
+lang = "en"
+ownership = "independent"
+feeds = [["news", "https://feeds.nbcnews.com/nbcnews/public/news"]]
+[[outlet]]
+id = "thehill"
+name = "The Hill"
+country = "USA"
+lang = "en"
+ownership = "independent"
+feeds = [["all", "https://thehill.com/feed/"]]
+[[outlet]]
+id = "politico"
+name = "Politico"
+country = "USA"
+lang = "en"
+ownership = "independent"
+every = 120
+feeds = [["politics", "https://rss.politico.com/politics-news.xml"]]
+[[outlet]]
+id = "punch"
+name = "Punch"
+country = "NGA"
+lang = "en"
+ownership = "independent"
+feeds = [["all", "https://punchng.com/feed/"]]
+[[outlet]]
+id = "vanguard"
+name = "Vanguard"
+country = "NGA"
+lang = "en"
+ownership = "independent"
+feeds = [["all", "https://www.vanguardngr.com/feed/"]]
+[[outlet]]
+id = "channels"
+name = "Channels TV"
+country = "NGA"
+lang = "en"
+ownership = "independent"
+feeds = [["all", "https://www.channelstv.com/feed/"]]
+[[outlet]]
+id = "tribune_pk"
+name = "The Express Tribune"
+country = "PAK"
+lang = "en"
+ownership = "independent"
+feeds = [["home", "https://tribune.com.pk/feed/home"]]
+[[outlet]]
+id = "geo"
+name = "Geo News"
+country = "PAK"
+lang = "en"
+ownership = "independent"
+feeds = [["latest", "https://www.geo.tv/rss/1/1"]]
+[[outlet]]
+id = "reporter_et"
+name = "The Reporter (Ethiopia)"
+country = "ETH"
+lang = "en"
+ownership = "independent"
+every = 120
+feeds = [["all", "https://www.thereporterethiopia.com/feed/"]]
+[[outlet]]
+id = "el_mundo"
+name = "El Mundo"
+country = "ESP"
+lang = "es"
+ownership = "independent"
+feeds = [["spain", "https://e00-elmundo.uecdn.es/elmundo/rss/espana.xml"]]
+[[outlet]]
+id = "eldiario"
+name = "elDiario.es"
+country = "ESP"
+lang = "es"
+ownership = "independent"
+feeds = [["all", "https://www.eldiario.es/rss/"]]
+[[outlet]]
+id = "abc_spain"
+name = "ABC (Spain)"
+country = "ESP"
+lang = "es"
+ownership = "independent"
+feeds = [["spain", "https://www.abc.es/rss/2.0/espana/"]]
+[[outlet]]
+id = "la_vanguardia"
+name = "La Vanguardia"
+country = "ESP"
+lang = "es"
+ownership = "independent"
+feeds = [["politics", "https://www.lavanguardia.com/rss/politica.xml"]]
+[[outlet]]
+id = "europa_press"
+name = "Europa Press"
+country = "ESP"
+lang = "es"
+ownership = "independent"
+feeds = [["national", "https://www.europapress.es/rss/rss.aspx?ch=00066"]]
+[[outlet]]
+id = "antara_en"
+name = "Antara (English)"
+country = "IDN"
+lang = "en"
+ownership = "state"
+feeds = [["news", "https://en.antaranews.com/rss/news.xml"]]
+[[outlet]]
+id = "detik"
+name = "detikNews"
+country = "IDN"
+lang = "id"
+ownership = "independent"
+feeds = [["news", "https://news.detik.com/rss"]]
+[[outlet]]
+id = "dailynk"
+name = "Daily NK"
+country = "KOR"
+lang = "en"
+ownership = "independent"
+every = 120
+feeds = [["all", "https://www.dailynk.com/english/feed/"]]
