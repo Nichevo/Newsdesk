@@ -5,7 +5,8 @@ worldmodel reads only this, never the database. The format is versioned: a reade
 check `format` and ignore fields it does not know. Fields are only ever added within a format.
 
 Format 1: top_stories (ids), stories (id -> compact story), entities (company/sector id -> story ids),
-countries (ISO3 -> story ids), alerts, war_updates, week.
+countries (ISO3 -> story ids), alerts, war_updates, week. Each story also carries up to EVENTS_PER_STORY of its
+events (what happened, where, when, of what kind), most reported first, so a map can place it on a town.
 """
 
 from __future__ import annotations
@@ -25,10 +26,37 @@ ENTITY_DAYS = 7
 PER_ENTITY = 20
 COUNTRY_DAYS = 3
 PER_COUNTRY = 10
+EVENTS_PER_STORY = 3
 
 
 def _since(hours: float) -> str:
     return (datetime.now(timezone.utc) - timedelta(hours=hours)).isoformat(timespec="seconds")
+
+
+def _events(con: sqlite3.Connection, ids: list[int]) -> dict[int, list[dict]]:
+    """Up to EVENTS_PER_STORY events per story, most reported first (those naming a place before the rest)."""
+    out: dict[int, list[dict]] = {}
+    if not ids:
+        return out
+    q = ",".join("?" * len(ids))
+    try:
+        found = con.execute(f"SELECT story_id, summary, action, place, day, kind, countries, articles FROM events "
+                            f"WHERE story_id IN ({q})", ids).fetchall()
+    except sqlite3.OperationalError:     # an older database without the events columns
+        return out
+    for r in found:
+        try:
+            n = len(json.loads(r["articles"] or "[]"))
+        except ValueError:
+            n = 0
+        place = (r["place"] or "").strip() or None
+        out.setdefault(r["story_id"], []).append({
+            "what": r["summary"] or r["action"], "place": place, "day": r["day"], "kind": r["kind"],
+            "countries": [c for c in (r["countries"] or "").split(",") if c], "reports": n})
+    for sid, evs in out.items():
+        evs.sort(key=lambda e: (e["place"] is None, -e["reports"]))
+        out[sid] = evs[:EVENTS_PER_STORY]
+    return out
 
 
 def build(con: sqlite3.Connection) -> dict:
@@ -63,8 +91,10 @@ def build(con: sqlite3.Connection) -> dict:
         if added:
             keep.setdefault(r["id"], r)
     stories = {}
+    evs = _events(con, list(keep))
     for sid, r in keep.items():
         d = entities.story_row(con, {k: r[k] for k in r.keys() if k != "eid"}, base)
+        d["events"] = evs.get(sid, [])
         stories[str(sid)] = d
     return {
         "format": FORMAT,
@@ -73,7 +103,8 @@ def build(con: sqlite3.Connection) -> dict:
         "api": base,
         "top_stories": [r["id"] for r in top],   # story ids, most important first (last 3 days, 2+ outlets)
         "stories": stories,                      # id -> headline, started/first/last seen, size, score, leaning, themes,
-                                                 #       countries, entities, market_moving, outlet names, link
+                                                 #       countries, entities, market_moving, outlet names, link,
+                                                 #       events (what, place, day, kind, countries, reports)
         "entities": {k: v for k, v in sorted(by_entity.items())},  # entity id -> story ids (last 7 days, by score)
         "countries": {k: v for k, v in sorted(by_country.items()) if v},  # ISO3 -> story ids (last 3 days, by score)
         "alerts": [],          # watched storylines that jumped (to come)
