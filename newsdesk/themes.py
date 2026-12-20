@@ -50,9 +50,16 @@ THEMES: dict[str, tuple[str, re.Pattern]] = {
         r"migra(?:nt|nts|tion)", r"refugees?", r"asylum", r"border crossings?", r"deport", r"birth ?rate", r"fertility",
         r"ageing|aging population", r"population", r"pandemic", r"epidemic", r"outbreak", r"virus", r"vaccin",
         r"disease", r"cholera", r"measles", r"hospitals?", r"health system")),
+    "cyber": ("Cyber attacks and security", _w(
+        r"cyber", r"hack(?:ers?|ed|ing)?\b", r"ransomware", r"malware", r"spyware", r"phishing", r"data breach",
+        r"breach(?:ed)? .{0,30}data", r"leak(?:ed)? .{0,20}data", r"ddos", r"denial.of.service", r"zero-?day",
+        r"vulnerabilit(?:y|ies)", r"exploit(?:ed|s)?\b", r"\bcve-\d", r"patch(?:es|ed)? .{0,20}flaw", r"botnet",
+        r"apt\d+", r"state-(?:backed|sponsored) hack", r"lazarus", r"volt typhoon", r"salt typhoon", r"sandworm",
+        r"fancy bear", r"cozy bear", r"infostealer", r"backdoor", r"supply.chain attack", r"\bcisa\b",
+        r"\bncsc\b", r"\bcert-(?:nz|eu|in|ua)\b", r"internet (?:outage|shutdown|blackout)")),
     "technology": ("Technology", _w(
         r"artificial intelligence", r"\bai\b", r"chips?\b", r"semiconductor", r"nvidia", r"tsmc", r"openai",
-        r"software", r"cyber", r"hack(?:ers?|ed)?\b", r"satellites?", r"space\b", r"rocket", r"launch(?:es|ed)? into",
+        r"software", r"satellites?", r"space\b", r"rocket", r"launch(?:es|ed)? into",
         r"quantum", r"robot", r"electric vehicles?", r"\bevs?\b", r"batter(?:y|ies)", r"5g\b", r"data cent")),
     "society": ("Society, law and rights", _w(
         r"court", r"judge", r"ruling", r"law\b", r"rights", r"protests?", r"demonstrat", r"police", r"arrest",
@@ -74,7 +81,8 @@ THEMES: dict[str, tuple[str, re.Pattern]] = {
 NAMES = {k: v[0] for k, v in THEMES.items()}
 # feed names (the part after the outlet id) that say what an article is about
 FEED_HINTS = {"business": ("economy", "markets"), "economy": ("economy",), "markets": ("markets",),
-              "finance": ("markets",), "money": ("markets",)}
+              "finance": ("markets",), "money": ("markets",), "security": ("cyber",), "alerts": ("cyber",),
+              "advisories": ("cyber",)}
 
 
 def themes_of(texts: list[str], hints: list[tuple[str, ...]] | None = None) -> list[str]:
@@ -113,8 +121,11 @@ def run(con, s: dict | None = None, days: float = 3) -> int:
         d["texts"].append(r["txt"] or "")
         feed = (r["source_id"] or "").split(".", 1)[-1]
         hint = FEED_HINTS.get(feed, ())
-        if "central bank" in (r["notes"] or "").lower():
+        notes = (r["notes"] or "").lower()
+        if "central bank" in notes:
             hint = hint + ("markets", "economy")
+        if "cyber" in notes:
+            hint = hint + ("cyber",)
         d["hints"].append(hint)
     changed = 0
     with con:
