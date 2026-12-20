@@ -184,3 +184,4 @@ def test_finance_outlets_listed():
     outs = {o["id"]: o for o in sources.load()}
     assert {"bloomberg", "wsj", "ft", "economist", "handelsblatt", "rbnz", "fed"} <= set(outs)
     assert outs["rbnz"]["ownership"] == "official" and "central bank" in outs["rbnz"]["notes"]
+    assert {"the_record", "bleepingcomputer", "ncsc_uk", "acsc"} <= set(outs) and "cyber" in outs["acsc"]["notes"]

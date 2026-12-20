@@ -37,3 +37,12 @@ def test_stories_get_themes_and_filter():
     assert r.status_code == 200 and "tariffs" in r.text and "earthquake" not in r.text.split("<table")[-1]
     assert "Markets and finance" in r.text                 # the theme drop-down
     assert web.get("/api/stories?theme=nonsense").json()["rows"]   # unknown theme = no filter
+
+
+def test_cyber_theme():
+    t = themes.themes_of
+    got = t(["Ransomware gang hits hospital network", "Hackers linked to Salt Typhoon breached telecoms",
+             "CISA warns of zero-day exploited in the wild"])
+    assert "cyber" in got
+    assert "cyber" not in t(["Power outage hits Auckland", "A certain minister resigns", "Certificate rules change"])
+    assert "cyber" in t(["Advisory AA26-350A"], [("cyber",)])          # a cyber agency's own alert

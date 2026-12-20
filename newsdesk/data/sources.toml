@@ -1474,3 +1474,82 @@ ownership = "official"
 notes = "central bank news"
 every = 120
 feeds = [["press", "https://www.rbnz.govt.nz/feeds/news"]]
+
+# ---------------- Cyber attacks and security (checked live from New Zealand, 2026-12-20) ----------------
+# Left out: The Register (robots.txt blocks unlisted bots), CISA news (stale), CISA advisories (3 MB each time,
+# mostly product flaw notices), NCSC NZ / CERT NZ and ENISA (no working feed).
+[[outlet]]
+id = "the_record"
+name = "The Record"
+country = "USA"
+lang = "en"
+ownership = "independent"
+notes = "cyber security news (Recorded Future News)"
+feeds = [["security", "https://therecord.media/feed"]]
+[[outlet]]
+id = "bleepingcomputer"
+name = "BleepingComputer"
+country = "USA"
+lang = "en"
+ownership = "independent"
+notes = "cyber security news"
+feeds = [["security", "https://www.bleepingcomputer.com/feed/"]]
+[[outlet]]
+id = "securityweek"
+name = "SecurityWeek"
+country = "USA"
+lang = "en"
+ownership = "independent"
+notes = "cyber security news"
+feeds = [["security", "https://www.securityweek.com/feed/"]]
+[[outlet]]
+id = "cyberscoop"
+name = "CyberScoop"
+country = "USA"
+lang = "en"
+ownership = "independent"
+notes = "cyber security news"
+feeds = [["security", "https://cyberscoop.com/feed/"]]
+[[outlet]]
+id = "krebs"
+name = "Krebs on Security"
+country = "USA"
+lang = "en"
+ownership = "independent"
+notes = "cyber security news (one reporter)"
+every = 180
+feeds = [["security", "https://krebsonsecurity.com/feed/"]]
+[[outlet]]
+id = "thehackernews"
+name = "The Hacker News"
+country = "IND"
+lang = "en"
+ownership = "independent"
+notes = "cyber security news"
+feeds = [["security", "https://feeds.feedburner.com/TheHackersNews"]]
+[[outlet]]
+id = "darkreading"
+name = "Dark Reading"
+country = "USA"
+lang = "en"
+ownership = "independent"
+notes = "cyber security news"
+feeds = [["security", "https://www.darkreading.com/rss.xml"]]
+[[outlet]]
+id = "ncsc_uk"
+name = "NCSC (UK)"
+country = "GBR"
+lang = "en"
+ownership = "official"
+notes = "national cyber security agency"
+every = 180
+feeds = [["alerts", "https://www.ncsc.gov.uk/api/1/services/v1/all-rss-feed.xml"]]
+[[outlet]]
+id = "acsc"
+name = "Australian Cyber Security Centre"
+country = "AUS"
+lang = "en"
+ownership = "official"
+notes = "national cyber security agency"
+every = 180
+feeds = [["alerts", "https://www.cyber.gov.au/rss/alerts"], ["news", "https://www.cyber.gov.au/rss/news"]]
