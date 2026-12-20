@@ -15,7 +15,7 @@ import logging
 import time
 from datetime import datetime, timedelta, timezone
 
-from newsdesk import gpu
+from newsdesk import config, gpu
 
 log = logging.getLogger("newsdesk.translate")
 
@@ -132,7 +132,17 @@ def ask(client, url: str, model: str, items: list[dict], think: bool | None = Fa
     return out
 
 
-def chat_json(client, url: str, model: str, system: str, user: str, ctx: int = 8192,
+CTX = 8192          # one context size for every chat step: Ollama reloads the model whenever it changes
+
+
+def keep_alive() -> str:
+    try:
+        return str(config.load_settings().get("model_keep_alive") or "20m")
+    except Exception:  # noqa: BLE001 - a bad settings file must not stop the model call
+        return "20m"
+
+
+def chat_json(client, url: str, model: str, system: str, user: str, ctx: int = CTX,
               think: bool | None = None, stop=None) -> str:
     """One chat call asking for JSON. Streamed, so a GPU pause can cut it between pieces: leaving
     the stream early closes the connection and Ollama stops generating.
@@ -141,7 +151,7 @@ def chat_json(client, url: str, model: str, system: str, user: str, ctx: int = 8
     A model that does not take the switch is asked again without it.
     stop: optional callable checked between pieces (at most twice a second); True stops with `Paused`.
     Raises `Cut` when the model hit its token limit before finishing (thinking at length can do that)."""
-    body = {"model": model, "stream": True, "format": "json", "keep_alive": "5m",
+    body = {"model": model, "stream": True, "format": "json", "keep_alive": keep_alive(),
             "options": {"temperature": 0, "num_ctx": ctx},
             "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}]}
     if think is not None:

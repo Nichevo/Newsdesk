@@ -116,8 +116,8 @@ def rate(con, s: dict, client=None) -> int:
             log.info("No local model for slant (is Ollama running?)")
             return 0
         by = by_tag(model)
-        todo = waiting(con, by, int(s.get("slant_per_run", 150)))
-        size = max(1, int(s.get("slant_batch", 8)))
+        todo = waiting(con, by, int(s.get("slant_per_run", 1000)))
+        size = max(1, int(s.get("slant_batch", 16)))
         for k in range(0, len(todo), size):
             batch = todo[k:k + size]
             items = [{"i": n, "outlet": a["outlet"] or "?", "country": a["country"] or "?",
