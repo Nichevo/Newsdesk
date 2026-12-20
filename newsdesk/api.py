@@ -458,7 +458,7 @@ const mins=m=>m==null?'–':m<90?Math.round(m)+' min':m<2880?(m/60).toFixed(1)+'
 document.getElementById('flow').innerHTML=st.map((s,i)=>`<div class="stage ${s.built?'':'off'}"><span class="num">${i+1}</span><b>${s.name}</b>
 <div class="muted" style="min-height:40px">${s.what}</div><div class="big">${fmt(s.done)}</div><div class="muted">done</div>
 <div style="margin-top:6px"><b style="color:${s.waiting&&s.built&&s.oldest_wait_min>60?'#c4361d':'inherit'}">${fmt(s.waiting)}</b> <span class="muted">waiting</span></div>
-<div class="muted">${s.waiting?'oldest waited '+mins(s.oldest_wait_min):'nothing waiting'}</div>
+<div class="muted">${s.waiting?(s.oldest_wait_min!=null?'oldest waited '+mins(s.oldest_wait_min):'how long not measured'):'nothing waiting'}</div>${s.held?`<div class="muted">+ ${fmt(s.held)} ${s.held_why}</div>`:''}
 ${s.built?'':'<div class="tag" style="margin:6px 0 0">not built yet</div>'}</div>`).join('');
 const H=D.history||{};const hours=[...new Set(Object.values(H).flat().map(r=>r.at))].sort();
 const val=(k,f)=>hours.map(h=>{const r=(H[k]||[]).find(x=>x.at===h);return r?r[f]:null;});

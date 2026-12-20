@@ -13,7 +13,7 @@ from __future__ import annotations
 import json
 import logging
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from newsdesk import gpu
 
@@ -177,12 +177,19 @@ def chat_json(client, url: str, model: str, system: str, user: str, ctx: int = 8
     return "".join(parts)
 
 
-def waiting(con, limit: int) -> list:
-    return con.execute(
-        "SELECT a.id, a.language, a.headline, COALESCE(a.lead,'') lead FROM articles a "
-        "WHERE a.language<>'en' AND a.wire_of IS NULL "
-        "AND NOT EXISTS (SELECT 1 FROM translations t WHERE t.article_id=a.id AND t.field='headline') "
-        "ORDER BY a.seen_at DESC LIMIT ?", (limit,)).fetchall()
+def waiting(con, limit: int, max_age_days: float = 14) -> list:
+    """Articles to translate. Mostly the newest (so today's news is readable quickly), but a quarter of
+    each run goes to the oldest still waiting, so nothing waits for ever when new articles keep coming.
+    Articles older than max_age_days are left (grouping and scores no longer use them)."""
+    base = ("SELECT a.id, a.language, a.headline, COALESCE(a.lead,'') lead FROM articles a "
+            "WHERE a.language<>'en' AND a.wire_of IS NULL AND a.seen_at>=? "
+            "AND NOT EXISTS (SELECT 1 FROM translations t WHERE t.article_id=a.id AND t.field='headline') ")
+    since = (datetime.now(timezone.utc) - timedelta(days=max_age_days)).isoformat(timespec="seconds")
+    old_n = limit // 4
+    newest = con.execute(base + "ORDER BY a.seen_at DESC LIMIT ?", (since, limit - old_n)).fetchall()
+    seen = {r["id"] for r in newest}
+    oldest = [r for r in con.execute(base + "ORDER BY a.seen_at ASC LIMIT ?", (since, old_n)).fetchall() if r["id"] not in seen]
+    return newest + oldest
 
 
 def save(con, art, by: str, h: str, l: str) -> None:
@@ -213,7 +220,7 @@ def run(con, s: dict, client=None) -> int:
         if not model:
             log.info("No local model for translation (is Ollama running?)")
             return 0
-        todo = waiting(con, int(s.get("translate_per_run", 200)))
+        todo = waiting(con, int(s.get("translate_per_run", 400)), float(s.get("collect_max_age_days", 14)))
         size = max(1, int(s.get("translate_batch", 10)))
         for k in range(0, len(todo), size):
             batch = todo[k:k + size]
