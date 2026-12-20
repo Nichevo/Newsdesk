@@ -29,7 +29,7 @@ DEFAULTS: dict = {
     "raw_keep_days": 90,             # raw copies of what sources sent; older days are deleted
     "collect_max_age_days": 14,      # feed items dated older than this are not taken in or grouped (some feeds resend old pieces); 0 = take all
     "keep_full_score": 60,           # stories at or above this interest score keep full article text, never slimmed
-    "full_text_per_day": 300,        # most full pages fetched a day (polite)
+    "full_text_per_day": 1000,       # most full pages fetched a day (still one page per site per gap, robots.txt obeyed)
     "full_text_gap_seconds": 20,     # wait between two pages from the same site
     "telegram_on": True,             # read public Telegram channels (fast war updates)
     "wikipedia_on": True,            # read Wikipedia Current events (used to measure what we miss)
@@ -71,7 +71,7 @@ DEFAULTS: dict = {
     "slant_model": "",               # Ollama model; empty = the translation model, else the first of the preferred list
     "slant_per_run": 300,            # articles per run (stories several outlets covered first, newest first)
     "slant_batch": 8,                # articles per request to the model
-    "slant_think": "model",          # thinking before rating: "model" (its own default), True or False
+    "slant_think": False,            # thinking before rating: False (faster; scores matched within 1 point in a test), "model" or True
     "slant_min_articles": 10,        # rated articles an outlet needs (last 90 days) before it gets an average
     "events_on": True,               # pull events (who did what, where, when, numbers) and claims from stories with the local model (idle / quiet hours)
     "events_model": "",              # Ollama model; empty = the translation model, else the first of the preferred list

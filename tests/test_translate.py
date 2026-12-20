@@ -131,3 +131,19 @@ def test_oldest_get_a_share_and_too_old_are_left():
         assert st["translate"]["waiting"] == len(ids) - 1 and st["translate"]["held"] == 1
         assert st["slant"]["oldest_wait_min"] is not None and "translation" in st["slant"]["held_why"]
         assert st["slant"]["held"] == len(ids) - 1
+
+
+def test_old_pieces_held_back_from_grouping():
+    from datetime import datetime, timedelta, timezone
+    from newsdesk import pipeline
+    fill(10)
+    with db.opened() as con:
+        aid = con.execute("SELECT id FROM articles WHERE wire_of IS NULL ORDER BY id LIMIT 1").fetchone()[0]
+        now = datetime.now(timezone.utc)
+        con.execute("UPDATE articles SET seen_at=?, published_at=? WHERE id=?",
+                    (now.isoformat(), (now - timedelta(days=400)).isoformat(), aid))
+        con.commit()
+        before = con.execute("SELECT COUNT(*) FROM articles WHERE wire_of IS NULL").fetchone()[0]
+        st = {s["key"]: s for s in pipeline.now_counts(con)}
+        assert st["group"]["held"] == 1 and st["group"]["waiting"] == before - 1
+        assert "left out on purpose" in st["group"]["held_why"]

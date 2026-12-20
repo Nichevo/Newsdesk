@@ -15,11 +15,19 @@ SLANT_READY = ("SELECT {} FROM articles a WHERE a.wire_of IS NULL AND a.unchecke
                "AND (a.language='en' OR EXISTS (SELECT 1 FROM translations t WHERE t.article_id=a.id AND t.field='headline')) "
                "AND NOT EXISTS (SELECT 1 FROM article_slants x WHERE x.article_id=a.id)")
 
+# a resent old piece: dated more than the collect age limit before it was seen (grouping leaves these out)
+TOO_OLD = "(a.published_at IS NOT NULL AND julianday(a.seen_at) - julianday(a.published_at) > :max_age)"
+GROUP_WAIT = ("FROM articles a WHERE a.wire_of IS NULL AND NOT " + TOO_OLD +
+              " AND NOT EXISTS (SELECT 1 FROM story_articles sa WHERE sa.article_id=a.id)")
+
 # items held back from a stage for a reason (shown under its waiting count): key -> (SQL count, why)
 HELD = {
     "translate": ("SELECT COUNT(*) FROM articles a WHERE a.language<>'en' AND a.wire_of IS NULL AND a.seen_at<:since "
                   "AND NOT EXISTS (SELECT 1 FROM translations t WHERE t.article_id=a.id)",
                   "older than {days} days, not needed"),
+    "group": ("SELECT COUNT(*) FROM articles a WHERE a.wire_of IS NULL AND " + TOO_OLD +
+              " AND NOT EXISTS (SELECT 1 FROM story_articles sa WHERE sa.article_id=a.id)",
+              "old pieces sent again (dated over {days} days before collected), left out on purpose"),
     "slant": ("SELECT COUNT(*) FROM articles a WHERE a.wire_of IS NULL AND a.unchecked=0 AND a.seen_at>=:since AND a.language<>'en' "
               "AND NOT EXISTS (SELECT 1 FROM translations t WHERE t.article_id=a.id AND t.field='headline')",
               "waiting for translation first"),
@@ -40,10 +48,7 @@ STAGES = [
      "AND NOT EXISTS (SELECT 1 FROM translations t WHERE t.article_id=a.id)"),
     ("group", "Grouped into stories", "Similar articles in any language joined into one story (trial; non-English after translation)", True,
      "SELECT COUNT(DISTINCT article_id) FROM story_articles",
-     "SELECT COUNT(*) FROM articles a WHERE a.wire_of IS NULL AND NOT EXISTS "
-     "(SELECT 1 FROM story_articles sa WHERE sa.article_id=a.id)",
-     "SELECT MIN(seen_at) FROM articles a WHERE a.wire_of IS NULL AND NOT EXISTS "
-     "(SELECT 1 FROM story_articles sa WHERE sa.article_id=a.id)"),
+     "SELECT COUNT(*) " + GROUP_WAIT, "SELECT MIN(a.seen_at) " + GROUP_WAIT),
     ("extract", "Events and claims", "Who did what, numbers and who said them, pulled from stories 2+ outlets carry (idle time)", True,
      "SELECT COUNT(*) FROM stories WHERE events_at IS NOT NULL",
      "SELECT COUNT(*) FROM stories WHERE status<>'merged' AND outlets>=2 AND events_at IS NULL", None),
@@ -71,8 +76,8 @@ def _minutes_since(iso: str | None, now: datetime) -> float | None:
 
 def now_counts(con, max_age_days: float = 14) -> list[dict]:
     now = datetime.now(timezone.utc)
-    p = {"since": (now - timedelta(days=max_age_days)).isoformat(timespec="seconds")}
-    q = lambda sql: con.execute(sql, p if ":since" in sql else {}).fetchone()[0]  # noqa: E731
+    p = {"since": (now - timedelta(days=max_age_days)).isoformat(timespec="seconds"), "max_age": float(max_age_days)}
+    q = lambda sql: con.execute(sql, {k: v for k, v in p.items() if f":{k}" in sql}).fetchone()[0]  # noqa: E731
     out = []
     for key, name, what, built, done_sql, wait_sql, oldest_sql in STAGES:
         done = q(done_sql) or 0
