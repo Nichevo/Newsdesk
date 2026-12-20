@@ -273,7 +273,7 @@ def outlets_table(con, country: str = "") -> list[dict]:
         c = counts.setdefault(r["outlet_id"], [0, 0])
         c[0] += 1
         c[1] += r["lean"] is not None
-    q = "SELECT id, name, country, ownership, lean, lean_spread, establishment, establishment_spread, slant_by, slant_at FROM outlets"
+    q = "SELECT id, name, country, languages, ownership, lean, lean_spread, establishment, establishment_spread, slant_by, slant_at FROM outlets"
     rows = con.execute(q + (" WHERE country=?" if country else "") + " ORDER BY country, name", ((country,) if country else ())).fetchall()
     out = []
     for r in rows:
