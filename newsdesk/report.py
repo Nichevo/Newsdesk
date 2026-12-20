@@ -299,7 +299,7 @@ def run_ai(con, s: dict, client=None) -> int:
             return 0
         try:
             with gpu.GUARD.using(client, model, "chat", url):
-                text = translate.chat_json(client, url, model, SYSTEM, prompt(row), ctx=8192,
+                text = translate.chat_json(client, url, model, SYSTEM, prompt(row), ctx=translate.CTX,
                                            think=translate.think_setting(s, "report_think", False))
         except gpu.Paused:
             return 0

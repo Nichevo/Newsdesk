@@ -146,3 +146,20 @@ def test_prompt_has_dates_and_old_prompts_are_read_again():
         con.execute("UPDATE events SET method_version=1")
         con.commit()
         assert len(events.waiting(con, {"events_min_outlets": 3}, 10)) == before + 1
+
+
+def test_one_context_size_so_the_model_stays_loaded():
+    """Events, slant and translation ask for the same context size and keep-alive: Ollama reloads the
+    model whenever the context size changes, which was most of the time these steps took."""
+    from newsdesk import config, translate
+    build()
+    c, calls = fake_events_model()
+    with db.opened() as con:
+        events.run(con, {"events_per_run": 1, "events_min_outlets": 3}, c)
+    body = calls[0]
+    assert body["options"]["num_ctx"] == translate.CTX and body["think"] is False
+    assert body["keep_alive"] == config.DEFAULTS["model_keep_alive"]
+    c, calls = fake_events_model()
+    with db.opened() as con:
+        events.run(con, {"events_per_run": 1, "events_min_outlets": 3, "events_think": True}, c)
+    assert calls[0]["options"]["num_ctx"] == 2 * translate.CTX   # thinking needs room

@@ -196,8 +196,8 @@ def ask(client, url: str, model: str, arts: list[dict], today: date | None = Non
              for k, a in enumerate(arts)]
     system = (SYSTEM.replace("KINDS", ", ".join(KINDS)).replace("CLAIMS", ", ".join(CLAIM_KINDS))
               .replace("TODAY", (today or datetime.now(timezone.utc).date()).isoformat()))
-    text = translate.chat_json(client, url, model, system, json.dumps({"articles": items}, ensure_ascii=False), ctx=16384,
-                               think=think)
+    text = translate.chat_json(client, url, model, system, json.dumps({"articles": items}, ensure_ascii=False),
+                               ctx=translate.CTX if think is False else 2 * translate.CTX, think=think)
     return parse(text, len(arts), [a.get("day") for a in arts])
 
 
@@ -240,13 +240,13 @@ def run(con, s: dict, client=None) -> int:
             log.info("No local model for events (is Ollama running?)")
             return 0
         by = by_tag(model)
-        for st in waiting(con, s, int(s.get("events_per_run", 12))):
+        for st in waiting(con, s, int(s.get("events_per_run", 30))):
             arts = pick_articles(con, st["id"], int(s.get("events_articles", 14)))
             if not arts:
                 continue
             try:
                 with gpu.GUARD.using(client, model, "chat", url):
-                    think = translate.think_setting(s, "events_think", None)
+                    think = translate.think_setting(s, "events_think", False)
                     try:
                         got = ask(client, url, model, arts, think=think)
                     except translate.Cut:            # too long: once more with half the articles

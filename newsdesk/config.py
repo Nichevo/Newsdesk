@@ -73,17 +73,18 @@ DEFAULTS: dict = {
     "attention_social_per_run": 60,  # most links looked up per run (polite)
     "slant_on": True,                # rate articles left-right and for/against the establishment with the local model (idle / quiet hours)
     "slant_model": "",               # Ollama model; empty = the translation model, else the first of the preferred list
-    "slant_per_run": 300,            # articles per run (stories several outlets covered first, newest first)
-    "slant_batch": 8,                # articles per request to the model
+    "slant_per_run": 1000,           # articles per run (stories several outlets covered first, newest first)
+    "slant_batch": 16,               # articles per request to the model (40 made the model skip the numbers)
     "slant_think": False,            # thinking before rating: False (faster; scores matched within 1 point in a test), "model" or True
     "slant_min_articles": 10,        # rated articles an outlet needs (last 90 days) before it gets an average
     "events_on": True,               # pull events (who did what, where, when, numbers) and claims from stories with the local model (idle / quiet hours)
     "events_model": "",              # Ollama model; empty = the translation model, else the first of the preferred list
-    "events_per_run": 12,            # stories per run, most important first
+    "events_per_run": 30,            # stories per run, most important first
     "events_min_outlets": 2,         # only stories at least this many outlets carry
     "events_articles": 14,           # articles read per story, spread across outlets, sides and languages
     "events_again_growth": 0.5,      # read a story again once it has grown by this share of articles
-    "events_think": "model",         # thinking before pulling out events: "model" (its own default), True or False
+    "events_think": False,           # thinking before pulling out events: False (about 4 s a story, same main facts), "model" or True (about 20 s)
+    "model_keep_alive": "20m",       # how long Ollama keeps the chat model loaded after a call (steps run every 10 minutes)
     "report_on": True,               # write up each week (Monday to Monday, PC time) once it is over; kept as made
     "report_ai": True,               # add a short write-up of the week from the local model (marked AI (local))
     "report_model": "",              # Ollama model for it; empty = the events model, else the translation model
