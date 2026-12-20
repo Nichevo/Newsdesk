@@ -63,7 +63,7 @@ def test_read_page():
     d = web.get(f"/api/read/{ru_id}").json()
     assert d["paras"][0]["en"] == "Strike" and not d["english"]
     assert web.get("/read/999999").status_code == 404
-    assert f'href="/read/{en_id}"' in web.get("/").text
+    assert f'href="/read/{en_id}"' in web.get("/articles").text
 
 
 def test_reader_marks_gpu_use_and_stops_on_pause(tmp_path, monkeypatch):

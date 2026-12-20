@@ -17,7 +17,7 @@ from datetime import datetime, timedelta, timezone
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
-from newsdesk import __version__, attention, forecast, snapshots, trim, updates, config, entities, events, reader, db, gdelt, geo, gpu, measure, pipeline, report, saved, search, slant, stats, stories, summary, themes, ui, worker
+from newsdesk import __version__, attention, desk, forecast, snapshots, trim, updates, config, entities, events, reader, db, gdelt, geo, gpu, measure, pipeline, report, saved, search, slant, stats, stories, summary, themes, ui, worker
 
 app = FastAPI(title="Newsdesk", version=__version__)
 
@@ -217,8 +217,159 @@ def _ago(iso: str | None) -> str:
         if mins < 2880 else f"{mins / 1440:.0f} days ago"
 
 
+TONE = {"up": "#c4361d", "down": "#1d7a35", "flat": "#575a66"}
+UPDATE_TONE = {"escalation": "#c4361d", "calming": "#1d7a35", "development": "#575a66"}
+
+
+def _spark(values: list[int], w: int = 110, h: int = 28) -> str:
+    top = max(1, *values) if values else 1
+    n = max(1, len(values) - 1)
+    pts = " ".join(f"{1 + i * (w - 2) / n:.1f},{h - 2 - (h - 4) * v / top:.1f}" for i, v in enumerate(values))
+    return (f'<svg class="spark" viewBox="0 0 {w} {h}" width="{w}" height="{h}" aria-hidden="true">'
+            f'<polyline points="{pts}" fill="none" stroke="#1d2bd8" stroke-width="1.8"/></svg>')
+
+
+def _story_card(s: dict) -> str:
+    e = html.escape
+    cs = [c for c in (s.get("countries") or "").split(",") if c]
+    th = [ui_theme for ui_theme in (s.get("themes") or "").split(",") if ui_theme]
+    tags = " · ".join([themes.NAMES.get(k, k).split(" and ")[0] for k in th[:2]] +
+                      ([s["line_title"]] if s.get("line_title") else []))
+    return (f'<a class="card story" href="/story/{s["id"]}"><span class="top"><b class="score">{(s.get("score") or 0):.0f}</b>'
+            f'<span>{s["outlets"]} outlets · {len(cs)} countries</span></span><b class="t">{e(s["title"] or "")}</b>'
+            f'{ui.sides_bar((s.get("sides") or {}).get("lean"), ui.LEAN_COLOURS, "Outlets left/centre/right")}'
+            f'<span class="muted">{e(tags)}</span></a>')
+
+
+def _panel(title: str, href: str, more: str, sub: str, rows: list[tuple[str, str, str, str]]) -> str:
+    """rows: (text, link or '', value, colour)"""
+    e = html.escape
+    body = "".join(
+        '<div class="row">' + (f'<a href="{e(h)}">{e(t)}</a>' if h else f"<span>{e(t)}</span>") +
+        f'<b style="color:{c}">{e(v)}</b></div>' for t, h, v, c in rows) or '<p class="muted">Nothing yet.</p>'
+    return (f'<section class="card panel"><div class="head"><h3>{e(title)}</h3><a href="{href}">{e(more)}</a></div>'
+            f'<p class="muted">{e(sub)}</p>{body}</section>')
+
+
 @app.get("/", response_class=HTMLResponse)
-def desk(lang: str = "", country: str = "", sort: str = "newest") -> str:
+def desk_page() -> str:
+    e = html.escape
+    d = _ro(desk.desk) if db.db_path().exists() else None
+    if not d:
+        return ui.page("Desk", "/", '<p class="muted">Nothing collected yet: start the worker '
+                       '(see <a href="/sources">Sources and worker</a>).</p>' + _gpu_line())
+    paused = ' <span class="s-quiet">The worker is paused.</span>' if worker.paused() else ""
+    top = "".join(_story_card(s) for s in d["top"]) or '<p class="muted">No story two or more outlets carry yet today.</p>'
+    tiles = []
+    for t in d["topics"]:
+        heads = "".join(f'<span class="h">{e(x["title"] or "")}</span>' for x in t["top"]) or '<span class="muted">Nothing today yet.</span>'
+        normal = "new today" if t["normal"] is None else f'today · normal {t["normal"]:g}'
+        tiles.append(
+            f'<a class="card topic" href="/topic/{t["key"]}"><span class="top"><b>{e(t["name"])}</b>'
+            f'<b style="color:{TONE[t["tone"]]}">{e(t["vs"])}</b></span>'
+            f'<span class="num"><b>{t["today"]}</b><span class="muted lbl">{normal}</span>{_spark(t["line"])}</span>{heads}</a>')
+    tiles.append('<a class="card topic more" href="/compare">Compare words over time</a>')
+    p = d["panels"]
+    lines = [(r["title"], f'/storyline/{r["id"]}', "new" if r["new"] else (f'{r["times"]}× last week' if r["times"] else
+              f'{r["this_week"]} articles'), TONE["up"] if (r["times"] or 0) >= 1.5 else TONE["flat"]) for r in p["storylines"]]
+    rq = [(r["title"], f'/storyline/{r["id"]}', f'rising {r["this_week"] / max(1, r["last_week"]):.0f}×', TONE["up"]) for r in p["rising"]] + \
+         [(r["title"], f'/storyline/{r["id"]}', "gone quiet", TONE["flat"]) for r in p["quiet"]]
+    ahead = [(r["summary"], f'/story/{r["story_id"]}', r["day"][5:] if r.get("day") else "", "#121318") for r in p["ahead"]]
+    fc = [(f'{r["title"]}: {r["word"]}', f'/storyline/{r["id"]}', f'{r["chance"] * 100:.0f}%'
+           + (f' (usual {r["base"] * 100:.0f}%)' if r.get("base") is not None else ""), TONE["up"] if r["word"] == "escalates" else TONE["down"])
+          for r in p["forecasts"]]
+    up = [(r["text"][:110], r["url"] or "", r["kind"], UPDATE_TONE.get(r["kind"], "#575a66")) for r in p["updates"]]
+    mr = [(r["title"] or r["page"], f'/story/{r["story_id"]}', f'{r["views"]:,} views', "#121318") for r in p["most_read"]]
+    panels = "".join([
+        _panel("Storylines this week", "/storylines", "Storylines", "articles this week against last week", lines),
+        _panel("Rising and gone quiet", "/week", "Week so far", "storylines growing fast, and ones that stopped", rq),
+        _panel("Coming up", "/events", "Events", "dates named in the news, next 14 days", ahead),
+        _panel("Chances ahead", "/forecasts", "Forecasts", "next 30 days, biggest change from the usual", fc),
+        _panel("War updates", "/updates", "All updates", "Telegram channels: fast, not confirmed", up),
+        _panel("Most read", "/attention", "Attention", "English Wikipedia pages matched to stories (extra data)", mr),
+    ])
+    b = d["balance"]
+    share = f'{b["state_share"] * 100:.1f}%' if b["state_share"] is not None else "–"
+    under = " · ".join(f'<b>{e(u["name"])}</b> {u["times"]:g}×' for u in b["under"]) or \
+        '<span class="muted">needs population figures from worldmodel</span>'
+    body = f"""{_gpu_line()}<div class="deskhead"><h1>Top stories now</h1><span class="muted">last 24 hours, by importance
+(outlets, countries, languages, sides){paused}</span><a href="/stories">All stories</a></div>
+<div class="cards5">{top}</div>
+<p class="muted" style="margin:4px 0 0">Bar = outlets carrying it: <span style="color:{ui.LEAN_COLOURS['left']}">left</span> ·
+centre · <span style="color:{ui.LEAN_COLOURS['right']}">right</span></p>
+<div class="deskhead"><h2>Topics today</h2><span class="muted">new stories in the last 24 h against a normal day (median of 14);
+line = last 15 days</span></div>
+<div class="cards4">{"".join(tiles)}</div>
+<div class="cards3">{panels}</div>
+<section class="card balance"><h3>Balance check, last 24 h</h3><span>State and party media <b>{share}</b> of
+{b["articles"]:,} articles</span><span>Least heard for their people: {under}</span>
+<span>Not yet in English: <b>{b["untranslated"]:,}</b></span><a href="/map?mode=pop">Coverage map</a></section>"""
+    return ui.page("Desk", "/", body)
+
+
+@app.get("/topic/{key}", response_class=HTMLResponse)
+def topic_page(key: str, days: int = 1) -> HTMLResponse:
+    e = html.escape
+    days = days if days in (1, 7, 30) else 1
+    t = _ro(desk.topic, key, days) if db.db_path().exists() else None
+    if t is None:
+        if key not in themes.NAMES:
+            return HTMLResponse(ui.page("Topic", "/", '<p>No such topic.</p>'), status_code=404)
+        t = {"key": key, "name": themes.NAMES[key], "days": days, "stories": [], "total": 0, "line_days": [], "line": [],
+             "normal": None, "articles": 0, "outlets": 0, "languages": 0, "not_english": 0, "countries": [], "who": {},
+             "lean": {}, "storylines": [], "names": [], "events": []}
+    pick = "".join(f'<a class="btn{" on" if d == days else ""}" href="/topic/{key}?days={d}">{w}</a>'
+                   for d, w in ((1, "24 h"), (7, "7 days"), (30, "30 days")))
+    normal = f'normal day {t["normal"]:g}' if t["normal"] is not None else "no normal level yet"
+    tiles = [("Stories", f'{t["total"]:,}', normal), ("Articles", f'{t["articles"]:,}', f'from {t["outlets"]} outlets'),
+             ("Countries named", f'{len(t["countries"])}{"+" if len(t["countries"]) >= 8 else ""}',
+              ", ".join(c["country"] for c in t["countries"][:3])),
+             ("Languages", f'{t["languages"]}', f'{t["not_english"] * 100 / t["articles"]:.0f}% not English' if t["articles"] else ""),
+             ("Events pulled out", f'{len(t["events"])}{"+" if len(t["events"]) >= 6 else ""}', "by the local model")]
+    tiles_html = "".join(f'<div class="tile"><span class="muted">{e(a)}</span><b>{e(b)}</b><span class="muted">{e(c)}</span></div>'
+                         for a, b, c in tiles)
+    rows = "".join(
+        f'<div class="srow"><b class="score">{(s.get("score") or 0):.0f}</b><div><a href="/story/{s["id"]}">{e(s["title"] or "")}</a>'
+        f'<div class="muted">{s["outlets"]} outlets · {len([c for c in (s.get("countries") or "").split(",") if c])} countries'
+        f'{" · " + e(s["line_title"]) if s.get("line_title") else ""}</div></div>'
+        f'{ui.sides_bar((s.get("sides") or {}).get("lean"), ui.LEAN_COLOURS, "Outlets left/centre/right")}</div>'
+        for s in t["stories"]) or '<p class="muted">No story in this topic that two or more outlets carry, in this time.</p>'
+    top_c = max([c["stories"] for c in t["countries"]] or [1])
+    places = "".join(f'<div class="hbar"><a href="/stories?country={c["country"]}&theme={key}">{e(c["name"])}</a>'
+                     f'<div><div class="bar" style="width:{100 * c["stories"] / top_c:.0f}%"></div></div>'
+                     f'<span class="v">{c["stories"]}</span></div>' for c in t["countries"]) or '<p class="muted">Nothing yet.</p>'
+    tot = sum(t["who"].values()) or 1
+    own_names = {"independent": "Independent", "public": "Public broadcasters", "state": "State-controlled",
+                 "party": "Party or government", "official": "Official bodies", "unknown": "Unknown"}
+    who = "".join(f'<div class="row"><span>{e(own_names.get(k, k))}</span><b>{v * 100 / tot:.0f}%</b></div>'
+                  for k, v in sorted(t["who"].items(), key=lambda kv: -kv[1]))
+    ln = t["lean"] or {}
+    if sum(ln.values()):
+        who += (f'<div class="row"><span>Outlets leaning left / right</span><b>{ln.get("left", 0)} / {ln.get("right", 0)}</b></div>')
+    side = "".join([
+        _panel("Storylines in this topic", "/storylines", "Storylines", "stories in this topic and time",
+               [(l["title"], f'/storyline/{l["id"]}', f'{l["n"]} {"story" if l["n"] == 1 else "stories"}', "#575a66") for l in t["storylines"]]),
+        _panel("What happened", "/events", "Events", "pulled out of the biggest stories",
+               [(x["summary"], f'/story/{x["story_id"]}', (x.get("day") or "")[5:], "#575a66") for x in t["events"]]),
+        _panel("Companies, sectors and groups", "/entities", "All names", "named in these stories",
+               [(n["name"], f'/stories?entity={n["id"]}&days={max(days, 2)}', f'{n["n"]} articles', "#575a66") for n in t["names"]]),
+    ])
+    body = f"""<div class="deskhead"><h1>{e(t["name"])}</h1><span class="muted">stories two or more outlets carry</span>
+<span style="margin-left:auto;display:flex;gap:6px">{pick}</span></div>
+<div class="tiles">{tiles_html}</div>
+<section class="card"><h3>New stories a day, last 30 days</h3><div id="line"></div></section>
+<div class="cards3" style="grid-template-columns:2fr 1fr">
+<section class="card"><div class="head"><h3>Top stories in this topic</h3><a href="/stories?theme={key}&days={max(days, 2)}">All {t["total"]}</a></div>{rows}</section>
+<div style="display:flex;flex-direction:column;gap:14px"><section class="card"><h3>Where it is happening</h3>{places}
+<a href="/map">On the map</a></section><section class="card panel"><h3>Who is covering it</h3><p class="muted">articles by owner type</p>{who or '<p class="muted">Nothing yet.</p>'}</section></div></div>
+<div class="cards3">{side}</div>"""
+    script = ("if(DATA.days.length){chart('line',DATA.days,[{name:'New stories',values:DATA.line,color:'#9aa3e8'}]"
+              ",{bars:true,xfmt:d=>d.slice(5),note:DATA.normal!=null?'Normal day (median of the last 14): '+DATA.normal:''});}")
+    return HTMLResponse(ui.page(t["name"], f"/topic/{key}", body, data={"days": t["line_days"], "line": t["line"],
+                                                                         "normal": t["normal"]}, script=script))
+
+@app.get("/sources", response_class=HTMLResponse)
+def sources_page() -> str:
     e = html.escape
     hb, is_paused = _heartbeat(), worker.paused()
     srcs = source_rows()
@@ -258,6 +409,29 @@ def desk(lang: str = "", country: str = "", sort: str = "newest") -> str:
         f'<td class="n">{"" if r["normal_per_day"] is None else round(r["normal_per_day"])}</td></tr>' for r in srcs) \
         or '<tr><td colspan="7" class="muted">No sources yet: start the worker.</td></tr>'
 
+    runs = "".join(
+        f"<tr><td>{e(r['step'])}</td><td>{e(_ago(r['started_at']))}</td><td class=\"n\">{r['done'] or 0}</td>"
+        f"<td class=\"s-refused\">{e(r['error'] or '')}</td><td class=\"muted\">{e(r.get('note') or '')}</td></tr>" for r in _runs()) or \
+        '<tr><td colspan="5" class="muted">None yet.</td></tr>'
+    body = f"""<p><b>Worker:</b> {e("paused" if is_paused else hb.get("state") or "?")} <span class="muted">(last seen {e(_ago(hb.get("at")))})</span>
+&nbsp;<button id="toggle" data-action="{"/resume" if is_paused else "/pause"}">{"Resume" if is_paused else "Pause"}</button>{_gpu_line()}
+<span class="muted">&nbsp; Summary for worldmodel: <a href="/summary">/summary</a></span></p>
+<div class="tiles">{tiles_html}</div>
+<h2>New articles by language</h2><table>{lang_table}</table>
+<h2>Sources</h2><p class="muted">Normal a day = the median of the last 14 days. Quiet = under a quarter of normal in the last 24 hours.
+Refused = the site said no; it is left alone until you run check.bat for it.</p>
+<table><tr><th>Outlet and feed</th><th>Lang</th><th>Based</th><th>State</th><th>Last worked</th><th class="n">New, 24 h</th><th class="n">Normal a day</th></tr>{src_html}</table>
+<details><summary>Recent worker runs</summary><table><tr><th>Step</th><th>Started</th><th class="n">Done</th><th>Error</th><th>Trouble</th></tr>{runs}</table></details>"""
+    script = """document.getElementById('toggle').addEventListener('click',async ev=>{
+  await fetch(ev.target.dataset.action,{method:'POST'});location.reload();});"""
+    return ui.page("Sources and worker", "/sources", body, script=script)
+
+
+
+@app.get("/articles", response_class=HTMLResponse)
+def articles_page(lang: str = "", country: str = "", sort: str = "newest") -> str:
+    e = html.escape
+    srcs = source_rows()
     sort = sort if sort in ("newest", "score") else "newest"
     arts = article_rows(lang, country, sort=sort)
     ln = _leanings(arts)
@@ -273,30 +447,15 @@ def desk(lang: str = "", country: str = "", sort: str = "newest") -> str:
     lang_opts = "".join(f'<option value="{e(l)}"{" selected" if l == lang else ""}>{e(l)}</option>'
                         for l in sorted({r["language"] or "" for r in srcs if r["language"]}))
 
-    runs = "".join(
-        f"<tr><td>{e(r['step'])}</td><td>{e(_ago(r['started_at']))}</td><td class=\"n\">{r['done'] or 0}</td>"
-        f"<td class=\"s-refused\">{e(r['error'] or '')}</td><td class=\"muted\">{e(r.get('note') or '')}</td></tr>" for r in _runs()) or \
-        '<tr><td colspan="5" class="muted">None yet.</td></tr>'
-    body = f"""<p><b>Worker:</b> {e("paused" if is_paused else hb.get("state") or "?")} <span class="muted">(last seen {e(_ago(hb.get("at")))})</span>
-&nbsp;<button id="toggle" data-action="{"/resume" if is_paused else "/pause"}">{"Resume" if is_paused else "Pause"}</button>{_gpu_line()}
-<span class="muted">&nbsp; Summary for worldmodel: <a href="/summary">/summary</a></span></p>
-<div class="tiles">{tiles_html}</div>
-<h2>Latest articles</h2>
+    body = f"""<h1 style="font-size:22px">Latest articles</h1>
 <form class="filters" method="get"><select name="lang"><option value="">All languages</option>{lang_opts}</select>
 <input name="country" placeholder="Country code, e.g. UKR" value="{e(country)}" size="22">
 <select name="sort"><option value="newest">Newest first</option><option value="score"{" selected" if sort == "score" else ""}>Most important, last 24 h</option></select><button>Show</button>
 <a href="/search">Full search with more filters</a></form>
 <p class="muted" style="margin:2px 0">Score = importance of the story the article is in (0-100; click it for the story).
 Left/right and establishment are the article's own measure; <i>in italics</i> = its outlet's average until the article is measured. Hover for the reasons.</p>
-<table><tr><th style="width:27%">Headline (original language)</th><th style="width:24%">In English</th><th>Outlet</th><th class="n">Score</th><th>Left/right</th><th>Establishment</th><th>Lang</th><th>Countries</th><th>When</th></tr>{art_html}</table>
-<h2>New articles by language</h2><table>{lang_table}</table>
-<h2>Sources</h2><p class="muted">Normal a day = the median of the last 14 days. Quiet = under a quarter of normal in the last 24 hours.
-Refused = the site said no; it is left alone until you run check.bat for it.</p>
-<table><tr><th>Outlet and feed</th><th>Lang</th><th>Based</th><th>State</th><th>Last worked</th><th class="n">New, 24 h</th><th class="n">Normal a day</th></tr>{src_html}</table>
-<details><summary>Recent worker runs</summary><table><tr><th>Step</th><th>Started</th><th class="n">Done</th><th>Error</th><th>Trouble</th></tr>{runs}</table></details>"""
-    script = """document.getElementById('toggle').addEventListener('click',async ev=>{
-  await fetch(ev.target.dataset.action,{method:'POST'});location.reload();});"""
-    return ui.page("Desk", "/", body, script=script, sub="Collecting, measuring and grouping into stories (trial).")
+<table><tr><th style="width:27%">Headline (original language)</th><th style="width:24%">In English</th><th>Outlet</th><th class="n">Score</th><th>Left/right</th><th>Establishment</th><th>Lang</th><th>Countries</th><th>When</th></tr>{art_html}</table>"""
+    return ui.page("Latest articles", "/articles", body)
 
 
 def measure_rows() -> list[dict]:

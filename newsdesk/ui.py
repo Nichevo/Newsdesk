@@ -9,14 +9,34 @@ from __future__ import annotations
 import html
 import json
 
-PAGES = [("/", "Desk"), ("/week", "Week"), ("/forecasts", "Forecasts"), ("/stories", "Stories"), ("/events", "Events"), ("/updates", "Updates"), ("/stats", "Stats"), ("/pipeline", "Pipeline"), ("/search", "Search"), ("/compare", "Compare"), ("/leaning", "Leaning"), ("/attention", "Attention"), ("/map", "Map"), ("/history", "History")]
+# The menu: the Desk, then groups that open on hover or focus. Topic pages are added from themes.NAMES.
+GROUPS = [
+    ("News", [("/stories", "Stories"), ("/storylines", "Storylines"), ("/events", "Events and claims"),
+              ("/updates", "War updates (Telegram)"), ("/articles", "Latest articles")]),
+    ("Topics", []),
+    ("Analysis", [("/week", "Week"), ("/forecasts", "Forecasts"), ("/leaning", "Leaning"), ("/attention", "Attention"),
+                  ("/compare", "Compare terms")]),
+    ("Explore", [("/search", "Search"), ("/map", "Map"), ("/history", "History (GDELT)"), ("/entities", "Companies and sectors")]),
+    ("System", [("/sources", "Sources and worker"), ("/pipeline", "Pipeline"), ("/stats", "Stats")]),
+]
+PAGES = [("/", "Desk")] + [p for _, items in GROUPS for p in items]   # every page in the menu, flat
 
 STYLE = """
 *{box-sizing:border-box}
 body{margin:0;font:15px/1.45 system-ui,sans-serif;color:#121318;background:#fff}
 header{background:#1d2bd8;color:#fff;padding:12px 24px;display:flex;gap:28px;align-items:center;flex-wrap:wrap}
-header h1{margin:0;font-size:24px}nav a{color:#fff;opacity:.8;margin-right:18px;font-weight:600;text-decoration:none}
-nav a.on{opacity:1;border-bottom:2px solid #fff}header .sub{opacity:.85;font-size:13px}
+header h1{margin:0;font-size:24px}header h1 a{color:#fff;text-decoration:none}
+nav.menu{display:flex;gap:4px;flex-wrap:wrap;align-items:center}nav.menu>a,nav.menu .grp>button{color:#fff;opacity:.85;font:600 15px system-ui;
+background:none;border:0;padding:6px 9px;text-decoration:none;cursor:pointer;border-radius:6px}
+nav.menu>a.on,nav.menu .grp.on>button{opacity:1;box-shadow:inset 0 -2px 0 #fff;border-radius:0}nav.menu .grp{position:relative}
+nav.menu .grp>div{display:none;position:absolute;top:100%;left:0;z-index:20;background:#fff;border:1px solid #dcdee6;border-radius:8px;
+box-shadow:0 6px 20px rgba(0,0,0,.15);padding:6px;min-width:230px}
+nav.menu .grp:hover>div,nav.menu .grp:focus-within>div{display:block}
+nav.menu .grp>div a{display:block;color:#121318;padding:6px 10px;border-radius:5px;white-space:nowrap}nav.menu .grp>div a:hover,
+nav.menu .grp>div a.on{background:#eef0fb;text-decoration:none}nav.menu .grp>div .n{color:#575a66;font-size:12px;margin-left:6px}
+header form.q{margin-left:auto}header form.q input{border:0;width:210px}header .health{color:#fff;font-size:12.5px;opacity:.9}
+header .dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:5px;background:#9aa0ad}
+header .dot.ok{background:#7ee08f}header .dot.warn{background:#ffc857}header .sub{opacity:.85;font-size:13px;flex-basis:100%;margin-top:-4px}
 main{max-width:1240px;margin:0 auto;padding:12px 24px 48px}h2{margin:30px 0 4px;font-size:19px}
 h2+p.muted{margin-top:0}
 table{border-collapse:collapse;width:100%;font-size:13.5px}td,th{text-align:left;padding:5px 8px;border-bottom:1px solid #dcdee6;vertical-align:top}
@@ -69,6 +89,23 @@ mark{background:#fde7a6;padding:0 1px}.result{padding:9px 0;border-bottom:1px so
 .sc.s3{background:#7a1010}.sc.s2{background:#c4361d}.sc.s1{background:#e8730c}.sc.s0{background:#b9bcc7}
 .ln{font-size:12.5px;font-weight:600;white-space:nowrap}.ln.left{color:#1d2bd8}.ln.right{color:#c4361d}.ln.centre{color:#575a66}
 .ln.against{color:#7a3fc4}.ln.official{color:#0a6b6b}.ln.middle{color:#575a66}.ln.outlet{font-weight:400;font-style:italic;opacity:.8}
+.deskhead{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap;margin:22px 0 10px}.deskhead h1,.deskhead h2{margin:0;font-size:22px}
+.deskhead h2{font-size:19px}.deskhead>a{margin-left:auto;font-weight:600}
+.cards5,.cards4,.cards3{display:grid;gap:12px}.cards5{grid-template-columns:repeat(5,minmax(0,1fr))}
+.cards4{grid-template-columns:repeat(4,minmax(0,1fr))}.cards3{grid-template-columns:repeat(3,minmax(0,1fr));margin-top:16px;align-items:start}
+@media(max-width:1000px){.cards5,.cards4{grid-template-columns:repeat(2,minmax(0,1fr))}.cards3{grid-template-columns:1fr!important}}
+.card{background:#fff;border:1px solid #dcdee6;border-radius:10px;padding:12px 14px;color:#121318;display:flex;flex-direction:column;gap:6px}
+a.card:hover{text-decoration:none;border-color:#9aa3e8;box-shadow:0 2px 8px rgba(29,43,216,.08)}.card h3{margin:0;font-size:15.5px}
+.card .top{display:flex;justify-content:space-between;align-items:baseline;gap:8px;font-size:12.5px;color:#575a66}
+.card .top b{color:#121318;font-size:14.5px}.card .score,.srow .score{color:#1d2bd8;font-size:16px}.card .t{font-size:14.5px;line-height:1.3}
+.card.story .sides{width:100%}.card.topic .num{display:flex;align-items:flex-end;gap:8px}.card.topic .num>b{font-size:24px;line-height:1}
+.card.topic .num .spark{margin-left:auto;flex:none}.card.topic .num .lbl{white-space:nowrap;font-size:12px}.card.topic .h{font-size:12.5px;line-height:1.3}.card.topic.more{background:#eef0fb;border-style:dashed;
+align-items:center;justify-content:center;color:#1d2bd8;font-weight:600}.card .head{display:flex;justify-content:space-between;align-items:baseline}
+.card .head a{font-size:12.5px;font-weight:600}.panel p.muted{margin:0 0 2px;font-size:12px}
+.panel .row{display:flex;gap:8px;padding:5px 0;border-top:1px solid #eceef3;font-size:13px}.panel .row>:first-child{flex:1}
+.panel .row b{white-space:nowrap;font-weight:600}.card.balance{flex-direction:row;flex-wrap:wrap;gap:10px 26px;align-items:center;margin-top:16px}
+.card.balance a{margin-left:auto;font-weight:600}.srow{display:grid;grid-template-columns:40px minmax(0,1fr) 100px;gap:10px;padding:8px 0;
+border-top:1px solid #eceef3;align-items:center}.srow .sides{width:100%}.tile b{display:block}
 .sides{display:inline-flex;height:10px;width:90px;border-radius:2px;overflow:hidden;background:#eceef3;vertical-align:middle}
 .sides i{display:block;height:100%}
 .sidecols{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}.sidecols div{font-size:13.5px}
@@ -132,13 +169,55 @@ function series(days,obj){return days.map(d=>obj&&obj[d]!=null?obj[d]:0);}
 
 def page(title: str, active: str, body: str, data: dict | None = None, script: str = "", sub: str = "") -> str:
     e = html.escape
-    nav = "".join(f'<a href="{href}" class="{"on" if href == active else ""}">{e(name)}</a>' for href, name in PAGES)
+    nav = menu(active)
     safe = json.dumps(data, ensure_ascii=False).replace("</", "<\\/") if data is not None else ""
     data_js = f"const DATA={safe};" if data is not None else ""
     return f"""<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>{e(title)} - Newsdesk</title><style>{STYLE}</style></head><body>
-<header><h1>Newsdesk</h1><nav>{nav}</nav><span class="sub">{e(sub)}</span></header><main>{body}</main>
+<header><h1><a href="/">Newsdesk</a></h1>{nav}
+<form class="q" method="get" action="/search"><input name="q" placeholder="Search words, names, outlets" aria-label="Search"></form>
+{health()}{f'<span class="sub">{e(sub)}</span>' if sub else ""}</header><main>{body}</main>
 <script>{CHART_JS}{data_js}{script}</script></body></html>"""
+
+
+def topic_items() -> list[tuple[str, str]]:
+    from newsdesk import themes
+    return [(f"/topic/{k}", name) for k, name in themes.NAMES.items()]
+
+
+def menu(active: str) -> str:
+    e = html.escape
+    out = [f'<a href="/" class="{"on" if active == "/" else ""}">Desk</a>']
+    for name, items in GROUPS:
+        items = items or topic_items()
+        on = any(active == href or (href != "/" and active.startswith(href + "/")) for href, _ in items)
+        links = "".join(f'<a href="{href}" class="{"on" if href == active else ""}">{e(label)}</a>' for href, label in items)
+        out.append(f'<div class="grp{" on" if on else ""}"><button type="button" aria-haspopup="true">{e(name)} &#9662;</button>'
+                   f'<div>{links}</div></div>')
+    return '<nav class="menu">' + "".join(out) + "</nav>"
+
+
+def health() -> str:
+    """The worker's state in the header, from its heartbeat file (cheap: no database)."""
+    from newsdesk import config
+    from datetime import datetime, timezone
+    try:
+        hb = json.loads(config.path("state", "heartbeat.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        hb = {}
+    state, at = hb.get("state") or "not running", hb.get("at")
+    age = None
+    try:
+        age = (datetime.now(timezone.utc) - datetime.fromisoformat(at)).total_seconds() / 60 if at else None
+    except ValueError:
+        pass
+    if state == "paused":
+        dot, word = "warn", "Worker paused"
+    elif age is not None and age <= 15:
+        dot, word = "ok", "Worker running"
+    else:
+        dot, word = "", "Worker not running"
+    return f'<a class="health" href="/sources"><span class="dot {dot}"></span>{html.escape(word)}</a>'
 
 
 def range_picker(path: str, days: int, extra: str = "", anchor: str = "") -> str:
