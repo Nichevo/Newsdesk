@@ -26,6 +26,7 @@ class Query:
     q: str = ""
     lang: str = ""
     country: str = ""          # ISO3
+    entity: str = ""           # any entity id, e.g. company:NVDA or sector:semis (country:NZL works too)
     outlet: str = ""
     ownership: str = ""
     kind: str = ""             # "" all, feeds, telegram
@@ -127,6 +128,9 @@ def _where(qq: Query, args: list) -> list[str]:
     if qq.country:
         w.append("a.id IN (SELECT article_id FROM mentions WHERE entity_id=?)")
         args.append(f"country:{qq.country.upper()}")
+    if qq.entity:
+        w.append("a.id IN (SELECT article_id FROM mentions WHERE entity_id=?)")
+        args.append(qq.entity)
     if qq.outlet:
         w.append("s.outlet_id=?")
         args.append(qq.outlet)

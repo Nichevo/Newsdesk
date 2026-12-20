@@ -430,7 +430,24 @@ SCHEMA_V9 = """
 ALTER TABLE runs ADD COLUMN note TEXT;
 """
 
-MIGRATIONS: list[str] = [SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8, SCHEMA_V9]
+# v10: companies and sectors from other apps' name files, which stories are about them, story start, market-moving
+SCHEMA_V10 = """
+ALTER TABLE entities ADD COLUMN tickers TEXT;           -- JSON list of stock tickers (companies)
+ALTER TABLE entities ADD COLUMN source TEXT;            -- 'built in' or the in/ file it came from
+ALTER TABLE stories ADD COLUMN started_at TEXT;         -- earliest article time (published, else seen)
+ALTER TABLE stories ADD COLUMN market_moving INTEGER;   -- 1 = markets theme, or economy news about a company or sector
+CREATE TABLE story_entities (
+  story_id INTEGER NOT NULL REFERENCES stories(id),
+  entity_id TEXT NOT NULL REFERENCES entities(id),
+  articles INTEGER NOT NULL,     -- how many of its articles name it
+  PRIMARY KEY (story_id, entity_id)
+);
+CREATE INDEX story_entities_entity ON story_entities(entity_id);
+CREATE INDEX IF NOT EXISTS entities_kind ON entities(kind);
+"""
+
+MIGRATIONS: list[str] = [SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8, SCHEMA_V9,
+                         SCHEMA_V10]
 
 
 def db_path() -> Path:

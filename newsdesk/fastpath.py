@@ -3,7 +3,7 @@
 1. Tidy the text (already plain from the collector; trims and drops empty leads).
 2. Find wire copies: the same headline from another outlet within three days points at the
    first one (wire_of), so a story told by one agency is not counted as twenty voices.
-3. Tag countries named in the headline and lead (names.Finder).
+3. Tag countries, companies and sectors named in the headline and lead (names.Finder).
 
 Grouping into stories, scores and the rest come in the next build stages.
 """
@@ -15,18 +15,32 @@ from datetime import datetime, timedelta
 from newsdesk import collect, names
 
 _finder: names.Finder | None = None
+_others: names.Finder | None = None
+_stamp: tuple | None = None
 
 
 def finder(con) -> names.Finder:
-    """The name finder; entity names are written to the database once per start (and into a new database)."""
-    global _finder
-    if _finder is None:
-        ents = names.load_entities()
+    """The name finder. Entity names are written to the database at start, into a new database, and again whenever
+    a name file in in/ changes; a change to the non-country names asks for recent articles to be tagged again."""
+    global _finder, _others, _stamp
+    stamp = names.files_stamp()
+    if _finder is None or stamp != _stamp:
+        from newsdesk import entities
+        problems: list[str] = []
+        ents = names.load_entities(problems)
         names.save_entities(con, ents)
-        _finder = names.Finder(ents)
+        others = [e for e in ents if e["kind"] != "country"]
+        _finder, _others, _stamp = names.Finder(ents), names.Finder(others), stamp
+        entities.names_loaded(con, others, problems)
     elif not con.execute("SELECT 1 FROM entities LIMIT 1").fetchone():
         names.save_entities(con, names.load_entities())
     return _finder
+
+
+def others_finder(con) -> names.Finder:
+    """Only the non-country entities (companies, sectors, ...), for tagging older articles again."""
+    finder(con)
+    return _others
 
 
 def run(con, s: dict, batch: int = 3000) -> int:
