@@ -86,6 +86,7 @@ DEFAULTS: dict = {
     "report_ai": True,               # add a short write-up of the week from the local model (marked AI (local))
     "report_model": "",              # Ollama model for it; empty = the events model, else the translation model
     "report_think": False,           # thinking before writing it up: "model", True or False
+    "forecast_on": True,             # chances that storylines escalate, calm or end in 30 and 90 days (GDELT, back-tested weekly)
     "reader_think": False,           # let a thinking model think before translating reader paragraphs (slower, slightly better wording)
 }
 
