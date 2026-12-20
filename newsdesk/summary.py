@@ -78,8 +78,14 @@ def build(con: sqlite3.Connection) -> dict:
         "countries": {k: v for k, v in sorted(by_country.items()) if v},  # ISO3 -> story ids (last 3 days, by score)
         "alerts": [],          # watched storylines that jumped (to come)
         "war_updates": [],     # fast updates, matched to worldmodel's wars (to come)
-        "week": None,          # the latest weekly report's short version (to come)
+        "week": _week(con, base),  # the latest weekly report's short version (top, rising, quiet, AI write-up, link)
     }
+
+
+def _week(con, base: str) -> dict | None:
+    from newsdesk import report
+    r = con.execute("SELECT body FROM reports ORDER BY week DESC LIMIT 1").fetchone()
+    return report.short(json.loads(r[0]), base) if r else None
 
 
 def write(con: sqlite3.Connection) -> dict:

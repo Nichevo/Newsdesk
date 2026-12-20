@@ -21,7 +21,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Callable
 
-from newsdesk import attention, collect, entities, events, config, db, fastpath, fulltext, gdelt, gpu, group, measure, score, slant, pipeline, sources, summary, themes, translate, wikipedia
+from newsdesk import attention, collect, entities, events, config, db, fastpath, fulltext, gdelt, gpu, group, measure, score, slant, pipeline, report, sources, summary, themes, translate, wikipedia
 
 log = logging.getLogger("newsdesk.worker")
 
@@ -52,6 +52,8 @@ STEPS: list[Step] = [
     Step("attention", lambda con, s: attention.run(con, s), lambda s: 30),
     Step("slant", lambda con, s: slant.run(con, s), lambda s: 10, heavy=True),
     Step("events", lambda con, s: events.run(con, s), lambda s: 10, heavy=True),
+    Step("report", lambda con, s: report.run(con, s), lambda s: 60),
+    Step("report_ai", lambda con, s: report.run_ai(con, s), lambda s: 30, heavy=True),
     Step("tidy", lambda con, s: collect.clean_raw(s), lambda s: 1440, heavy=True),
     Step("optimize", lambda con, s: (con.execute("PRAGMA optimize"), 1)[1], lambda s: 360),
     Step("summary", lambda con, s: (summary.write(con), 1)[1], lambda s: s["summary_every_minutes"]),
@@ -161,7 +163,7 @@ def once(con, s: dict | None = None) -> list[dict]:
     return out
 
 
-MODEL_STEPS = {"translate", "slant", "events", "embed"}
+MODEL_STEPS = {"translate", "slant", "events", "embed", "report_ai"}
 
 
 def note_pass(held: bool, paused_gpu: bool, at: datetime | None = None) -> None:

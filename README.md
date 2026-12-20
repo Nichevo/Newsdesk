@@ -11,8 +11,8 @@ Stage 1: About 100 outlets in 16 languages (each labelled
 independent, public broadcaster, state-controlled or party/government), public Telegram
 channels for fast war updates, and Wikipedia Current events as the yardstick for what we
 miss. New articles get wire-copy and country tags within minutes. Articles in stories above
-an interest level keep their full text. The Desk shows how every source is doing. Scoring,
-the overnight path and the weekly report come next.
+an interest level keep their full text. The Desk shows how every source is doing. Each finished week
+is written up on the Week page (Monday to Monday, PC time), with a short write-up from the local model.
 
 ## On Windows
 
