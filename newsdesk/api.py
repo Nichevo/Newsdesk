@@ -453,13 +453,25 @@ Average in this view: left/right <b>{mean(lt.get("lean_mean"))}</b>, establishme
 
 
 PIPE_JS = r"""
-const D=DATA, st=D.stages||[];
+const D=DATA, st=D.stages||[], FL=D.flow||[];
 const mins=m=>m==null?'–':m<90?Math.round(m)+' min':m<2880?(m/60).toFixed(1)+' h':(m/1440).toFixed(1)+' days';
+const SCOL={'clear':'#2f7d32','catching up':'#2f7d32','falling behind':'#c4361d','stopped':'#b7791f'};
+const r0=v=>v==null?v:Math.abs(v)<10?Math.round(v*10)/10:Math.round(v);
+const stateText=f=>f.state==='catching up'?`catching up, clear in about ${mins(f.clear_hours*60)}${f.key==='slant'&&((st.find(x=>x.key==='slant')||{}).held)?' (then what translation sends on)':''}`:f.state==='falling behind'?`falling behind by ${fmt(r0(f.net_per_hour))} an hour`:f.state==='stopped'?'nothing done in the last 6 h':'keeping up';
+function pace(k){const f=FL.find(x=>x.key===k);if(!f)return '';return `<div style="margin-top:6px;color:${SCOL[f.state]};font-weight:600">${stateText(f)}</div><div class="muted">${fmt(r0(f.done_6h))} done / ${fmt(r0(f.arrive_6h))} new an hour (last 6 h)</div>`;}
 document.getElementById('flow').innerHTML=st.map((s,i)=>`<div class="stage ${s.built?'':'off'}"><span class="num">${i+1}</span><b>${s.name}</b>
 <div class="muted" style="min-height:40px">${s.what}</div><div class="big">${fmt(s.done)}</div><div class="muted">done</div>
 <div style="margin-top:6px"><b style="color:${s.waiting&&s.built&&s.oldest_wait_min>60?'#c4361d':'inherit'}">${fmt(s.waiting)}</b> <span class="muted">waiting</span></div>
 <div class="muted">${s.waiting?(s.oldest_wait_min!=null?'oldest waited '+mins(s.oldest_wait_min):'how long not measured'):'nothing waiting'}</div>${s.held?`<div class="muted">+ ${fmt(s.held)} ${s.held_why}</div>`:''}
-${s.built?'':'<div class="tag" style="margin:6px 0 0">not built yet</div>'}</div>`).join('');
+${s.built?'':'<div class="tag" style="margin:6px 0 0">not built yet</div>'}${pace(s.key)}</div>`).join('');
+const name=k=>(st.find(s=>s.key===k)||{}).name||k;
+document.getElementById('keepup').innerHTML='<table><tr><th>Stage</th><th class="n">Waiting</th><th class="n">Done an hour<br><span class="muted">6 h / 24 h</span></th><th class="n">New an hour<br><span class="muted">6 h / 24 h</span></th><th class="n">Queue change an hour</th><th>State</th></tr>'+FL.map(f=>`<tr><td>${name(f.key)}</td><td class="n">${fmt(f.waiting)}</td><td class="n">${fmt(r0(f.done_6h))} <span class="muted">/ ${fmt(r0(f.done_24h))}</span></td><td class="n">${fmt(r0(f.arrive_6h))} <span class="muted">/ ${fmt(r0(f.arrive_24h))}</span></td><td class="n" style="color:${f.net_per_hour>0?'#c4361d':'#2f7d32'}">${f.net_per_hour>0?'+':''}${fmt(r0(f.net_per_hour)||0)}</td><td style="color:${SCOL[f.state]}">${stateText(f)}</td></tr>`).join('')+'</table>';
+const ad=[...new Set(FL.flatMap(f=>Object.keys(f.by_day||{})))].sort();
+document.getElementById('agetable').innerHTML=ad.length?'<table><tr><th>Stage</th>'+ad.map(d=>`<th class="n">${d.slice(5)}</th>`).join('')+'</tr>'+FL.map(f=>{const tot=Object.values(f.by_day||{}).reduce((a,b)=>a+b,0)||1;return `<tr><td>${name(f.key)}</td>`+ad.map(d=>{const v=(f.by_day||{})[d]||0;return `<td class="n" style="background:rgba(196,54,29,${(0.6*v/tot).toFixed(2)})">${v?fmt(v):''}</td>`}).join('')+'</tr>'}).join('')+'</table>':'<p class="muted">Nothing waiting.</p>';
+const MT=D.model_time||[];const mh=[...new Set(MT.map(r=>r.t))].sort();const msteps=['slant','events','translate','embed'];
+const MN={slant:'Left-right',events:'Events and claims',translate:'Translation',embed:'Vectors'};
+chart('modeltime',mh,msteps.map(k=>({name:MN[k],values:mh.map(h=>{const r=MT.find(x=>x.t===h&&x.step===k);return r?r.minutes:0;})})),{bars:true,stacked:true,unit:' min',xfmt:h=>h.slice(8,10)+' '+h.slice(11)+'h',note:'Minutes per hour Newsdesk had the local model working, by step (UTC). 60 = busy the whole hour. Catching up on a backlog makes this high; once caught up it falls.'});
+const HW=D.heavy_waits||[];chart('heldchart',HW.map(r=>r.t),[{name:'Held: PC in use',values:HW.map(r=>r.held_pct),color:'#b7791f'},{name:'GPU paused by another program',values:HW.map(r=>r.paused_pct),color:'#6b4fa0'}],{bars:true,unit:'%',xfmt:h=>h.slice(8,10)+' '+h.slice(11)+'h',note:'Share of worker checks in each hour when a model step was due but waited. Model steps run when the PC has been idle 2 minutes, or 1-6 am.'});
 const H=D.history||{};const hours=[...new Set(Object.values(H).flat().map(r=>r.at))].sort();
 const val=(k,f)=>hours.map(h=>{const r=(H[k]||[]).find(x=>x.at===h);return r?r[f]:null;});
 chart('backlog',hours,st.map((s,i)=>({name:s.name,values:val(s.key,'waiting'),dash:s.built?'':'4 3'})),{xfmt:h=>h.slice(5,10)+' '+h.slice(11,13)+'h',note:'Saved every hour. Dashed lines are stages not built yet: the backlog they will start with.'});
@@ -484,6 +496,10 @@ def pipeline_page(days: int = 7) -> str:
 <h2>Stages of analysis now</h2><p class="muted">What each stage has done, what is waiting for it, and how long the oldest waiting item has waited (red when over an hour).
 Dashed boxes are stages still to be built; they show the backlog they will start with.</p>
 <div class="flow" id="flow"></div>
+<h2>Keeping up?</h2><p class="muted">Items done and new items arriving an hour at each stage, and how long the waiting items take to clear at the last 6 hours' pace.</p><div id="keepup"></div>
+<h2>Waiting items by the day they arrived</h2><p class="muted">Darker = more of that stage's backlog. A block stuck on an early day is old work done last, not a fault.</p><div id="agetable"></div>
+<div class="grid2"><div><h2>Model time per hour, last 3 days</h2><div id="modeltime"></div></div>
+<div><h2>Why model steps waited</h2><div id="heldchart"></div></div></div>
 <h2>Waiting at each stage over time</h2><div id="backlog"></div>
 <h2>Done at each built stage over time</h2><div id="donechart"></div>
 <h2>Fast path delay</h2><div id="lag"></div>

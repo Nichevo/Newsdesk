@@ -142,15 +142,47 @@ def once(con, s: dict | None = None) -> list[dict]:
         beat("paused")
         return []
     out = []
+    allowed, held, paused_gpu = None, False, False
     for step in STEPS:
         if not due(con, step, s):
             continue
-        if step.heavy and not heavy_allowed(s):
-            continue
+        if step.heavy:
+            if allowed is None:
+                allowed = heavy_allowed(s)
+            if not allowed:
+                held = True
+                continue
+            if step.name in MODEL_STEPS and gpu.paused():
+                paused_gpu = True
         beat(f"running {step.name}")
         out.append(run_step(con, step, s))
     beat("waiting")
+    note_pass(held, paused_gpu)
     return out
+
+
+MODEL_STEPS = {"translate", "slant", "events", "embed"}
+
+
+def note_pass(held: bool, paused_gpu: bool, at: datetime | None = None) -> None:
+    """Count, per hour, worker passes in which a heavy step was due but held back (PC in use) or found the GPU
+    paused by another program. The Pipeline page shows this as why the backlog did not move."""
+    p = config.path("state", "heavy_waits.json")
+    try:
+        d = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        d = {}
+    h = (at or datetime.now(timezone.utc)).strftime("%Y-%m-%dT%H")
+    r = d.setdefault(h, {"passes": 0, "held": 0, "paused": 0})
+    r["passes"] += 1
+    r["held"] += int(held)
+    r["paused"] += int(paused_gpu)
+    for k in sorted(d)[:-24 * 8]:  # keep 8 days
+        d.pop(k)
+    try:
+        p.write_text(json.dumps(d), encoding="utf-8")
+    except OSError:
+        pass
 
 
 def main() -> None:
