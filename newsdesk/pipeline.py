@@ -144,7 +144,91 @@ def fetch_times(con, days: int) -> list[dict]:
         "WHERE started_at>=? AND finished_at IS NOT NULL GROUP BY source_id ORDER BY avg_s DESC LIMIT 15", (since,))]
 
 
+# stage -> (worker step that does it, SQL for items arriving since :t, SQL for waiting items by day)
+FLOW = {
+    "translate": ("translate",
+                  "SELECT COUNT(*) FROM articles a WHERE a.language<>'en' AND a.wire_of IS NULL AND a.seen_at>=:t",
+                  "SELECT substr(a.seen_at,1,10) d, COUNT(*) n FROM articles a WHERE a.language<>'en' AND a.wire_of IS NULL "
+                  "AND a.seen_at>=:since AND NOT EXISTS (SELECT 1 FROM translations t WHERE t.article_id=a.id) GROUP BY d"),
+    "group": ("group",
+              "SELECT COUNT(*) FROM articles a WHERE a.wire_of IS NULL AND NOT " + TOO_OLD + " AND a.seen_at>=:t",
+              "SELECT substr(a.seen_at,1,10) d, COUNT(*) n " + GROUP_WAIT + " GROUP BY d"),
+    "extract": ("events",
+                "SELECT COUNT(*) FROM stories WHERE status<>'merged' AND outlets>=2 AND first_seen>=:t",
+                "SELECT substr(first_seen,1,10) d, COUNT(*) n FROM stories WHERE status<>'merged' AND outlets>=2 "
+                "AND events_at IS NULL GROUP BY d"),
+    "slant": ("slant",
+              "SELECT COUNT(*) FROM articles a WHERE a.wire_of IS NULL AND a.unchecked=0 AND a.seen_at>=:t",
+              SLANT_READY.format("substr(a.seen_at,1,10) d, COUNT(*) n") + " GROUP BY d"),
+    "fulltext": ("fulltext",
+                 "SELECT COUNT(*) FROM articles a WHERE a.keep_full=1 AND a.seen_at>=:t",
+                 "SELECT substr(seen_at,1,10) d, COUNT(*) n FROM articles WHERE keep_full=1 AND full_at IS NULL GROUP BY d"),
+}
+
+
+def _done_since(con, step: str, t: str) -> int:
+    return con.execute("SELECT COALESCE(SUM(done),0) FROM runs WHERE step=? AND started_at>=? AND error IS NULL",
+                       (step, t)).fetchone()[0]
+
+
+def flow(con, stages: list[dict], max_age_days: float = 14, now: datetime | None = None) -> list[dict]:
+    """Per stage with a queue: done and arriving an hour (last 6 h and last 24 h), the net change, and how long
+    the waiting items would take to clear at the last 6 hours' pace. Also what day the waiting items are from."""
+    now = now or datetime.now(timezone.utc)
+    waiting = {r["key"]: r["waiting"] for r in stages}
+    base = {"since": (now - timedelta(days=max_age_days)).isoformat(timespec="seconds"), "max_age": float(max_age_days)}
+    out = []
+    for key, (step, arrive_sql, age_sql) in FLOW.items():
+        row = {"key": key, "step": step, "waiting": waiting.get(key, 0)}
+        for hrs in (6, 24):
+            t = (now - timedelta(hours=hrs)).isoformat(timespec="seconds")
+            args = {k: v for k, v in {**base, "t": t}.items() if f":{k}" in arrive_sql}
+            row[f"done_{hrs}h"] = round(_done_since(con, step, t) / hrs, 1)
+            row[f"arrive_{hrs}h"] = round((con.execute(arrive_sql, args).fetchone()[0] or 0) / hrs, 1)
+        net = row["done_6h"] - row["arrive_6h"]
+        row["net_per_hour"] = round(-net, 1)                     # + = the queue grows
+        if not row["waiting"] or (row["waiting"] <= max(row["arrive_6h"], 1) and row["done_6h"] > 0):
+            row["state"], row["clear_hours"] = "clear", 0         # no more than an hour's worth: keeping up
+        elif row["done_6h"] == 0:
+            row["state"], row["clear_hours"] = "stopped", None
+        elif net > 0:
+            row["state"], row["clear_hours"] = "catching up", round(row["waiting"] / net, 1)
+        else:
+            row["state"], row["clear_hours"] = "falling behind", None
+        args = {k: v for k, v in base.items() if f":{k}" in age_sql}
+        row["by_day"] = {r["d"]: r["n"] for r in con.execute(age_sql, args) if r["d"]}
+        out.append(row)
+    return out
+
+
+def model_time(con, days: int) -> list[dict]:
+    """Minutes per hour each model step spent (local model on the GPU), last `days` days."""
+    since = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat(timespec="seconds")
+    return [{"t": r[0], "step": r[1], "minutes": round((r[2] or 0) / 60, 1)} for r in con.execute(
+        "SELECT substr(started_at,1,13) t, step, SUM((julianday(finished_at)-julianday(started_at))*86400) FROM runs "
+        "WHERE step IN ('translate','slant','events','embed') AND started_at>=? AND finished_at IS NOT NULL "
+        "GROUP BY t, step ORDER BY t", (since,))]
+
+
+def heavy_waits(days: int) -> list[dict]:
+    """Per hour: share of worker passes where heavy steps were held back (PC in use) or the GPU was paused."""
+    import json
+
+    from newsdesk import config
+    try:
+        d = json.loads(config.path("state", "heavy_waits.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    since = (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%dT%H")
+    return [{"t": h, "passes": r.get("passes", 0),
+             "held_pct": round(100 * r.get("held", 0) / r["passes"]) if r.get("passes") else 0,
+             "paused_pct": round(100 * r.get("paused", 0) / r["passes"]) if r.get("passes") else 0}
+            for h, r in sorted(d.items()) if h >= since]
+
+
 def all_pipeline(con, days: int) -> dict:
-    return {"stages": now_counts(con), "history": history(con, days), "steps_daily": step_times(con, days, "day"),
+    stages = now_counts(con)
+    return {"stages": stages, "flow": flow(con, stages), "model_time": model_time(con, min(days, 3)),
+            "heavy_waits": heavy_waits(min(days, 3)), "history": history(con, days), "steps_daily": step_times(con, days, "day"),
             "steps_hourly": step_times(con, min(days, 3), "hour"), "fast_lag": fast_lag(con, min(days, 7)),
             "slow_sources": fetch_times(con, days)}
