@@ -270,3 +270,30 @@ def test_limits_follow_the_model_unless_set():
     assert group.limit_for({}, "nomic-embed-text:latest", "merge") == 0.90
     assert group.limit_for({}, "something-else", "join") == 0.86
     assert group.limit_for({"group_join": 0.5}, "bge-m3:latest", "join") == 0.5
+
+
+def test_storylines_about_the_same_thing_are_joined():
+    setup_news()
+    c, _ = fake_embedder()
+    with db.opened() as con:
+        group.embed(con, S, c)
+        group.cluster(con, S)
+        sids = [r[0] for r in con.execute("SELECT id FROM stories WHERE status='open' ORDER BY id LIMIT 3")]
+        v = np.zeros(group.unpack32(con.execute("SELECT v FROM vec.svec LIMIT 1").fetchone()[0]).shape, dtype=np.float32)
+        a, b, other = v.copy(), v.copy(), v.copy()
+        a[-1], a[-2] = 1.0, 0.1
+        b[-1], b[-2] = 1.0, 0.15
+        other[-3] = 1.0
+        ids = []
+        with con:
+            for k, (vec, cs) in enumerate([(a, "UKR,RUS"), (b, "UKR"), (other, "UKR")]):
+                lid = con.execute("INSERT INTO storylines(title, countries, opened) VALUES (?,?,?)", (f"L{k}", cs, "2026-01-01")).lastrowid
+                con.execute("INSERT INTO vec.lvec(storyline_id, v, n) VALUES (?,?,?)", (lid, group.pack32(vec), 2 - (k == 1)))
+                con.execute("INSERT INTO storyline_stories(storyline_id, story_id) VALUES (?,?)", (lid, sids[k]))
+                ids.append(lid)
+            pilot = con.execute("SELECT id FROM storylines WHERE pilot=1 LIMIT 1").fetchone()[0]
+        assert group.merge_storylines(con, {"storyline_merge": 0.82}) >= 1
+        left = {r[0] for r in con.execute("SELECT id FROM storylines")}
+        assert ids[0] in left and ids[1] not in left and ids[2] in left and pilot in left
+        assert {r[0] for r in con.execute("SELECT story_id FROM storyline_stories WHERE storyline_id=?", (ids[0],))} >= {sids[0], sids[1]}
+        assert group.merge_storylines(con, {"storyline_merge": 0.82}) == 0
