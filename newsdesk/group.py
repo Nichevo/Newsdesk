@@ -682,11 +682,32 @@ def link_storylines(con, s: dict, touched: set[int]) -> int:
     return done
 
 
+def storyline_countries(con) -> int:
+    """A made storyline's countries from its member stories (in 30%+ of them, else the most common one); its
+    first story alone may have had none or a stray one. Pilots keep the countries they were given."""
+    per: dict[int, Counter] = {}
+    n: Counter = Counter()
+    for r in con.execute("SELECT ls.storyline_id l, st.countries c FROM storyline_stories ls JOIN storylines l "
+                         "ON l.id=ls.storyline_id JOIN stories st ON st.id=ls.story_id WHERE l.pilot=0 AND l.key IS NULL "
+                         "AND l.closed IS NULL"):
+        n[r["l"]] += 1
+        per.setdefault(r["l"], Counter()).update(split_list(r["c"]))
+    changed = 0
+    with con:
+        for l, cc in per.items():
+            top = [c for c, k in cc.most_common(4) if k >= 0.3 * n[l]] or [c for c, _ in cc.most_common(1)]
+            new = ",".join(sorted(top))
+            if con.execute("UPDATE storylines SET countries=? WHERE id=? AND COALESCE(countries,'')<>?", (new, l, new)).rowcount:
+                changed += 1
+    return changed
+
+
 def merge_storylines(con, s: dict) -> int:
     """Join storylines that turned out to be about the same thing (centres at least `storyline_merge` close and
     sharing a country). The bigger one keeps going; a pilot or watched storyline is always the one kept, and two of
     them are never merged. Returns how many were folded in."""
     at = float(s.get("storyline_merge", 0.82))
+    storyline_countries(con)
     rows = con.execute(
         "SELECT l.id, l.countries, l.pilot, l.watched, l.key, lv.v, lv.n FROM storylines l JOIN vec.lvec lv "
         "ON lv.storyline_id=l.id WHERE l.closed IS NULL").fetchall()
@@ -707,8 +728,11 @@ def merge_storylines(con, s: dict) -> int:
         if not (cs[a] and cs[b] and cs[a] & cs[b]):
             continue
         keep, drop = (a, b) if (fixed[a] or (not fixed[b] and n[a] >= n[b])) else (b, a)
-        if float(unit(sums[keep]) @ unit(sums[drop])) < at:
-            continue                      # the kept one has moved since: check again
+        # folding into a pilot or watched storyline needs to be closer: its centre is broad, and stories that would
+        # have followed the folded one may then fit neither
+        need = at + float(s.get("storyline_merge_fixed_extra", 0.04)) if fixed[keep] else at
+        if float(unit(sums[keep]) @ unit(sums[drop])) < need:
+            continue                      # not close enough (or the kept one has moved since)
         sums[keep] = sums[keep] + sums[drop]
         n[keep] += n[drop]
         gone.add(drop)

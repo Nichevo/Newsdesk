@@ -1261,8 +1261,12 @@ async def story_mark(sid: int, request: Request) -> RedirectResponse:
 
 
 @app.get("/api/storylines")
-def api_storylines(days: int = 30) -> dict:
-    return _ro(stories.list_storylines, max(7, min(days, 365))) or {"rows": [], "days": []}
+def api_storylines(days: int = 30, min_stories: int = 2) -> dict:
+    d = _ro(stories.list_storylines, max(7, min(days, 365))) or {"rows": [], "days": []}
+    rows = d["rows"]
+    d["hidden"] = sum(1 for r in rows if not r["pilot"] and r["stories"] < min_stories)
+    d["rows"] = [r for r in rows if r["pilot"] or r["stories"] >= min_stories]
+    return d
 
 
 STORYLINES_JS = r"""
@@ -1271,15 +1275,16 @@ document.querySelectorAll('[data-spark]').forEach(el=>{const i=+el.dataset.spark
 
 
 @app.get("/storylines", response_class=HTMLResponse)
-def storylines_page(days: int = 30) -> str:
+def storylines_page(days: int = 30, all: bool = False) -> str:
     e = html.escape
-    d = api_storylines(days)
+    d = api_storylines(days, 1 if all else 2)
     rows = "".join(
         f'<tr><td><a href="/storyline/{r["id"]}">{e(r["title"])}</a>{" <span class=tag>pilot</span>" if r["pilot"] else ""}{_tags(r["countries"])}</td>'
         f'<td data-spark="{i}"></td><td class="n">{r["stories"]}</td><td class="n">{r["articles"]:,}</td>'
         f'<td class="muted">{e(_ago(r["last_seen"])) if r["last_seen"] else ""}</td></tr>' for i, r in enumerate(d["rows"]))
     body = f"""{TRIAL}{_tabs("/storylines")}{ui.range_picker("/storylines", days)}
-<p class="muted">A storyline follows one situation over weeks or months: the five pilots, plus storylines started by stories that 4 or more outlets covered.</p>
+<p class="muted">A storyline follows one situation over weeks or months: the five pilots, plus storylines started by stories that 4 or more outlets covered.
+{f'{d["hidden"]} with only one story so far are left out (<a href="/storylines?days={days}&all=true">show them</a>).' if d.get("hidden") else ""}</p>
 <table><tr><th>Storyline</th><th>Articles a day</th><th class="n">Stories</th><th class="n">Articles</th><th>Latest</th></tr>
 {rows or '<tr><td colspan=5 class="muted">None yet.</td></tr>'}</table>"""
     return ui.page("Storylines", "/stories", body, data=d, script=STORYLINES_JS, sub="Situations followed over time (trial)")
