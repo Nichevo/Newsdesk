@@ -13,7 +13,7 @@ from __future__ import annotations
 import re
 from datetime import datetime, timedelta, timezone
 
-METHOD_VERSION = 1
+METHOD_VERSION = 2
 
 
 def _w(*words: str) -> re.Pattern:
@@ -79,6 +79,31 @@ THEMES: dict[str, tuple[str, re.Pattern]] = {
         r"belt and road", r"construction of")),
 }
 NAMES = {k: v[0] for k, v in THEMES.items()}
+
+# Sport borrows the words of war and politics ("recruitment coup", "pitch invasion", "attack", "campaign",
+# "derby clash"). In a piece that reads as sport, these themes count only when something from the real
+# world of armies, governments and police is named too.
+SPORT = _w(
+    r"rugby", r"football(?:er)?s?", r"soccer", r"cricket(?:er)?s?", r"tennis", r"golf(?:er)?s?", r"\bnrl\b", r"\bafl\b",
+    r"\bnba\b", r"\bnfl\b", r"\bmlb\b", r"\bnhl\b", r"premier league", r"champions league", r"la liga", r"serie a",
+    r"bundesliga", r"super rugby", r"all blacks", r"wallabies", r"world cup", r"olympi", r"grand prix", r"formula (?:one|1)",
+    r"\bf1\b", r"matches\b", r"match\b", r"fixtures?", r"coach(?:es|ed)?\b", r"striker", r"midfielder", r"goalkeeper",
+    r"quarterback", r"playoffs?", r"semi-?finals?", r"grand final", r"tournament", r"re-?signs?\b", r"re-?signed",
+    r"transfer (?:window|fee|target)", r"derby", r"wickets?", r"innings", r"centre-?back", r"halfback", r"five-eighth",
+    r"touchdowns?", r"premiership", r"knockout stage", r"title race", r"sports?\b", r"athletes?")
+REAL_WORLD = _w(
+    r"troops", r"soldiers?", r"army", r"armed forces", r"military", r"militar", r"government", r"police",
+    r"junta", r"minist(?:er|ry)", r"parliament", r"president", r"missiles?", r"airstrikes?", r"shelling",
+    r"rebels?", r"militants?", r"ceasefire", r"martial law")
+SPORT_SENSITIVE = {"conflict", "politics", "society"}
+
+
+def _counts(key: str, pat: re.Pattern, text: str) -> bool:
+    if not pat.search(text):
+        return False
+    if key in SPORT_SENSITIVE and SPORT.search(text) and not REAL_WORLD.search(text):
+        return False
+    return True
 # feed names (the part after the outlet id) that say what an article is about
 FEED_HINTS = {"business": ("economy", "markets"), "economy": ("economy",), "markets": ("markets",),
               "finance": ("markets",), "money": ("markets",), "security": ("cyber",), "alerts": ("cyber",),
@@ -96,7 +121,7 @@ def themes_of(texts: list[str], hints: list[tuple[str, ...]] | None = None) -> l
         hits = 0
         for k, t in enumerate(texts):
             hinted = bool(hints and k < len(hints) and key in hints[k])
-            if hinted or pat.search(t or ""):
+            if hinted or _counts(key, pat, t or ""):
                 hits += 1
         if hits >= need:
             out.append(key)
