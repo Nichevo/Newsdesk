@@ -77,10 +77,15 @@ def build(con: sqlite3.Connection) -> dict:
         "entities": {k: v for k, v in sorted(by_entity.items())},  # entity id -> story ids (last 7 days, by score)
         "countries": {k: v for k, v in sorted(by_country.items()) if v},  # ISO3 -> story ids (last 3 days, by score)
         "alerts": [],          # watched storylines that jumped (to come)
-        "war_updates": [],     # fast updates, matched to worldmodel's wars (to come)
+        "war_updates": _updates(con),  # Telegram posts of the last 24 h: countries, kind (escalation/calming/development); unchecked posts
         "forecasts": _forecasts(con, base),  # storyline id -> chances of escalating / calming / ending in 30 and 90 days
         "week": _week(con, base),  # the latest weekly report's short version (top, rising, quiet, AI write-up, link)
     }
+
+
+def _updates(con) -> list[dict]:
+    from newsdesk import updates
+    return updates.latest(con, 24, limit=100)
 
 
 def _forecasts(con, base: str) -> dict:

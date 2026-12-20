@@ -87,6 +87,9 @@ DEFAULTS: dict = {
     "report_model": "",              # Ollama model for it; empty = the events model, else the translation model
     "report_think": False,           # thinking before writing it up: "model", True or False
     "forecast_on": True,             # chances that storylines escalate, calm or end in 30 and 90 days (GDELT, back-tested weekly)
+    "snapshots_on": True,            # write each storyline's day (size, lanes, events, GDELT force share) once the day is over; kept for good
+    "trim_on": True,                 # slim articles older than trim_after_days: stories keep 50 samples (5 when small), the rest keep only headlines
+    "trim_after_days": 90,
     "reader_think": False,           # let a thinking model think before translating reader paragraphs (slower, slightly better wording)
 }
 

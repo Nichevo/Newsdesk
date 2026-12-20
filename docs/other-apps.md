@@ -67,5 +67,7 @@ score, lean, lean_from, establishment, establishment_from, story_id`.
 - `week`: the latest finished week's report, short: `week` (2026-W51), `from`, `to`, `totals`, `top` (up to 8 stories with link),
   `rising`, `quiet` (storylines), `ai` (overview + points from the local model, or null), `link` to the full report.
   The full report is `GET /api/week?week=2026-W51` (or no week for this week so far); past weeks at `GET /api/weeks`.
+- `war_updates`: Telegram posts of the last 24 hours, newest first: `at`, `channel`, `text` (English where translated), `original`,
+  `countries`, `kind` (escalation, calming, development), `url`. Unchecked posts. More at `GET /api/updates?hours=&country=`.
 - `forecasts`: storyline id -> the newest chances (`escalate_30`, `calm_30`, `end_30`, and the same for 90 days; each
   `{chance, base, cases}`), the countries, the trend/level cell, `as_of`, `method` and `link`. Back-test and record: `GET /api/forecasts`.
