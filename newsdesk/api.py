@@ -17,7 +17,7 @@ from datetime import datetime, timedelta, timezone
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
-from newsdesk import __version__, attention, config, entities, events, reader, db, gdelt, geo, gpu, measure, pipeline, report, saved, search, slant, stats, stories, summary, themes, ui, worker
+from newsdesk import __version__, attention, forecast, config, entities, events, reader, db, gdelt, geo, gpu, measure, pipeline, report, saved, search, slant, stats, stories, summary, themes, ui, worker
 
 app = FastAPI(title="Newsdesk", version=__version__)
 
@@ -1342,6 +1342,7 @@ def storyline_page(lid: int, days: int = 90) -> str:
 <p class="muted">{e(l.get("kind") or "")} {_tags(l["countries"])}</p>
 {ui.range_picker(f"/storyline/{lid}", days)}
 <div id="arts"></div><div id="outs"></div><div id="sides"></div><div id="est"></div><div id="own"></div><div id="wiki"></div><div id="tgv"></div>
+{forecast_block(lid)}
 {_timeline(_ro(events.storyline_timeline, lid, days) or [])}
 <h2>Stories</h2><table><tr><th>Story</th><th class="n">Outlets</th><th class="n">Articles</th><th>Started</th></tr>
 {rows or '<tr><td colspan=4 class="muted">No stories yet.</td></tr>'}</table>"""
@@ -1548,6 +1549,87 @@ def _week_html(b: dict, past: list[dict]) -> str:
 def week_page(week: str = "") -> str:
     b = api_week(week)
     return ui.page("Week", "/week", _week_html(b, api_weeks()), sub="The week's news, written up")
+
+
+@app.get("/api/forecasts")
+def api_forecasts(storyline: int | None = None) -> dict:
+    """The newest chances per storyline, how the method did in its back-test, and how settled forecasts did."""
+    return {"method": forecast.METHOD, "storylines": _ro(forecast.latest, storyline) or [],
+            "backtest": forecast.backtest_saved(), "record": _ro(forecast.record) or {}}
+
+
+FC_LABEL = {"escalate": "Escalates", "calm": "Calms", "end": "Ends"}
+
+
+def _fc_cells(f: dict, bt: dict | None) -> str:
+    e = html.escape
+    out = []
+    for h in forecast.HORIZONS:
+        for k in forecast.KINDS:
+            c = f["chances"].get(f"{k}_{h}")
+            if not c:
+                out.append('<td class="n muted">–</td>')
+                continue
+            skill = ((bt or {}).get("results") or {}).get(f"{k}_{h}", {}).get("skill")
+            tip = f"Base rate {round(100 * (c.get('base') or 0))}% from {c.get('cases') or 0:,} past cases like this"
+            weak = skill is not None and skill <= 0
+            out.append(f'<td class="n" title="{e(tip)}">{"<span class=muted>" if weak else ""}{round(100 * c["chance"])}%{"</span>" if weak else ""}</td>')
+    return "".join(out)
+
+
+def _fc_head() -> str:
+    return "".join(f'<th class="n">{FC_LABEL[k]} {h} d</th>' for h in forecast.HORIZONS for k in forecast.KINDS)
+
+
+def forecast_block(lid: int) -> str:
+    e = html.escape
+    d = api_forecasts(lid)
+    if not d["storylines"]:
+        return ('<h2>Chances ahead</h2><p class="muted">No forecast yet: it needs two years of GDELT days loaded and '
+                'enough events about this storyline\'s countries. See <a href="/forecasts">Forecasts</a>.</p>')
+    f = d["storylines"][0]
+    cell = f.get("cell") or {}
+    return (f'<h2>Chances ahead</h2><p class="muted">From GDELT counts for {e(", ".join(f["countries"]))} as of {e(f.get("as_of") or "")}: '
+            f'force is {e(cell.get("level", "?"))} for them and {e(cell.get("trend", "?"))}. How often each followed from the same situation since 2015. '
+            f'<a href="/forecasts">How it works and how well it did</a></p>'
+            f'<table><tr>{_fc_head()}</tr><tr>{_fc_cells(f, d["backtest"])}</tr></table>')
+
+
+@app.get("/forecasts", response_class=HTMLResponse)
+def forecasts_page() -> str:
+    e = html.escape
+    d = api_forecasts()
+    bt = d["backtest"]
+    rows = "".join(
+        f'<tr><td><a href="/storyline/{f["id"]}">{e(f["title"])}</a> {_tags(",".join(f["countries"]))}'
+        f'<div class="muted">force {e((f.get("cell") or {}).get("level", ""))}, {e((f.get("cell") or {}).get("trend", ""))} · as of {e(f.get("as_of") or "")}</div></td>'
+        f'{_fc_cells(f, bt)}</tr>' for f in d["storylines"])
+    def bt_rows():
+        if not bt:
+            return '<p class="muted">Not back-tested yet: it runs once two years of GDELT days are loaded (see History).</p>'
+        r = "".join(
+            f'<tr><td>{FC_LABEL[x["kind"]]} within {x["horizon"]} days</td><td class="n">{x["cases"]:,}</td>'
+            f'<td class="n">{x["brier"] if x["brier"] is not None else "–"}</td><td class="n">{x["brier_base"] if x["brier_base"] is not None else "–"}</td>'
+            f'<td class="n">{"–" if x["skill"] is None else f"{x["skill"]:+.0%}"}</td>'
+            f'<td class="muted">{e(", ".join(f"said {c["said"]}: {round(100 * c["happened"])}%" for c in x["calibration"] if c["cases"] >= 30))}</td></tr>'
+            for x in bt["results"].values())
+        return (f'<p class="muted">Every 4 weeks from {e(bt["from"])} to {e(bt["to"])}, for every country with enough events, the chances were worked out '
+                f'from what was known on the day and checked against what followed. Brier score: lower is better. Skill: how much better than always '
+                f'saying the plain base rate (above 0 helps). Chances whose kind has no skill are shown grey.</p>'
+                f'<table><tr><th>Question</th><th class="n">Cases</th><th class="n">Brier</th><th class="n">Base rate Brier</th><th class="n">Skill</th><th>When it said … it happened</th></tr>{r}</table>')
+    rec = "".join(f'<tr><td>{e(k)}</td><td class="n">{v["cases"]}</td><td class="n">{v["brier"]}</td><td class="n">{"–" if v["skill"] is None else f"{v["skill"]:+.0%}"}</td></tr>'
+                  for k, v in sorted(d["record"].items()))
+    body = f"""<h2>Chances ahead for each storyline</h2>
+<p class="muted">Will the fighting and force in a storyline's countries go up, down or stop? Method {e(d["method"])}, no AI: the share of
+their GDELT events that are force, now against the 90 days before (trend) and against their own past (level). The chance is how often
+each outcome followed from the same trend and level, across every country since 2015. <b>Escalates</b>: force share over the next 30 or 90 days
+at least {forecast.UP}× the last 30 days. <b>Calms</b>: at most {forecast.DOWN}×. <b>Ends</b>: violent events in the last 30 days of the horizon at most a
+third of the last 30 days (asked only where there were {forecast.MIN_VIOLENT_END}+). New chances once a week; each is checked when its time is up.
+Hover a chance for its base rate.</p>
+<table><tr><th>Storyline</th>{_fc_head()}</tr>{rows or '<tr><td colspan=7 class="muted">No forecasts yet.</td></tr>'}</table>
+<h2>How well the method did in the past</h2>{bt_rows()}
+<h2>How our own forecasts did</h2>{f'<table><tr><th>Question</th><th class="n">Settled</th><th class="n">Brier</th><th class="n">Skill</th></tr>{rec}</table>' if rec else '<p class="muted">None settled yet: the first are checked 30 days after they were made.</p>'}"""
+    return ui.page("Forecasts", "/forecasts", body, sub="Chances ahead, back-tested")
 
 
 @app.get("/api/stories/check")

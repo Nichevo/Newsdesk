@@ -446,8 +446,13 @@ CREATE INDEX story_entities_entity ON story_entities(entity_id);
 CREATE INDEX IF NOT EXISTS entities_kind ON entities(kind);
 """
 
+SCHEMA_V11 = """
+ALTER TABLE forecasts ADD COLUMN detail TEXT;           -- JSON: countries, cell, share, base rate, cases, as_of day
+CREATE INDEX IF NOT EXISTS forecasts_line ON forecasts(storyline_id, made_at);
+"""
+
 MIGRATIONS: list[str] = [SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8, SCHEMA_V9,
-                         SCHEMA_V10]
+                         SCHEMA_V10, SCHEMA_V11]
 
 
 def db_path() -> Path:
