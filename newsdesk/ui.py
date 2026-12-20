@@ -9,7 +9,7 @@ from __future__ import annotations
 import html
 import json
 
-PAGES = [("/", "Desk"), ("/week", "Week"), ("/forecasts", "Forecasts"), ("/stories", "Stories"), ("/events", "Events"), ("/stats", "Stats"), ("/pipeline", "Pipeline"), ("/search", "Search"), ("/compare", "Compare"), ("/leaning", "Leaning"), ("/attention", "Attention"), ("/map", "Map"), ("/history", "History")]
+PAGES = [("/", "Desk"), ("/week", "Week"), ("/forecasts", "Forecasts"), ("/stories", "Stories"), ("/events", "Events"), ("/updates", "Updates"), ("/stats", "Stats"), ("/pipeline", "Pipeline"), ("/search", "Search"), ("/compare", "Compare"), ("/leaning", "Leaning"), ("/attention", "Attention"), ("/map", "Map"), ("/history", "History")]
 
 STYLE = """
 *{box-sizing:border-box}
@@ -141,10 +141,11 @@ def page(title: str, active: str, body: str, data: dict | None = None, script: s
 <script>{CHART_JS}{data_js}{script}</script></body></html>"""
 
 
-def range_picker(path: str, days: int, extra: str = "") -> str:
+def range_picker(path: str, days: int, extra: str = "", anchor: str = "") -> str:
     opts = [(1, "Day"), (7, "Week"), (30, "30 days"), (90, "90 days"), (365, "Year")]
+    tail = f"#{anchor}" if anchor else ""
     return '<div class="filters" style="display:flex;gap:6px;margin:10px 0">' + "".join(
-        f'<a class="btn{" on" if d == days else ""}" href="{path}?days={d}{extra}">{label}</a>' for d, label in opts) + "</div>"
+        f'<a class="btn{" on" if d == days else ""}" href="{path}?days={d}{extra}{tail}">{label}</a>' for d, label in opts) + "</div>"
 
 
 LEAN_COLOURS = {"left": "#1d2bd8", "centre": "#9aa0ad", "right": "#c4361d", "unrated": "#e3e5ec"}

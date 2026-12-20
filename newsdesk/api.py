@@ -17,7 +17,7 @@ from datetime import datetime, timedelta, timezone
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
-from newsdesk import __version__, attention, forecast, config, entities, events, reader, db, gdelt, geo, gpu, measure, pipeline, report, saved, search, slant, stats, stories, summary, themes, ui, worker
+from newsdesk import __version__, attention, forecast, snapshots, trim, updates, config, entities, events, reader, db, gdelt, geo, gpu, measure, pipeline, report, saved, search, slant, stats, stories, summary, themes, ui, worker
 
 app = FastAPI(title="Newsdesk", version=__version__)
 
@@ -488,11 +488,25 @@ const ss=D.slow_sources||[];hbars('slowsrc',ss.map(r=>({label:r.source_id,value:
 """
 
 
+def _trim_line() -> str:
+    p = _ro(trim.plan, config.load_settings()) or {}
+    if not p:
+        return ""
+    state = "on" if p["on"] else "off (Settings: trim_on)"
+    return (f'<h2>Trimming old articles</h2><p class="muted">Trimming is {state}: after {p["after_days"]} days stories keep '
+            f'{trim.SAMPLE} sample articles ({trim.SAMPLE_SMALL} when small) and the rest keep only their headlines. '
+            f'Pilot and watched storylines and kept full texts are never trimmed. {p["slimmed"]:,} articles slimmed so far, '
+            f'{p["waiting"]:,} old enough now.</p>')
+
+
 @app.get("/pipeline", response_class=HTMLResponse)
 def pipeline_page(days: int = 7) -> str:
     days = _days(days)
     data = _ro(pipeline.all_pipeline, days) or {}
-    body = f"""{ui.range_picker("/pipeline", days)}
+    first = (_ro(lambda con: con.execute("SELECT MIN(seen_at) FROM articles").fetchone()[0]) or "")[:10]
+    since = f" Newsdesk has collected since {html.escape(first)}, so longer ranges show the same until then." if first else ""
+    body = f"""<p class="muted">The top of this page is always now and the last few hours or days. The Day / Week / 30 days buttons
+change the charts from <a href="#range">Waiting at each stage over time</a> down.</p>
 <h2>Stages of analysis now</h2><p class="muted">What each stage has done, what is waiting for it, and how long the oldest waiting item has waited (red when over an hour).
 Dashed boxes are stages still to be built; they show the backlog they will start with.</p>
 <div class="flow" id="flow"></div>
@@ -500,14 +514,16 @@ Dashed boxes are stages still to be built; they show the backlog they will start
 <h2>Waiting items by the day they arrived</h2><p class="muted">Darker = more of that stage's backlog. A block stuck on an early day is old work done last, not a fault.</p><div id="agetable"></div>
 <div class="grid2"><div><h2>Model time per hour, last 3 days</h2><div id="modeltime"></div></div>
 <div><h2>Why model steps waited</h2><div id="heldchart"></div></div></div>
-<h2>Waiting at each stage over time</h2><div id="backlog"></div>
+<h2 id="range">Waiting at each stage over time</h2>
+{ui.range_picker("/pipeline", days, anchor="range")}<p class="muted">Range for this chart and those below it.{since}</p><div id="backlog"></div>
 <h2>Done at each built stage over time</h2><div id="donechart"></div>
 <h2>Fast path delay</h2><div id="lag"></div>
 <div class="grid2"><div><h2>Items processed a day, by step</h2><div id="stepitems"></div></div>
 <div><h2>Time spent a day, by step</h2><div id="stepsecs"></div></div></div>
 <h2>Time spent per hour, last 3 days</h2><div id="stephourly"></div>
 <h2>Steps in this period</h2><div id="steptable"></div>
-<h2>Slowest sources to fetch</h2><p class="muted">Average seconds per fetch, including the polite pause.</p><div id="slowsrc"></div>"""
+<h2>Slowest sources to fetch</h2><p class="muted">Average seconds per fetch, including the polite pause.</p><div id="slowsrc"></div>
+{_trim_line()}"""
     return ui.page("Pipeline", "/pipeline", body, data=data, script=PIPE_JS,
                    sub="Stages of analysis, backlog and time taken")
 
@@ -1343,6 +1359,7 @@ def storyline_page(lid: int, days: int = 90) -> str:
 {ui.range_picker(f"/storyline/{lid}", days)}
 <div id="arts"></div><div id="outs"></div><div id="sides"></div><div id="est"></div><div id="own"></div><div id="wiki"></div><div id="tgv"></div>
 {forecast_block(lid)}
+{_days_block(lid)}
 {_timeline(_ro(events.storyline_timeline, lid, days) or [])}
 <h2>Stories</h2><table><tr><th>Story</th><th class="n">Outlets</th><th class="n">Articles</th><th>Started</th></tr>
 {rows or '<tr><td colspan=4 class="muted">No stories yet.</td></tr>'}</table>"""
@@ -1630,6 +1647,53 @@ Hover a chance for its base rate.</p>
 <h2>How well the method did in the past</h2>{bt_rows()}
 <h2>How our own forecasts did</h2>{f'<table><tr><th>Question</th><th class="n">Settled</th><th class="n">Brier</th><th class="n">Skill</th></tr>{rec}</table>' if rec else '<p class="muted">None settled yet: the first are checked 30 days after they were made.</p>'}"""
     return ui.page("Forecasts", "/forecasts", body, sub="Chances ahead, back-tested")
+
+
+@app.get("/api/updates")
+def api_updates(hours: int = 24, country: str = "", limit: int = 100) -> list[dict]:
+    """Telegram posts of the last hours, tagged by country and kind. Unchecked: never counted in stories."""
+    return _ro(updates.latest, max(1, min(hours, 24 * 14)), country[:3], max(1, min(limit, 500))) or []
+
+
+@app.get("/updates", response_class=HTMLResponse)
+def updates_page(hours: int = 24, country: str = "", kind: str = "") -> str:
+    e = html.escape
+    rows = [r for r in api_updates(hours, country, 300) if not kind or r["kind"] == kind]
+    sel = lambda v, cur: " selected" if str(v) == str(cur) else ""  # noqa: E731
+    form = f"""<form class="filters" method="get">
+<select name="hours">{"".join(f'<option value="{v}"{sel(v, hours)}>{n}</option>' for v, n in [(6, "Last 6 hours"), (24, "Last day"), (72, "Last 3 days"), (168, "Last week")])}</select>
+<select name="kind"><option value="">All kinds</option>{"".join(f'<option{sel(k, kind)}>{k}</option>' for k in ("escalation", "calming", "development"))}</select>
+<input name="country" value="{e(country)}" placeholder="Country (ISO3)" size="14"><button>Show</button> <a href="/updates">Clear</a></form>"""
+    colour = {"escalation": "#b3261e", "calming": "#1d7a35", "development": "#575a66"}
+    items = "".join(
+        f'<tr><td class="muted">{e((r["at"] or "")[:16].replace("T", " "))}</td><td>{e(r["channel"] or "")}</td>'
+        f'<td><span class="tag" style="color:{colour[r["kind"]]};border-color:{colour[r["kind"]]}">{r["kind"]}</span></td>'
+        f'<td><a href="{e(r["url"] or "")}" target="_blank" rel="noreferrer">{e(r["text"])}</a>'
+        f'{f"<div class=muted>{e(r["original"])}</div>" if r["original"] else ""}'
+        f'</td><td>{_tags(",".join(r["countries"]))}</td></tr>' for r in rows)
+    body = f"""{form}<p class="muted">Posts from the public Telegram channels Newsdesk reads, newest first, with a kind from their English words.
+These are unchecked posts, marked so wherever they show. They also go to worldmodel in the summary as war updates, with their countries.</p>
+<table><tr><th>When (UTC)</th><th>Channel</th><th>Kind</th><th>Post</th><th>Countries</th></tr>
+{items or '<tr><td colspan=5 class="muted">No posts in this time.</td></tr>'}</table>"""
+    return ui.page("Fast updates", "/updates", body, sub="Telegram posts, unchecked")
+
+
+def _days_block(lid: int) -> str:
+    e = html.escape
+    rows = _ro(snapshots.for_storyline, lid, 365) or []
+    if not rows:
+        return '<h2>Day by day</h2><p class="muted">Each day is written down once it is over (kept for good, even after old articles are slimmed).</p>'
+    turns = [r for r in rows if r["turning_point"]]
+    body = "".join(
+        f'<tr><td class="muted">{e(r["day"])}{" <span class=tag>turning point</span>" if r["turning_point"] else ""}</td>'
+        f'<td class="n">{int(r["size"] or 0)}</td><td class="n">{r["lanes"].get("outlets", 0)}</td><td class="n">{r["lanes"].get("languages", 0)}</td>'
+        f'<td class="muted">{e(" · ".join(f"{k} {v}" for k, v in sorted((r["lanes"].get("lean") or {}).items())))}</td>'
+        f'<td class="n">{r["new_events"] or ""}</td><td class="n">{"" if r["escalation"] is None else f"{100 * r["escalation"]:.0f}%"}</td>'
+        f'<td>{e(r["summary"] or "")}</td></tr>' for r in reversed(rows[-60:]))
+    return (f'<h2>Day by day</h2><p class="muted">One row per day, kept for good. Turning points: days at least {snapshots.TURN_TIMES:g} times the usual '
+            f'size of the 14 days before ({len(turns)} in this time). Force: share of GDELT events about its countries that are force.</p>'
+            f'<table><tr><th>Day</th><th class="n">Articles</th><th class="n">Outlets</th><th class="n">Languages</th><th>Outlets by lean</th>'
+            f'<th class="n">New events</th><th class="n">Force</th><th>Biggest story</th></tr>{body}</table>')
 
 
 @app.get("/api/stories/check")

@@ -451,8 +451,18 @@ ALTER TABLE forecasts ADD COLUMN detail TEXT;           -- JSON: countries, cell
 CREATE INDEX IF NOT EXISTS forecasts_line ON forecasts(storyline_id, made_at);
 """
 
+SCHEMA_V12 = """
+ALTER TABLE articles ADD COLUMN slimmed_at TEXT;        -- when trimming looked at it (old articles; see trim.py)
+CREATE INDEX IF NOT EXISTS articles_slim ON articles(slimmed_at, seen_at);
+CREATE TABLE snapshot_days (    -- days whose storyline snapshots are written
+  day TEXT PRIMARY KEY,
+  storylines INTEGER NOT NULL,
+  made_at TEXT NOT NULL
+);
+"""
+
 MIGRATIONS: list[str] = [SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8, SCHEMA_V9,
-                         SCHEMA_V10, SCHEMA_V11]
+                         SCHEMA_V10, SCHEMA_V11, SCHEMA_V12]
 
 
 def db_path() -> Path:
