@@ -10,6 +10,21 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 
+# what the slant step can take now: English (or already translated), not too old, not rated yet
+SLANT_READY = ("SELECT {} FROM articles a WHERE a.wire_of IS NULL AND a.unchecked=0 AND a.seen_at>=:since "
+               "AND (a.language='en' OR EXISTS (SELECT 1 FROM translations t WHERE t.article_id=a.id AND t.field='headline')) "
+               "AND NOT EXISTS (SELECT 1 FROM article_slants x WHERE x.article_id=a.id)")
+
+# items held back from a stage for a reason (shown under its waiting count): key -> (SQL count, why)
+HELD = {
+    "translate": ("SELECT COUNT(*) FROM articles a WHERE a.language<>'en' AND a.wire_of IS NULL AND a.seen_at<:since "
+                  "AND NOT EXISTS (SELECT 1 FROM translations t WHERE t.article_id=a.id)",
+                  "older than {days} days, not needed"),
+    "slant": ("SELECT COUNT(*) FROM articles a WHERE a.wire_of IS NULL AND a.unchecked=0 AND a.seen_at>=:since AND a.language<>'en' "
+              "AND NOT EXISTS (SELECT 1 FROM translations t WHERE t.article_id=a.id AND t.field='headline')",
+              "waiting for translation first"),
+}
+
 # key, name, what it does, built?, SQL for done, SQL for waiting, SQL for the oldest waiting time
 STAGES = [
     ("collect", "Collected", "Fetched from feeds and Telegram, raw copy kept", True,
@@ -19,9 +34,9 @@ STAGES = [
      "SELECT MIN(seen_at) FROM articles WHERE cleaned=0"),
     ("translate", "Translated", "Headline and lead put into English by the local model (idle time and overnight)", True,
      "SELECT COUNT(DISTINCT article_id) FROM translations",
-     "SELECT COUNT(*) FROM articles a WHERE a.language<>'en' AND a.wire_of IS NULL "
+     "SELECT COUNT(*) FROM articles a WHERE a.language<>'en' AND a.wire_of IS NULL AND a.seen_at>=:since "
      "AND NOT EXISTS (SELECT 1 FROM translations t WHERE t.article_id=a.id)",
-     "SELECT MIN(seen_at) FROM articles a WHERE a.language<>'en' AND a.wire_of IS NULL "
+     "SELECT MIN(seen_at) FROM articles a WHERE a.language<>'en' AND a.wire_of IS NULL AND a.seen_at>=:since "
      "AND NOT EXISTS (SELECT 1 FROM translations t WHERE t.article_id=a.id)"),
     ("group", "Grouped into stories", "Similar articles in any language joined into one story (trial; non-English after translation)", True,
      "SELECT COUNT(DISTINCT article_id) FROM story_articles",
@@ -37,8 +52,7 @@ STAGES = [
      "SELECT COUNT(*) FROM stories st WHERE st.status<>'merged' AND st.score IS NULL", None),
     ("slant", "Left-right and establishment", "Two scores per article by the local model (idle time and overnight; English text needed)", True,
      "SELECT COUNT(DISTINCT article_id) FROM article_slants",
-     "SELECT COUNT(*) FROM articles a WHERE a.wire_of IS NULL AND NOT EXISTS "
-     "(SELECT 1 FROM article_slants x WHERE x.article_id=a.id)", None),
+     SLANT_READY.format("COUNT(*)"), SLANT_READY.format("MIN(a.seen_at)")),
     ("fulltext", "Full text kept", "Whole article saved for stories above the interest level", True,
      "SELECT COUNT(*) FROM articles WHERE full_at IS NOT NULL AND full_error IS NULL",
      "SELECT COUNT(*) FROM articles WHERE keep_full=1 AND full_at IS NULL",
@@ -55,15 +69,21 @@ def _minutes_since(iso: str | None, now: datetime) -> float | None:
         return None
 
 
-def now_counts(con) -> list[dict]:
+def now_counts(con, max_age_days: float = 14) -> list[dict]:
     now = datetime.now(timezone.utc)
+    p = {"since": (now - timedelta(days=max_age_days)).isoformat(timespec="seconds")}
+    q = lambda sql: con.execute(sql, p if ":since" in sql else {}).fetchone()[0]  # noqa: E731
     out = []
     for key, name, what, built, done_sql, wait_sql, oldest_sql in STAGES:
-        done = con.execute(done_sql).fetchone()[0] or 0
-        waiting = con.execute(wait_sql).fetchone()[0] or 0 if wait_sql else 0
-        oldest = _minutes_since(con.execute(oldest_sql).fetchone()[0], now) if oldest_sql and waiting else None
-        out.append({"key": key, "name": name, "what": what, "built": built, "done": done, "waiting": waiting,
-                    "oldest_wait_min": oldest})
+        done = q(done_sql) or 0
+        waiting = q(wait_sql) or 0 if wait_sql else 0
+        oldest = _minutes_since(q(oldest_sql), now) if oldest_sql and waiting else None
+        row = {"key": key, "name": name, "what": what, "built": built, "done": done, "waiting": waiting,
+               "oldest_wait_min": oldest}
+        if key in HELD:
+            row["held"] = q(HELD[key][0]) or 0
+            row["held_why"] = HELD[key][1].format(days=int(max_age_days))
+        out.append(row)
     return out
 
 

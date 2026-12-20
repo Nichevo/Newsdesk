@@ -110,3 +110,24 @@ def test_model_list_is_asked_once_per_quarter_hour(monkeypatch):
     monkeypatch.setattr(translate.time, "monotonic", lambda: clock[0])
     translate.pick_model(c, "http://o")
     assert len(asked) == 2
+
+
+def test_oldest_get_a_share_and_too_old_are_left():
+    from datetime import datetime, timedelta, timezone
+    from newsdesk import pipeline
+    fill(80)
+    with db.opened() as con:
+        ids = [r[0] for r in con.execute("SELECT id FROM articles WHERE language<>'en' AND wire_of IS NULL ORDER BY id")]
+        now = datetime.now(timezone.utc)
+        for k, aid in enumerate(ids):              # spread over the last few days
+            con.execute("UPDATE articles SET seen_at=? WHERE id=?", ((now - timedelta(hours=3 * k)).isoformat(), aid))
+        old = ids[-1]
+        con.execute("UPDATE articles SET seen_at=? WHERE id=?", ((now - timedelta(days=20)).isoformat(), old))
+        con.commit()
+        got = [r["id"] for r in translate.waiting(con, 8)]
+        assert ids[0] in got and old not in got
+        assert ids[-2] in got                       # the oldest still wanted gets its share
+        st = {s["key"]: s for s in pipeline.now_counts(con)}
+        assert st["translate"]["waiting"] == len(ids) - 1 and st["translate"]["held"] == 1
+        assert st["slant"]["oldest_wait_min"] is not None and "translation" in st["slant"]["held_why"]
+        assert st["slant"]["held"] == len(ids) - 1

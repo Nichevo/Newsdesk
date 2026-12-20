@@ -39,7 +39,7 @@ DEFAULTS: dict = {
     "gdelt_gap_seconds": 5,          # wait between two files
     "translate_on": True,            # put headlines and leads into English with the local model (when idle / quiet hours)
     "translate_model": "",           # Ollama model to use; empty = first installed of a preferred list
-    "translate_per_run": 200,        # articles per run (newest first)
+    "translate_per_run": 400,        # articles per run (three quarters newest first, a quarter oldest waiting)
     "translate_batch": 10,           # articles per request to the model
     "translate_think": False,        # let a thinking model think first: False (fast; thinking cut off 1 in 3 replies at the token limit), True, or "model" for its own default
     "ollama_url": "http://127.0.0.1:11434",
@@ -69,7 +69,7 @@ DEFAULTS: dict = {
     "attention_social_per_run": 60,  # most links looked up per run (polite)
     "slant_on": True,                # rate articles left-right and for/against the establishment with the local model (idle / quiet hours)
     "slant_model": "",               # Ollama model; empty = the translation model, else the first of the preferred list
-    "slant_per_run": 150,            # articles per run (stories several outlets covered first, newest first)
+    "slant_per_run": 300,            # articles per run (stories several outlets covered first, newest first)
     "slant_batch": 8,                # articles per request to the model
     "slant_think": "model",          # thinking before rating: "model" (its own default), True or False
     "slant_min_articles": 10,        # rated articles an outlet needs (last 90 days) before it gets an average
