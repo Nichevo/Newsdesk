@@ -3,7 +3,7 @@ import json
 import httpx
 from fastapi.testclient import TestClient
 
-from newsdesk import db, events, group, score
+from newsdesk import db, events, group, score, summary
 from newsdesk.api import app
 from test_group import S, fake_embedder, setup_news
 
@@ -76,6 +76,9 @@ def test_reads_stories_and_shows_versions():
         assert con.execute("SELECT COUNT(*) FROM events WHERE story_id=?", (sid,)).fetchone()[0] == 1
         lid = con.execute("SELECT id FROM storylines WHERE key='ukraine'").fetchone()[0]
         assert events.storyline_timeline(con, lid, 3650)
+        st = summary.build(con)["stories"].get(str(sid))       # the summary carries where it happened, for maps
+        assert st and st["events"][0]["place"] == "Kyiv" and st["events"][0]["countries"] == ["UKR"]
+        assert st["events"][0]["what"] == "Something happened" and st["events"][0]["reports"] == 5
     web = TestClient(app)
     r = web.get(f"/story/{sid}")
     assert "What happened" in r.text and "versions differ" in r.text and "local medics" in r.text
