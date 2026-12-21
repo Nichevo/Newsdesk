@@ -61,6 +61,7 @@ def files_stamp() -> tuple:
 TICKER_RX = re.compile(rf"\$([A-Za-z0-9][A-Za-z0-9.\-]{{0,11}})|\(([A-Z0-9][A-Z0-9.\-]{{0,11}})\)"
                        rf"|{EXCHANGES}\s?:\s?([A-Z0-9][A-Z0-9.\-]{{0,11}})")
 WORD = re.compile(r"\w+")
+BREAK = re.compile(r"[,;:.!?]\s")
 
 
 RULES = ("context", "exclude", "related")
@@ -240,12 +241,16 @@ class Finder:
             for m in rx.finditer(text):
                 hit(self.lookup[l][m.lastgroup])
         if self.words:
-            toks = WORD.findall(text)
+            spans = list(WORD.finditer(text))
+            toks = [m.group() for m in spans]
             i = 0
             while i < len(toks):
                 step = 1
                 for k in range(min(self.longest, len(toks) - i), 0, -1):
                     eids = self.words.get(tuple(toks[i:i + k]))
+                    # a name of several words does not run across a comma or full stop ("NZD, AUD" is not NZD/AUD)
+                    if eids and k > 1 and BREAK.search(text, spans[i].end(), spans[i + k - 1].start()):
+                        continue
                     if eids:
                         hit(eids)
                         step = k

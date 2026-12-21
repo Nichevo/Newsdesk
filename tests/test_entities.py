@@ -136,6 +136,8 @@ def test_market_names_need_context_and_skip_excluded_words():
     assert find("New Zealand dollar slides to 57 US cents") >= {"currency:NZDUSD=X", "currency:NZDAUD=X"}
     assert "currency:NZDUSD=X" not in find("New Zealand dollar coin design unveiled")           # no market word
     assert "currency:NZDUSD=X" in find("New Zealand dollar weakens")                           # a move counts as context
+    pair = names.Finder([{"id": "currency:NZDAUD=X", "kind": "currency", "names": {"en": ["NZD/AUD"]}}])
+    assert pair.find("NZD/AUD slips", "en") and not pair.find("Yen sags; NZD, AUD slip", "en")
     assert "currency:NZDUSD=X" not in find("The kiwi dollar fell as kiwifruit exports slump")  # exclude word
     assert "commodity:GC=F" in find("Spot gold rose 1% to $2,650 an ounce")
     assert "commodity:GC=F" not in find("Bullion price no help: Olympic medal winners melt theirs down")
