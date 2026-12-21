@@ -9,7 +9,7 @@ from newsdesk.api import app
 
 FIRMS = {"entities": [
     {"id": "company:META", "kind": "company", "name": "Meta Platforms", "yahoo": "META", "tickers": ["META"],
-     "names": {"en": ["Meta Platforms", "Meta's", "Facebook", "Instagram", "WhatsApp"]}},
+     "names": {"en": ["Meta Platforms", "Meta", "Meta's", "Facebook", "Instagram", "WhatsApp"]}},
     {"id": "company:GOOGL", "kind": "company", "name": "Alphabet", "yahoo": "GOOGL", "tickers": ["GOOGL"],
      "names": {"en": ["Alphabet", "Google", "YouTube", "Waymo"]}},
     {"id": "company:AAPL", "kind": "company", "name": "Apple", "yahoo": "AAPL", "tickers": ["AAPL"], "names": {"en": ["Apple"]}},
@@ -52,6 +52,8 @@ def setup(stories: list[list[tuple]]):
                             "full_at) VALUES (?,?,?,?,?,?,?,?,?)", (aid, f"s{aid}", t, t, h, lead, body, "en", t if body else None))
                 con.execute("INSERT INTO story_articles(story_id, article_id) VALUES (?,?)", (sid, aid))
     fastpath.run(con, {})
+    while entities.retagging():          # what the entities step does before company news (which waits for it)
+        entities.retag(con)
     entities.scan_bodies(con)
     return con
 
@@ -125,15 +127,19 @@ def test_subjects_types_tones_and_api():
     web = TestClient(app)
     s = web.get("/api/entity/company:META/stories?since=30d").json()["stories"]
     assert [x["id"] for x in s] == [1] and s[0]["started_at"] and s[0]["themes"] == ["markets"]
-    assert s[0]["company_news"] == [{"entity": "company:META", "role": "subject", "type": "legal", "tone": "negative",
-                                     "confidence": s[0]["company_news"][0]["confidence"], "by": "keywords"}]
+    # keyword tones are never sent out: not_checked until the model has read the story
+    assert s[0]["company_news"] == [{"entity": "company:META", "role": "subject", "type": "legal", "tone": "not_checked",
+                                     "confidence": None, "by": "keywords"}]
+    assert web.get("/api/company-news?since=30d&tone=negative").json()["rows"] == []
+    assert len(web.get("/api/company-news?since=30d&tone=not_checked").json()["rows"]) == len(
+        web.get("/api/company-news?since=30d").json()["rows"])
     assert web.get("/api/entity/by-symbol/FRW.NZ/stories?since=30d&order=time").json()["stories"][0]["id"] == 5
     allrows = web.get("/api/company-news?since=30d").json()["rows"]
     assert {(x["story_id"], x["entity"]) for x in allrows} >= {(4, "company:FRW.NZ"), (1, "company:META")}
     assert all(x["role"] == "subject" for x in allrows)
     assert web.get("/api/company-news?type=takeover").json()["rows"][0]["story_id"] == 5
     page = web.get("/story/4").text
-    assert "Company news:" in page and "profit warning" in page
+    assert "Company news:" in page and "profit warning" in page and "tone not checked yet" in page
     listed = web.get("/api/stories?days=1&min_outlets=1").json()["rows"]
     assert any(x["company_news"] for x in listed)
 
@@ -178,3 +184,47 @@ def test_model_answer_replaces_keywords_and_history_survives():
     trim.run(con, {"trim_after_days": 90})
     assert con.execute("SELECT slimmed_at FROM articles WHERE id=1").fetchone()[0] is None
     con.close()
+
+
+def test_brand_alone_is_not_the_owner_and_one_headline_in_a_big_story_is_not_enough():
+    big = [(f"Congress overrides veto, day {k}", "", None) for k in range(20)]
+    big[7] = ("Week in Politics: Congress overrides veto; Lutnick grilled on Alphabet", "", None)
+    con = setup([
+        [("A fake Christmas bond with the president's name circulates on WhatsApp", "", None)],
+        [("30 cards with Merry Christmas images to download for free and print on WhatsApp", "", None)],
+        [("A military officer publishes insults against the opposition on WhatsApp", "", None)],
+        [("WhatsApp Christmas stickers: how to get them", "", None)],
+        [("Meta puts a brake on teens' scrolling", "", None)],
+        [("WhatsApp prepares new keyboard to find emojis", "", None)],
+        [("Instagram down for thousands of users", "", None)],
+        [("Zuckerberg shows Instagram changes", "", None)],
+        big,
+        [("Stocks jump; yen strengthens after BOJ hike", "", None), ("Asian shares gain as Apple powers tech", "", None)]
+        + [(f"Yen moves after BOJ, part {k}", "", None) for k in range(8)],
+    ])
+    company.run(con, {})
+    r = rows(con)
+    role = lambda sid, e: (r.get((sid, e)) or {}).get("role")
+    for sid in (1, 2, 3, 4):
+        assert role(sid, "company:META") in (None, "mention"), sid
+    for sid in (5, 6, 7, 8):
+        assert role(sid, "company:META") == "subject", sid
+    assert role(9, "company:GOOGL") == "mention"          # 1 headline of 20
+    assert role(10, "company:AAPL") == "mention"          # 1 headline of 10
+    con.close()
+
+
+def test_company_news_waits_while_names_are_tagged_again_and_is_served_during_a_rebuild():
+    con = setup([[("Freightways wins NZ Post contract", "", None), ("Freightways contract", "", None)]])
+    assert company.run(con, {}) == 1
+    entities.request_retag(con)
+    assert company.run(con, {}) == 0                       # names changing: today's answers stay as they are
+    while entities.retagging():
+        entities.retag(con)
+    company.unlink_all(con)                                 # stories being made again
+    con.commit()
+    con.close()
+    web = TestClient(app)
+    s = web.get("/api/entity/company:FRW.NZ/stories?since=30d").json()["stories"]
+    assert len(s) == 1 and s[0]["id"] is None and s[0]["kept_only"] and s[0]["title"] == "Freightways wins NZ Post contract"
+    assert s[0]["company_news"][0]["tone"] == "not_checked"

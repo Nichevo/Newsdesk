@@ -86,6 +86,7 @@ BUILT_IN = {
                            "emissions", "petroleum", "carbon", "pipeline", "EPA", "drilling", "chief executive", "CEO"]},
     "SAN.MC": {"context": ["bank", "banks", "banking", "Banco", "shares", "profit", "loans", "customers", "branch",
                            "branches", "mortgage", "mortgages", "asset manager", "Botín", "Botin", "lender", "financial"]},
+    "TTWO": {"names": ["GTA VI", "GTA 6", "GTA-6", "Grand Theft Auto VI", "Rockstar Games"]},
     "RTX": {"exclude": ["Nvidia", "GeForce", "graphics card", "graphics cards", "GPU", "GPUs", "gaming"]},
 }
 KEEP = ("yahoo", "country")

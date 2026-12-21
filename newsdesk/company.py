@@ -4,18 +4,23 @@ of company news, so these tags are kept for years (see KEEP_DAYS and trim.py).
 
 1. Main subject, not a passing mention. A company is a story's `subject` when, after passing mentions are taken out
    of the text (see passing()), it is named
-   - in at least one headline of the story (original or English), or
-   - 2+ times in an article's text (the kept full text, else headline and lead) in at least a quarter of the
-     story's articles.
+   - in the story's title, or
+   - in at least a quarter of the story's articles, each naming it in its headline (original or English) or 2+
+     times in its text (the kept full text, else headline and lead). One headline in a big story is not enough:
+     "Week in politics: ...; Lutnick grilled on Nvidia" inside a 108-article Epstein story is a mention.
    Otherwise, if any article names it, it is a `mention` (MarketMonitor ignores these). Passing mentions are a brand
    used as a place or channel ("posted on X", "a video on YouTube", "a WhatsApp group") and a company named only as
    an example in a list ("tech giants such as Apple, Google and Meta"). A story about the brand itself still counts
    ("WhatsApp outage hits millions", "EU fines Facebook"). Brands belong to their owner through the names file
-   (Facebook, Instagram and WhatsApp are names of company:META).
+   (Facebook, Instagram and WhatsApp are names of company:META). A brand on its own (no owner name such as Meta
+   or Zuckerberg in the article's headline or lead) needs a business word in the headline (outage, regulator,
+   fined, lawsuit, new feature, rolls out, shares ...): "a fake bond circulates on WhatsApp" is not Meta news,
+   "WhatsApp prepares new keyboard" is.
 2. Type, from the headlines that name the company (else all headlines), first match in TYPES order wins.
 3. Tone for that company: positive / negative / neutral (neither, or both), with a confidence 0-1. Keywords give a
    first answer at once; the local model reads the story when it has time and its answer replaces the keywords'
-   (by = 'keywords' or 'ollama:<model>:company-v<n>').
+   (by = 'keywords' or 'ollama:<model>:company-v<n>'). Other apps get tone 'not_checked' until the model has read
+   the story, so keyword guesses are never shown or counted there.
 
 Rows live in company_news, one per story and company, with the story's title, start time and first article, so
 they outlast trimming and a rebuild of stories (they are linked to the new story through that first article).
@@ -31,7 +36,7 @@ from datetime import datetime, timedelta, timezone
 
 log = logging.getLogger("newsdesk.company")
 
-METHOD = 1            # bump when the subject rules change: every company story is looked at again
+METHOD = 2            # bump when the subject rules change: every company story is looked at again
 PROMPT_VERSION = 1
 KEEP_DAYS = 1095      # stories with a company subject are not trimmed for this long (trim.py)
 BATCH = 400           # stories looked at per run
@@ -163,6 +168,49 @@ def passing(text: str) -> str:
     return out
 
 
+# a brand alone (WhatsApp, Instagram ...) makes its owner the subject only beside one of these in the headline
+BUSINESS = re.compile(
+    r"(?<!\w)(?:outages?|down for|went down|goes down|regulat\w*|watchdogs?|fine[sd]?|fines|penalt\w*|lawsuits?|sue[sd]?|suing|"
+    r"court|antitrust|probes?|investigat\w*|ban(?:s|ned)?|new (?:\w+ ){0,2}(?:features?|tools?|options?|functions?|"
+    r"keyboards?|buttons?|designs?|look|settings?|apps?|versions?|limits?|rules?|polic(?:y|ies)|AI|chatbots?|subscriptions?)|"
+    r"features?|rolls? out|rolling out|launch\w*|unveil\w*|introduc\w*|prepar(?:es|ing)|tests?|testing|updates?|"
+    r"shares|stock|investors?|revenue|profits?|earnings|advertis\w*|subscribers?|users|accounts? (?:ban|suspen)\w*|"
+    r"privacy|data (?:breach|leak)|breach|hack(?:s|ed)?|encryption|teens?|children|minors|age (?:checks?|verification)|"
+    r"parent company|owner|acquir\w*|EU|European Commission)(?!\w)", re.I)
+# people who stand for a company the way its name does
+OWNER_WORDS = {"company:META": ["Zuckerberg"], "company:GOOGL": ["Pichai"], "company:GOOG": ["Pichai"]}
+_SOCIAL_LOWER = {b.lower() for b in SOCIAL}
+
+
+def brands_of(con) -> dict[str, tuple[re.Pattern, re.Pattern | None]]:
+    """Per company with platform brands among its names: (brand pattern, owner pattern or None)."""
+    out: dict[str, tuple] = {}
+    for eid, name in con.execute("SELECT id, name FROM entities WHERE kind='company'"):
+        names = [r[0] for r in con.execute("SELECT DISTINCT name FROM entity_names WHERE entity_id=?", (eid,))]
+        brands = [n for n in names if n.lower() in _SOCIAL_LOWER and n.lower() != (name or "").lower()]
+        if not brands:
+            continue
+        own = [n for n in names if n.lower() not in _SOCIAL_LOWER and len(n) >= 3] + OWNER_WORDS.get(eid, [])
+        b = re.compile(r"(?<!\w)(?:" + "|".join(re.escape(x) for x in sorted(set(brands), key=len, reverse=True)) + r")(?:'s)?(?!\w)", re.I)
+        o = (re.compile(r"(?<!\w)(?:" + "|".join(re.escape(x) for x in sorted(set(own), key=len, reverse=True)) + r")(?!\w)")
+             if own else None)
+        out[eid] = (b, o)
+    return out
+
+
+def brand_only(rule: tuple | None, head: str, lead: str | None) -> bool:
+    """True when a headline names the company only through a platform brand, with no owner name in the headline or
+    lead and no business word in the headline (so it is not news about the company)."""
+    if not rule:
+        return False
+    b, o = rule
+    if not b.search(head):
+        return False
+    if o and (o.search(head) or o.search(lead or "")):
+        return False
+    return not BUSINESS.search(b.sub(" ", head))
+
+
 # --- tagging ---------------------------------------------------------------------------------------------------
 
 def _iso(dt: datetime) -> str:
@@ -170,7 +218,7 @@ def _iso(dt: datetime) -> str:
 
 
 def need(n: int) -> int:
-    """Articles that must name the company 2+ times: a quarter of the story's articles, at least 1."""
+    """Articles that must name the company (headline, or 2+ times in the text): a quarter of the story's, at least 1."""
     return max(1, -(-n // 4))
 
 
@@ -199,34 +247,49 @@ def _articles(con, sid: int) -> list[dict]:
         "FROM story_articles sa JOIN articles a ON a.id=sa.article_id WHERE sa.story_id=? ORDER BY a.seen_at, a.id", (sid,))]
 
 
-def judge(finder, arts: list[dict], candidates: set[str], n: int | None = None) -> dict[str, dict]:
+def judge(finder, arts: list[dict], candidates: set[str], n: int | None = None, title: str | None = None,
+          brands: dict | None = None) -> dict[str, dict]:
     """Per candidate company: role, why, the headlines that name it (with where in them). n = story size."""
     n = n or len(arts)
-    out: dict[str, dict] = {e: {"role": "mention", "why": "passing", "heads": [], "text": 0} for e in candidates}
+    brands = brands or {}
+    out: dict[str, dict] = {e: {"role": "mention", "why": "passing", "heads": [], "text": 0, "arts": 0, "in_title": False}
+                            for e in candidates}
     for a in arts:
         whole = f"{a['headline']}\n{a['lead'] or ''}\n{a['body'] or ''}\n{a['en_h'] or ''}\n{a['en_l'] or ''}"
-        for h, lang in ((a["headline"], a["language"]), (a["en_h"], "en")):
+        named_here: set[str] = set()
+        for h, lang, lead in ((a["headline"], a["language"], a["lead"]), (a["en_h"], "en", a["en_l"] or a["lead"])):
             if not h:
                 continue
             at: dict = {}
             # names in the headline; context and exclude words are looked for in the whole article
             got = finder.find(passing(h), lang, rules=False, at=at, short_brackets=False)
-            got = {e: n for e, n in got.items() if e in candidates and finder.rules_ok(e, f"{h}\n{whole}")}
-            for e in candidates & set(got):
+            got = {e: k for e, k in got.items() if e in candidates and finder.rules_ok(e, f"{h}\n{whole}")
+                   and not brand_only(brands.get(e), h, lead)}
+            for e in got:
+                named_here.add(e)
                 if not any(x[0] == h for x in out[e]["heads"]):
                     out[e]["heads"].append((h, at[e], lang))
+                if title and h == title:
+                    out[e]["in_title"] = True
         text = a["body"] or f"{a['headline']}\n{a['lead'] or ''}"
         got = finder.find(passing(text), a["language"], short_brackets=False)
         if a["en_h"] and not a["body"]:
             en = finder.find(passing(f"{a['en_h']}\n{a['en_l'] or ''}"), "en", short_brackets=False)
             got = {e: max(got.get(e, 0), en.get(e, 0)) for e in set(got) | set(en)}
         for e in candidates & {e for e, k in got.items() if k >= TEXT_LEAST}:
+            # a brand's own text counts only when the headline is about the company or names the owner
+            if e in brands and e not in named_here and brand_only(brands[e], a["en_h"] or a["headline"] or "",
+                                                                  f"{a['en_l'] or a['lead'] or ''}\n{a['body'] or ''}"):
+                continue
             out[e]["text"] += 1
+            named_here.add(e)
+        for e in named_here:
+            out[e]["arts"] += 1
     for e, d in out.items():
-        if d["heads"]:
+        if d["in_title"]:
             d["role"], d["why"] = "subject", "headline"
-        elif d["text"] >= need(n):
-            d["role"], d["why"] = "subject", "text"
+        elif d["arts"] >= need(n):
+            d["role"], d["why"] = "subject", ("headline" if d["heads"] else "text")
     return out
 
 
@@ -286,6 +349,7 @@ def tag(con, sids: list[int], key: str | None = None) -> int:
     finder = fastpath.others_finder(con)
     key = key or method_key(con)
     companies = {r[0]: r[1] for r in con.execute("SELECT id, name FROM entities WHERE kind='company'")}
+    brands = brands_of(con)
     stamp = _iso(datetime.now(timezone.utc))
     done = 0
     for sid in sids:
@@ -301,7 +365,7 @@ def tag(con, sids: list[int], key: str | None = None) -> int:
             cand |= {r[0] for r in con.execute(
                 f"SELECT DISTINCT entity_id FROM mentions WHERE article_id IN ({','.join('?' * len(part))})", part)
                 if r[0] in companies}
-        got = judge(finder, arts, cand, len(arts))
+        got = judge(finder, arts, cand, len(arts), st["title"], brands)
         old = {r["entity_id"]: dict(r) for r in con.execute("SELECT * FROM company_news WHERE story_id=?", (sid,))}
         lead = next((a["en_l"] or a["lead"] for a in arts if a["lead"]), None)
         all_heads = [a["en_h"] or a["headline"] for a in arts if a["headline"]]
@@ -383,6 +447,9 @@ def run(con, s: dict | None = None) -> int:
         return 0
     from newsdesk import fastpath
     fastpath.finder(con)          # names saved first, so the key below is the one tag() works with
+    from newsdesk import entities
+    if entities.retagging():      # names changed: wait until the articles are tagged again, keeping today's answers
+        return 0
     follow_merges(con)
     key = method_key(con)
     return tag(con, pending(con, key), key)
@@ -504,10 +571,20 @@ def run_model(con, s: dict, client=None) -> int:
 
 # --- reading -----------------------------------------------------------------------------------------------------
 
+NOT_CHECKED = "not_checked"
+
+
+def shown(by: str | None, tone: str | None, conf) -> tuple:
+    """(tone, confidence, by) as other apps get them: keyword guesses are 'not_checked' until the model reads the story."""
+    if (by or "").startswith("ollama:"):
+        return tone, conf, "model"
+    return NOT_CHECKED, None, "keywords"
+
+
 def for_story(con, sid: int) -> list[dict]:
     """The company_news list MarketMonitor reads on each story: subjects first."""
-    return [{"entity": r["entity_id"], "role": r["role"], "type": r["type"], "tone": r["tone"],
-             "confidence": r["confidence"], "by": "model" if (r["by"] or "").startswith("ollama:") else "keywords"}
+    return [{"entity": r["entity_id"], "role": r["role"], "type": r["type"],
+             **dict(zip(("tone", "confidence", "by"), shown(r["by"], r["tone"], r["confidence"])))}
             for r in con.execute("SELECT entity_id, role, type, tone, confidence, by FROM company_news WHERE story_id=? "
                                  "ORDER BY role='mention', entity_id", (sid,))]
 

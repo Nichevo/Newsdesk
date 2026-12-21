@@ -499,9 +499,19 @@ CREATE INDEX company_news_entity ON company_news(entity_id, started_at);
 CREATE INDEX company_news_started ON company_news(started_at);
 """
 
+# v16: more article coding read by the model in the slant call (see slant.py): good/bad news, kind of piece,
+# confirmed or claimed, sensational headline
+SCHEMA_V16 = """
+ALTER TABLE article_slants ADD COLUMN tone REAL;         -- -3 very bad news .. +3 very good news; NULL when not rated
+ALTER TABLE article_slants ADD COLUMN piece TEXT;        -- report, analysis, opinion, interview, explainer, live, press_release, other
+ALTER TABLE article_slants ADD COLUMN certainty TEXT;    -- confirmed, claimed, unverified (what the piece's main point rests on)
+ALTER TABLE article_slants ADD COLUMN sensational INTEGER;  -- 0 plain .. 3 the headline oversells the story
+"""
+
+
 MIGRATIONS: list[str] = [SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8, SCHEMA_V9,
                          SCHEMA_V10, SCHEMA_V11, SCHEMA_V12, SCHEMA_V13, SCHEMA_V14,
-                         SCHEMA_V15]
+                         SCHEMA_V15, SCHEMA_V16]
 
 
 def db_path() -> Path:

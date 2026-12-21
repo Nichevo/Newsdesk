@@ -30,7 +30,7 @@ import json
 import re
 from datetime import datetime, timedelta, timezone
 
-from newsdesk import company, config
+from newsdesk import company, config, slant
 
 RETAG_DAYS = 7
 RETAG_BATCH = 20000
@@ -317,6 +317,7 @@ def story_row(con, r, link_base: str = "") -> dict:
         "JOIN outlets o ON o.id=s.outlet_id WHERE sa.story_id=? GROUP BY o.id ORDER BY COUNT(*) DESC LIMIT 12", (d["id"],))]
     d["market_wrap"] = bool(d.get("market_wrap"))
     d["company_news"] = company.for_story(con, d["id"])
+    d["tone"] = slant.story_tone(con, d["id"])
     d["link"] = d["url"] = f"{link_base}/story/{d['id']}"
     d["summary"] = story_summary(con, d["id"])
     return d
@@ -351,13 +352,41 @@ def entity_stories(con, eid: str, since: str = "", min_outlets: int = 1, limit: 
             args.append(since_value(until))
         q += (" ORDER BY COALESCE(st.started_at, st.first_seen)" if order == "time"
               else " ORDER BY COALESCE(st.score,0) DESC, st.last_seen DESC") + " LIMIT ?"
-        return [story_row(con, r, link_base) for r in con.execute(q, (*args, limit)).fetchall()]
+        out = [story_row(con, r, link_base) for r in con.execute(q, (*args, limit)).fetchall()]
+        if len(out) < limit:
+            out += kept_rows(con, eid, args[1], until and args[-1], limit - len(out))
+            if order == "time":
+                out.sort(key=lambda d: d.get("started_at") or d.get("first_seen") or "")
+        return out
     rows = con.execute(
         f"SELECT {STORY_COLS}, x.via, x.direction FROM story_entities x JOIN stories st ON st.id=x.story_id "
         "WHERE x.entity_id=? AND st.status<>'merged' AND st.last_seen>=? AND st.outlets>=? "
         "ORDER BY x.via IS NOT NULL, COALESCE(st.score,0) DESC, st.last_seen DESC LIMIT ?",
         (eid, since_value(since), min_outlets, limit)).fetchall()
     return [story_row(con, r, link_base) for r in rows]
+
+
+def kept_rows(con, eid: str, since: str, until: str | None, limit: int) -> list[dict]:
+    """Company news whose story is not there right now: while stories are made again (group rebuild) the rows wait
+    without a story until they are linked to the new one, and a story can be gone for good. These are served from
+    what the row kept (title, start, type, tone) so other apps keep seeing them; id and link are null."""
+    q = ("SELECT entity_id, role, type, tone, confidence, by, title, started_at FROM company_news WHERE entity_id=? "
+         "AND role='subject' AND story_id IS NULL AND started_at>=?")
+    args: list = [eid, since]
+    if until:
+        q += " AND started_at<?"
+        args.append(until)
+    out = []
+    for r in con.execute(q + " ORDER BY started_at DESC LIMIT ?", (*args, limit)):
+        tone, conf, by = company.shown(r["by"], r["tone"], r["confidence"])
+        out.append({"id": None, "title": r["title"], "first_seen": r["started_at"], "started_at": r["started_at"],
+                    "last_seen": None, "articles": None, "outlets": None, "languages": None, "score": None,
+                    "leaning": None, "themes": [], "countries": [], "market_moving": False, "market_wrap": False,
+                    "via": None, "direction": None, "entities": [eid], "outlet_names": [], "summary": None,
+                    "link": None, "url": None, "kept_only": True, "tone": None,
+                    "company_news": [{"entity": eid, "role": r["role"], "type": r["type"], "tone": tone,
+                                      "confidence": conf, "by": by}]})
+    return out
 
 
 def entity_articles(con, eid: str, since: str = "", limit: int = 200, link_base: str = "") -> list[dict]:

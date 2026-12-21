@@ -18,7 +18,8 @@ def fake_model(lean=-1.5, est=2.4, bad_items=()):
         calls.append(body)
         items = json.loads(body["messages"][1]["content"])["items"]
         out = [{"i": it["i"], "lean": None if "earthquake" in it["h"].lower() else lean, "est": 9 if it["i"] in bad_items else est,
-                "why": "quotes only officials"} for it in items]
+                "tone": -2 if "earthquake" in it["h"].lower() else 0.4, "piece": "Opinion" if it["i"] == 1 else "report",
+                "certainty": "claimed", "sensational": 7, "why": "quotes only officials"} for it in items]
         # streamed like Ollama: content in pieces, one JSON object a line
         text = json.dumps({"items": out})
         lines = [json.dumps({"message": {"content": text[k:k + 40]}, "done": False}) for k in range(0, len(text), 40)]
@@ -37,7 +38,11 @@ def test_rates_articles_and_averages_outlets():
         assert "outlet" in calls[0]["messages"][1]["content"] and calls[0]["stream"] is True
         ests = {r[0] for r in con.execute("SELECT establishment FROM article_slants")}
         assert ests == {3.0, 2.4}                                                  # 9 is cut to the scale
-        assert {r[0] for r in con.execute("SELECT by FROM article_slants")} == {"ollama:qwen3.6:35b:v1"}
+        assert {r[0] for r in con.execute("SELECT by FROM article_slants")} == {"ollama:qwen3.6:35b:v2"}
+        codes = con.execute("SELECT tone, piece, certainty, sensational FROM article_slants x JOIN articles a ON a.id=x.article_id "
+                            "WHERE a.headline LIKE '%earthquake%'").fetchone()
+        assert (codes["tone"], codes["certainty"], codes["sensational"]) == (-2.0, "claimed", 3)   # 7 cut to the scale
+        assert {r[0] for r in con.execute("SELECT piece FROM article_slants")} == {"opinion", "report"}
         quake = con.execute("SELECT x.lean FROM article_slants x JOIN articles a ON a.id=x.article_id "
                             "WHERE a.headline LIKE '%earthquake%'").fetchall()
         assert quake and all(q["lean"] is None for q in quake)                      # no political angle: no lean
@@ -100,3 +105,21 @@ def test_pages():
     assert "left -1.5" in web.get(f"/story/{sid}").text
     j = web.get(f"/api/storyline/{lid}").json()
     assert sum(j["sides"]["sides"]["left"]) == 5 and 2.4 in j["sides"]["establishment"]
+
+
+def test_v1_ratings_are_not_done_again_and_codes_reach_lists():
+    setup_news()
+    c, calls = fake_model()
+    s = {"slant_on": True, "slant_per_run": 100, "slant_batch": 6, "slant_min_articles": 2}
+    with db.opened() as con:
+        aid = con.execute("SELECT id FROM articles WHERE language='en' LIMIT 1").fetchone()[0]
+        con.execute("INSERT INTO article_slants(article_id, lean, by, made_at) VALUES (?,1,'ollama:qwen3.6:35b:v1','2026-01-01')", (aid,))
+        con.commit()
+        n = slant.rate(con, s, c)
+        assert n == 17 and not con.execute("SELECT 1 FROM article_slants WHERE article_id=? AND by LIKE '%:v2'", (aid,)).fetchone()
+        other = con.execute("SELECT article_id FROM article_slants WHERE by LIKE '%:v2' LIMIT 1").fetchone()[0]
+        d = slant.leanings(con, [other])[other]
+        assert d["tone_label"] == "neutral" and d["certainty"] == "claimed" and d["sensational"] == 3
+        assert d["home"] in (True, False, None)
+        sid = con.execute("SELECT story_id FROM story_articles WHERE article_id=?", (other,)).fetchone()
+    assert "sensational headline" in TestClient(app).get("/articles").text

@@ -7,6 +7,15 @@ model with a fixed rubric and gets two numbers from -3 to +3, plus the cues it u
   political angle (a quake, a match result), so plain news does not pull outlets to 0.
 - establishment: -3 against the people in power and the official line in the outlet's own
   country .. 0 neutral .. +3 repeats the official line. Empty when no official line is in play.
+- tone: how good or bad the news itself is, -3 very bad (deaths, disaster, war widens, collapse) .. 0 neutral
+  or mixed .. +3 very good (peace deal, rescue, cure, recovery). The events, not the writing. Asked in the same
+  call, so it costs almost nothing extra; articles rated before prompt v2 keep their numbers without a tone.
+- piece: report, analysis, opinion, interview, explainer, live (blog / rolling updates), press_release, other.
+- certainty: confirmed (stated as established, or confirmed by more than the side concerned), claimed (rests on
+  what one side says: "Russia says", "police allege"), unverified (rumour, unverified video, "reports say").
+- sensational: 0 plain headline .. 3 the headline promises far more than the summary supports.
+Home or foreign news needs no model: the outlet's own country is among the countries the article names (see
+leanings()).
 
 The model's numbers are a measure with its own blind spots, so they are stored with the
 model and prompt version, and hand fixes on the Desk win: an article fix replaces the
@@ -29,9 +38,9 @@ from datetime import datetime, timedelta, timezone
 from newsdesk import config, gpu, translate
 
 log = logging.getLogger("newsdesk.slant")
-PROMPT_VERSION = 1
+PROMPT_VERSION = 2
 
-SYSTEM = """You rate news articles for political slant. For each item you get the outlet, the country it is based in, and the headline and summary in English. Give two numbers.
+SYSTEM = """You code news articles. For each item you get the outlet, the country it is based in, and the headline and summary in English. Give three numbers and three labels.
 
 lean: the political leaning of how the piece is written and framed, judged by the conventions of the outlet's own country.
  -3 far left (revolutionary, strongly anti-capitalist), -2 clearly left, -1 leans left, 0 centre, balanced or mixed,
@@ -45,11 +54,37 @@ establishment: how the piece treats the people in power and the official line in
 
 Judge the wording, the choice of facts, who is quoted and what is left out, not the topic itself. Reporting on a left-wing or right-wing party is not itself left or right. When unsure, use a number closer to 0.
 
-Reply with JSON only: {"items": [{"i": <number>, "lean": <number or null>, "est": <number or null>, "why": "<at most 12 words: the cues you used>"}]} with one entry per item."""
+tone: how good or bad the news itself is for the people, places or groups it is about (the events, not the wording).
+ -3 very bad (many deaths, disaster, war widens, collapse), -2 bad (attack, crash, big job losses, crisis deepens), -1 somewhat bad (prices up, setback, warning),
+ 0 neutral, routine or mixed, +1 somewhat good (progress, small gain), +2 good (deal reached, rescue, recovery), +3 very good (peace agreed, cure, war ends).
+ Use null only when there is nothing to judge (a list, a puzzle, a recipe).
+
+piece: what kind of piece it is: report (news report), analysis, opinion (column, editorial, commentary), interview, explainer, live (live blog or rolling updates), press_release (a company or government release run as it came), other.
+
+certainty: what the main point rests on: confirmed (stated as fact, or confirmed by more than the side concerned), claimed (what one side says or alleges and nobody else has confirmed), unverified (rumour, unverified footage, "reports say").
+
+sensational: 0 plain, 1 a bit dramatic, 2 overstated, 3 the headline promises far more than the summary supports (clickbait).
+
+Reply with JSON only: {"items": [{"i": <number>, "lean": <number or null>, "est": <number or null>, "tone": <number or null>, "piece": "<label>", "certainty": "<label>", "sensational": <0-3>, "why": "<at most 12 words: the cues you used>"}]} with one entry per item."""
+
+PIECES = ("report", "analysis", "opinion", "interview", "explainer", "live", "press_release", "other")
+CERTAINTY = ("confirmed", "claimed", "unverified")
 
 
-def by_tag(model: str) -> str:
-    return f"ollama:{model}:v{PROMPT_VERSION}"
+def _label(x, allowed: tuple) -> str | None:
+    v = str(x or "").strip().lower().replace(" ", "_").replace("-", "_")
+    return v if v in allowed else None
+
+
+def _sens(x) -> int | None:
+    try:
+        return max(0, min(3, int(round(float(x)))))
+    except (TypeError, ValueError):
+        return None
+
+
+def by_tag(model: str, version: int = PROMPT_VERSION) -> str:
+    return f"ollama:{model}:v{version}"
 
 
 def _num(x):
@@ -63,7 +98,7 @@ def _num(x):
 
 
 def ask(client, url: str, model: str, items: list[dict], think: bool | None = None) -> dict[int, tuple]:
-    """items: [{i, outlet, country, h, l}] -> {i: (lean, establishment, why)}"""
+    """items: [{i, outlet, country, h, l}] -> {i: (lean, establishment, why, tone, piece, certainty, sensational)}"""
     text = translate.chat_json(client, url, model, SYSTEM, json.dumps({"items": items}, ensure_ascii=False), think=think)
     try:
         data = json.loads(text)
@@ -77,11 +112,15 @@ def ask(client, url: str, model: str, items: list[dict], think: bool | None = No
             i = int(x.get("i"))
         except (TypeError, ValueError, AttributeError):
             continue
-        out[i] = (_num(x.get("lean")), _num(x.get("est")), str(x.get("why") or "").strip()[:200])
+        out[i] = (_num(x.get("lean")), _num(x.get("est")), str(x.get("why") or "").strip()[:200], _num(x.get("tone")),
+                  _label(x.get("piece"), PIECES), _label(x.get("certainty"), CERTAINTY), _sens(x.get("sensational")))
     return out
 
 
 def waiting(con, by: str, limit: int, days: int = 14) -> list:
+    """Articles not rated by this model yet. A rating by the same model with prompt v1 (no tone) counts as done, so
+    the new prompt does not send two weeks of articles through the model again."""
+    v1 = by.rsplit(":v", 1)[0] + ":v1"
     since = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat(timespec="seconds")
     return con.execute(
         "SELECT * FROM (SELECT a.id, a.language, a.headline, COALESCE(a.lead,'') lead, a.seen_at, o.name outlet, o.country, "
@@ -90,9 +129,9 @@ def waiting(con, by: str, limit: int, days: int = 14) -> list:
         "(SELECT MAX(st.outlets) FROM story_articles sa JOIN stories st ON st.id=sa.story_id WHERE sa.article_id=a.id) spread "
         "FROM articles a JOIN sources s ON s.id=a.source_id LEFT JOIN outlets o ON o.id=s.outlet_id "
         "WHERE a.wire_of IS NULL AND a.unchecked=0 AND a.seen_at>=? "
-        "AND NOT EXISTS (SELECT 1 FROM article_slants x WHERE x.article_id=a.id AND (x.by=? OR x.by='fix'))) q "
+        "AND NOT EXISTS (SELECT 1 FROM article_slants x WHERE x.article_id=a.id AND (x.by IN (?,?) OR x.by='fix'))) q "
         "WHERE q.language='en' OR q.en_h IS NOT NULL "
-        "ORDER BY COALESCE(q.spread,1)>=2 DESC, q.seen_at DESC LIMIT ?", (since, by, limit)).fetchall()
+        "ORDER BY COALESCE(q.spread,1)>=2 DESC, q.seen_at DESC LIMIT ?", (since, by, v1, limit)).fetchall()
 
 
 def run(con, s: dict, client=None) -> int:
@@ -137,9 +176,10 @@ def rate(con, s: dict, client=None) -> int:
             with con:
                 for n, a in enumerate(batch):
                     if n in got:
-                        lean, est, why = got[n]
-                        con.execute("INSERT OR REPLACE INTO article_slants(article_id, lean, establishment, reasons, by, made_at) "
-                                    "VALUES (?,?,?,?,?,?)", (a["id"], lean, est, why, by, stamp))
+                        lean, est, why, tone, piece, cert, sens = got[n]
+                        con.execute("INSERT OR REPLACE INTO article_slants(article_id, lean, establishment, reasons, by, made_at, "
+                                    "tone, piece, certainty, sensational) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                                    (a["id"], lean, est, why, by, stamp, tone, piece, cert, sens))
                         done += 1
     finally:
         if own:
@@ -296,10 +336,36 @@ def article_scores(con, ids: list[int]) -> dict[int, dict]:
     out = {}
     for part in [ids[i:i + 900] for i in range(0, len(ids), 900)]:
         q = ",".join("?" * len(part))
-        for r in con.execute(f"SELECT x.article_id, x.lean, x.establishment, x.reasons, x.by FROM article_slants x "
-                             f"WHERE x.article_id IN ({q}) ORDER BY (x.by='fix'), x.made_at", part):
-            out[r["article_id"]] = dict(r)       # the last one wins: fixes come last
+        for r in con.execute(f"SELECT x.article_id, x.lean, x.establishment, x.reasons, x.by, x.tone, x.piece, x.certainty, "
+                             f"x.sensational FROM article_slants x WHERE x.article_id IN ({q}) ORDER BY (x.by='fix'), x.made_at", part):
+            d = dict(r)
+            for k in CODES:                                       # a hand fix sets lean only: keep the model's codes
+                if d[k] is None and r["article_id"] in out:
+                    d[k] = out[r["article_id"]].get(k)
+            out[r["article_id"]] = d       # the last one wins: fixes come last
     return out
+
+
+CODES = ("tone", "piece", "certainty", "sensational")
+
+
+def tone_label(v) -> str | None:
+    """good / bad / neutral from a tone number (None when not rated)."""
+    if v is None:
+        return None
+    return "good" if v >= 1 else "bad" if v <= -1 else "neutral"
+
+
+def story_tone(con, sid: int) -> dict | None:
+    """Good and bad news in one story: articles rated each way and the average (None when none are rated)."""
+    vals = [r[0] for r in con.execute(
+        "SELECT (SELECT x.tone FROM article_slants x WHERE x.article_id=sa.article_id AND x.tone IS NOT NULL "
+        "ORDER BY x.made_at DESC LIMIT 1) FROM story_articles sa WHERE sa.story_id=?", (sid,)) if r[0] is not None]
+    if not vals:
+        return None
+    avg = round(statistics.fmean(vals), 2)
+    return {"good": sum(v >= 1 for v in vals), "bad": sum(v <= -1 for v in vals),
+            "neutral": sum(-1 < v < 1 for v in vals), "rated": len(vals), "average": avg, "label": tone_label(avg)}
 
 
 def storyline_sides(con, lid: int, days_list: list[str]) -> dict:
@@ -334,12 +400,19 @@ def leanings(con, ids: list[int]) -> dict[int, dict]:
                 f"SELECT a.id, o.lean, o.establishment, "
                 f"(SELECT st.score FROM story_articles sa JOIN stories st ON st.id=sa.story_id WHERE sa.article_id=a.id "
                 f" ORDER BY st.score DESC LIMIT 1) score, "
-                f"(SELECT sa.story_id FROM story_articles sa WHERE sa.article_id=a.id LIMIT 1) story_id "
+                f"(SELECT sa.story_id FROM story_articles sa WHERE sa.article_id=a.id LIMIT 1) story_id, "
+                # home news: the outlet's own country is among the countries the article names (NULL: names none)
+                f"CASE WHEN o.country IS NULL OR NOT EXISTS (SELECT 1 FROM mentions m WHERE m.article_id=a.id "
+                f" AND m.entity_id LIKE 'country:%') THEN NULL WHEN EXISTS (SELECT 1 FROM mentions m WHERE m.article_id=a.id "
+                f" AND m.entity_id='country:'||o.country) THEN 1 ELSE 0 END home "
                 f"FROM articles a JOIN sources s ON s.id=a.source_id LEFT JOIN outlets o ON o.id=s.outlet_id "
                 f"WHERE a.id IN ({q})", part):
             mine = own.get(r["id"]) or {}
             d = {"score": r["score"], "story_id": r["story_id"], "lean": None, "lean_from": None,
-                 "est": None, "est_from": None, "why": mine.get("reasons") or "", "fixed": mine.get("by") == "fix"}
+                 "est": None, "est_from": None, "why": mine.get("reasons") or "", "fixed": mine.get("by") == "fix",
+                 "tone": mine.get("tone"), "tone_label": tone_label(mine.get("tone")), "piece": mine.get("piece"),
+                 "certainty": mine.get("certainty"), "sensational": mine.get("sensational"),
+                 "home": None if r["home"] is None else bool(r["home"])}
             if mine.get("lean") is not None:
                 d["lean"], d["lean_from"] = mine["lean"], "article"
             elif r["lean"] is not None:
