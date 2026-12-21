@@ -11,7 +11,7 @@ import json
 import random
 from datetime import datetime, timedelta, timezone
 
-from newsdesk import config
+from newsdesk import company, config
 
 
 def _since(days: float) -> str:
@@ -104,6 +104,7 @@ def list_stories(con, days: float = 2, min_outlets: int = 2, country: str = "", 
     for r in rows:
         d = dict(r)
         d["sides"] = json.loads(d["sides"]) if d["sides"] else None
+        d["company_news"] = company.for_story(con, d["id"])
         out_rows.append(d)
     return {"rows": out_rows, "total": t["n"], "articles": t["a"] or 0,
             "all": allt["n"], "multi": allt["multi"] or 0, "wide": allt["wide"] or 0}
@@ -145,7 +146,7 @@ def story(con, sid: int) -> dict | None:
                        "WHERE x.story_id=? ORDER BY x.articles DESC", (sid,)).fetchall()
     std["entities"] = [dict(r) for r in ents]
     std["entity_names"] = "|".join(r["name"] for r in ents)
-    return {"story": std, "articles": [dict(a) for a in arts], "languages": by("language"),
+    return {"story": std, "articles": [dict(a) for a in arts], "company_news": company.for_story(con, sid), "languages": by("language"),
             "by_lean": by_lean, "by_est": by_est, "score": score.latest_parts(con, sid),
             "score_history": score.history(con, sid),
             "ownership": by("ownership"), "from": by("outlet_country"), "hours": sorted(hours.items()),

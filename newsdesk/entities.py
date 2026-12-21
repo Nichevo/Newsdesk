@@ -30,7 +30,7 @@ import json
 import re
 from datetime import datetime, timedelta, timezone
 
-from newsdesk import config
+from newsdesk import company, config
 
 RETAG_DAYS = 7
 RETAG_BATCH = 20000
@@ -149,7 +149,7 @@ def need(n: int) -> int:
     return 1 if n <= 2 else max(2, -(-n // 4))
 
 
-def refresh_stories(con, days: float = 3) -> int:
+def refresh_stories(con, days: float = 3, firms: bool = True) -> int:
     """story_entities, started_at and market_moving for stories seen in the last `days` days."""
     since = _iso(datetime.now(timezone.utc) - timedelta(days=days))
     stories = {r["id"]: dict(r) for r in con.execute(
@@ -195,7 +195,11 @@ def refresh_stories(con, days: float = 3) -> int:
         for sid, st in stories.items():
             con.execute("DELETE FROM story_entities WHERE story_id=?", (sid,))
             h = hits.get(sid) or {}
-            got = {e: n for e, n in h.items() if n >= need(st["articles"] or 0) and e in kinds}
+            # companies: only main subjects count (company.py decides, passing mentions left out)
+            got = {e: n for e, n in h.items() if n >= need(st["articles"] or 0) and e in kinds
+                   and (kinds[e] != "company" or not firms)}
+            if firms:
+                got.update({e: max(1, h.get(e, 0)) for e in company.subjects(con, sid) if e in kinds})
             via = {}
             for e, rel in related.items():
                 if e not in got:
@@ -248,8 +252,9 @@ def run(con, s: dict | None = None) -> int:
     fastpath.finder(con)  # reads the name files again if they changed
     done = retag(con)
     done += scan_bodies(con)
+    done += company.run(con, s)
     wide = _read("entity_stories_wide.json")
-    n = refresh_stories(con, days=(wide or {}).get("days", 3))
+    n = refresh_stories(con, days=(wide or {}).get("days", 3), firms=(s or {}).get("company_news_on", True))
     if wide:
         _state("entity_stories_wide.json").unlink(missing_ok=True)
     return done + n
@@ -311,6 +316,7 @@ def story_row(con, r, link_base: str = "") -> dict:
         "SELECT o.name FROM story_articles sa JOIN articles a ON a.id=sa.article_id JOIN sources s ON s.id=a.source_id "
         "JOIN outlets o ON o.id=s.outlet_id WHERE sa.story_id=? GROUP BY o.id ORDER BY COUNT(*) DESC LIMIT 12", (d["id"],))]
     d["market_wrap"] = bool(d.get("market_wrap"))
+    d["company_news"] = company.for_story(con, d["id"])
     d["link"] = d["url"] = f"{link_base}/story/{d['id']}"
     d["summary"] = story_summary(con, d["id"])
     return d
@@ -330,7 +336,22 @@ def story_summary(con, sid: int) -> str | None:
 
 
 def entity_stories(con, eid: str, since: str = "", min_outlets: int = 1, limit: int = 100,
-                   link_base: str = "") -> list[dict]:
+                   link_base: str = "", until: str = "", order: str = "") -> list[dict]:
+    """Stories about one entity. For a company these are the stories where it is a main subject (company_news),
+    kept for years: since/until pick the time (by when the story started); order 'time' = oldest first."""
+    kind = con.execute("SELECT kind FROM entities WHERE id=?", (eid,)).fetchone()
+    if (kind and kind[0] == "company") or (not kind and eid.startswith("company:")):
+        q = (f"SELECT {STORY_COLS}, NULL via, x.direction FROM company_news cn JOIN stories st ON st.id=cn.story_id "
+             "LEFT JOIN story_entities x ON x.story_id=st.id AND x.entity_id=cn.entity_id "
+             "WHERE cn.entity_id=? AND cn.role='subject' AND st.status<>'merged' AND COALESCE(st.started_at, st.first_seen)>=? "
+             "AND st.outlets>=?")
+        args: list = [eid, since_value(since), min_outlets]
+        if until:
+            q += " AND COALESCE(st.started_at, st.first_seen)<?"
+            args.append(since_value(until))
+        q += (" ORDER BY COALESCE(st.started_at, st.first_seen)" if order == "time"
+              else " ORDER BY COALESCE(st.score,0) DESC, st.last_seen DESC") + " LIMIT ?"
+        return [story_row(con, r, link_base) for r in con.execute(q, (*args, limit)).fetchall()]
     rows = con.execute(
         f"SELECT {STORY_COLS}, x.via, x.direction FROM story_entities x JOIN stories st ON st.id=x.story_id "
         "WHERE x.entity_id=? AND st.status<>'merged' AND st.last_seen>=? AND st.outlets>=? "

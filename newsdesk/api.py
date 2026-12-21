@@ -1243,6 +1243,20 @@ def _moving(r: dict) -> str:
         if r.get("market_moving") else ""
 
 
+def _company_news(rows: list | None) -> str:
+    """Company news tags on a story page (what MarketMonitor reads); passing mentions in grey."""
+    if not rows:
+        return ""
+    e = html.escape
+    tone = {"positive": "#1a7f37", "negative": "#b42318", "neutral": "#575a66"}
+    parts = [f'<span class="tag" style="color:{tone.get(r["tone"], "#575a66")}" title="{e(r["by"])}">{e(r["entity"].split(":", 1)[1])}: '
+             f'{e((r["type"] or "").replace("_", " "))}, {e(r["tone"] or "")} {r["confidence"] or 0:.1f}</span>'
+             for r in rows if r["role"] == "subject"]
+    passing = [e(r["entity"].split(":", 1)[1]) for r in rows if r["role"] == "mention"]
+    return (f'<p class="muted">Company news: {" ".join(parts) or "none"}'
+            f'{" &middot; passing mention of " + ", ".join(passing) if passing else ""}</p>')
+
+
 def _ents(names: str | None) -> str:
     return "".join(f'<span class="tag ent">{html.escape(n)}</span>' for n in (names or "").split("|")[:6] if n)
 
@@ -1325,7 +1339,7 @@ def api_entities(kind: str = "", days: float = 7) -> dict:
 
 @app.get("/api/entity/by-symbol/{symbol}/stories")
 def api_symbol_stories(request: Request, symbol: str, since: str = "", min_outlets: int = 1,
-                       limit: int = Query(100, ge=1, le=500)) -> dict:
+                       limit: int = Query(100, ge=1, le=2000), until: str = "", order: str = "") -> dict:
     """Stories for a Yahoo symbol (^NZ50, NZDUSD=X, GC=F, NVDA), whatever kind of entity it is."""
     if not db.db_path().exists():
         raise HTTPException(503, "No database yet")
@@ -1333,7 +1347,7 @@ def api_symbol_stories(request: Request, symbol: str, since: str = "", min_outle
         eid = entities.by_symbol(con, symbol)
     if not eid:
         raise HTTPException(404, f"No entity for {symbol}. Add it to a names file in var\\in (read again within 15 minutes).")
-    return api_entity_stories(request, eid, since, min_outlets, limit)
+    return api_entity_stories(request, eid, since, min_outlets, limit, until, order)
 
 
 @app.get("/api/entity/{eid}")
@@ -1346,14 +1360,39 @@ def api_entity(eid: str) -> dict:
 
 @app.get("/api/entity/{eid}/stories")
 def api_entity_stories(request: Request, eid: str, since: str = "", min_outlets: int = 1,
-                       limit: int = Query(100, ge=1, le=500)) -> dict:
-    """Stories about one entity, most important first. since = ISO date/time, or 24h / 7d (default 7 days)."""
+                       limit: int = Query(100, ge=1, le=2000), until: str = "", order: str = "") -> dict:
+    """Stories about one entity, most important first (order=time: oldest first). since / until = ISO date/time, or
+    24h / 7d / 1095d (default since 7 days ago). Each story carries company_news (see company.py)."""
     if not db.db_path().exists():
         raise HTTPException(503, "No database yet")
     with db.opened(readonly=True) as con:
         ent = _entity_or_404(con, eid)
-        rows = entities.entity_stories(con, eid, since, max(1, min_outlets), limit, _base(request))
+        rows = entities.entity_stories(con, eid, since, max(1, min_outlets), limit, _base(request), until,
+                                       "time" if order == "time" else "")
     return {"entity": ent, "since": entities.since_value(since), "stories": rows}
+
+
+@app.get("/api/company-news")
+def api_company_news(since: str = "1095d", until: str = "", entity: str = "", type: str = "", tone: str = "",
+                     role: str = "subject", limit: int = Query(5000, ge=1, le=50000)) -> dict:
+    """Every tagged company story, oldest first, for all companies at once (MarketMonitor's past cases per type).
+    Rows outlive trimming; story_id may point at a story that was made again (follow it with /api/story/{id})."""
+    if not db.db_path().exists():
+        raise HTTPException(503, "No database yet")
+    where, args = ["started_at>=?"], [entities.since_value(since, 1095)]
+    if until:
+        where.append("started_at<?")
+        args.append(entities.since_value(until))
+    for col, v in (("entity_id", entity), ("type", type), ("tone", tone), ("role", role if role != "all" else "")):
+        if v:
+            where.append(f"{col}=?")
+            args.append(v[:80])
+    with db.opened(readonly=True) as con:
+        rows = [dict(r) for r in con.execute(
+            "SELECT story_id, entity_id entity, role, type, tone, confidence, CASE WHEN by LIKE 'ollama:%' THEN 'model' "
+            "ELSE 'keywords' END by, title, started_at, why FROM company_news WHERE " + " AND ".join(where) +
+            " ORDER BY started_at, id LIMIT ?", (*args, limit))]
+    return {"since": args[0], "rows": rows}
 
 
 @app.get("/api/entity/{eid}/articles")
@@ -1432,6 +1471,7 @@ def story_page(sid: int) -> HTMLResponse:
     body = f"""{TRIAL}{_tabs("")}<h2>{e(st["title"])}</h2>
 <p class="muted">{st["articles"]} articles from {st["outlets"]} outlets in {st["languages"]} languages &middot; {e(st["status"])}
 &middot; started {e(_ago(st.get("started_at") or st["first_seen"]))}, first seen {e(_ago(st["first_seen"]))}, latest {e(_ago(st["last_seen"]))}{line} {_tags(st["countries"])}{_themes(st.get("themes"))}{_ents(st.get("entity_names"))}{_moving(st)}</p>
+{_company_news(d.get("company_news"))}
 <form method="post" action="/story/{sid}/mark" class="filters">Is this one event? {marks}</form>
 {_score_box(d)}{_events_box(_ro(events.for_story, sid) or {})}{_carriers_box(d)}
 <div id="hours"></div>

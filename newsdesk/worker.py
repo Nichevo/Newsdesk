@@ -21,7 +21,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Callable
 
-from newsdesk import attention, collect, entities, events, config, figures, forecast, db, fastpath, fulltext, gdelt, gpu, group, measure, score, slant, pipeline, report, snapshots, sources, summary, themes, translate, trim, wikipedia
+from newsdesk import attention, collect, company, entities, events, config, figures, forecast, db, fastpath, fulltext, gdelt, gpu, group, measure, score, slant, pipeline, report, snapshots, sources, summary, themes, translate, trim, wikipedia
 
 log = logging.getLogger("newsdesk.worker")
 
@@ -52,6 +52,7 @@ STEPS: list[Step] = [
     Step("attention", lambda con, s: attention.run(con, s), lambda s: 30),
     Step("slant", lambda con, s: slant.run(con, s), lambda s: 10, heavy=True),
     Step("events", lambda con, s: events.run(con, s), lambda s: 10, heavy=True),
+    Step("company", lambda con, s: company.run_model(con, s), lambda s: 10, heavy=True),
     Step("report", lambda con, s: report.run(con, s), lambda s: 60),
     Step("forecast", lambda con, s: forecast.run(con, s), lambda s: 360),
     Step("figures", lambda con, s: figures.run(con, s), lambda s: 720),
@@ -167,7 +168,7 @@ def once(con, s: dict | None = None) -> list[dict]:
     return out
 
 
-MODEL_STEPS = {"translate", "slant", "events", "embed", "report_ai"}
+MODEL_STEPS = {"translate", "slant", "events", "embed", "report_ai", "company"}
 
 
 def note_pass(held: bool, paused_gpu: bool, at: datetime | None = None) -> None:

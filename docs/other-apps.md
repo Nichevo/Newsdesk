@@ -49,7 +49,7 @@ others still load; problems are listed on the Companies, sectors and markets pag
   in `/api/entity/{id}/articles` (else `"headline"`), and it counts toward a story only when the text
   names the entity twice or more.
 - Stories: a story is about an entity when 2+ of its articles name it, or a quarter of them
-  (1 is enough in a story of 1-2 articles).
+  (1 is enough in a story of 1-2 articles). Companies have their own, stricter rule (section 2a).
 - Each story has `started_at` (its earliest article's publish time, else first seen) to line up
   with price moves, and `market_moving`: the markets theme, or economy news that names a company or
   sector or market topic. Market-moving is a tag only; it is not part of the score.
@@ -57,14 +57,50 @@ others still load; problems are listed on the Companies, sectors and markets pag
 - Per story and entity: `via` (the related id it came through, else null) and `direction` (`up` /
   `down` when the headlines that name the entity agree, else null; a hint).
 
+## 2a. Company news (for MarketMonitor's "What happened next")
+
+Every story that names a company gets one `company_news` entry per company (code: `newsdesk/company.py`):
+
+- `role`: `subject` when, after passing mentions are taken out, the company or one of its brands is named in
+  at least one headline of the story (original or English), or 2+ times in an article's text in at least a
+  quarter of its articles; otherwise `mention` (passing; ignore these). Passing mentions: a brand used as a
+  place or channel ("posted on X", "circulating on WhatsApp", "a Facebook post", "a video on YouTube", also
+  "por WhatsApp", "en Facebook" ...), several of one owner's brands in a row (counted once), and a company named
+  only as an example in a list ("tech giants such as Apple, Google and Meta"). A story about the brand itself
+  counts ("WhatsApp outage hits millions", "EU fines Facebook"). Brands belong to their owner through the names
+  file (Facebook, Instagram, WhatsApp listed under company:META). Only company subjects appear in a company's
+  `/api/entity/{id}/stories` and in `entities` on a story.
+- `type`: one of `takeover, profit_warning, raised_forecast, analyst_upgrade, analyst_downgrade, leadership,
+  buyback, dividend, legal, job_cuts, contract, product, results, other`, from the headlines (first match wins).
+  An upgrade or downgrade counts as an analyst's only beside an analyst or rating word.
+- `tone`: `positive`, `negative` or `neutral` (neither, or both) for that company, with `confidence` 0-1 and
+  `by` (`keywords` or `model`). Keywords give an answer at once; the local model reads the story in idle time
+  (step `company`, settings `company_model_on`, `company_model`) and its answer replaces it. In a takeover the
+  company named after "to buy" / "bid for" is the target (positive), the one before it the buyer (neutral).
+- Built-in rules for names that are also places or leagues, added to the names file's own: Kathmandu (KMD
+  Brands, also counted as a name, with Rip Curl and Oboz) only beside retail words and never beside Nepal,
+  Everest or Himalaya; Investore's ticker IPL never matched (cricket); Amazon dropped beside rainforest, river,
+  basin, deforestation, Brazil ...; also Square (XYZ) as a place, RTX graphics cards, Visa, Santos and
+  Santander need company words. See `names.BUILT_IN`.
+- Kept: `company_news` rows hold the story's title, start and first article, are never trimmed, survive a
+  rebuild of stories (found again through the first article) and stay when a company leaves the names file.
+  Stories with a company subject from the last 3 years are not slimmed by trimming.
+
+```json
+{"id": 123, "title": "…", "started_at": "2026-12-21T03:10:00+00:00", "themes": ["markets"],
+ "company_news": [{"entity": "company:META", "role": "subject", "type": "legal", "tone": "negative",
+                   "confidence": 0.8, "by": "model"}]}
+```
+
 ## 3. Read-only API
 
 | Call | Gives |
 | --- | --- |
 | `GET /api/entities?kind=company&days=7` | Watched entities with story and article counts, file problems |
 | `GET /api/entity/{id}` | One entity with its names and tickers (404 if unknown) |
-| `GET /api/entity/{id}/stories?since=7d&min_outlets=1&limit=100` | Stories about it, most important first (via-stories last) |
+| `GET /api/entity/{id}/stories?since=7d&min_outlets=1&limit=100` | Stories about it, most important first (via-stories last); `until=`, `order=time` (oldest first), limit up to 2000; companies by start time |
 | `GET /api/entity/by-symbol/{yahoo}/stories?since=7d` | The same, found by Yahoo symbol whatever the kind |
+| `GET /api/company-news?since=1095d&type=&tone=&entity=&role=subject` | Every tagged company story for all companies, oldest first (past cases per type), up to 50,000 rows |
 | `GET /api/entity/{id}/articles?since=24h&limit=200` | Articles naming it, newest first |
 | `GET /api/search?entity={id}&q=...` | Full search, filtered to articles naming it |
 | `GET /api/stories?entity={id}&moving=true` | The story list, filtered |
@@ -75,7 +111,7 @@ Symbols with `^` or `=` can go URL-encoded in the path: `/api/entity/currency:NZ
 
 A story has: `id, title, started_at, first_seen, last_seen, articles, outlets, languages, score,
 leaning` (outlets by left/centre/right and by establishment), `themes, countries, entities,
-market_moving, market_wrap, outlet_names, link, url` (the story page), `summary` (its most reported
+market_moving, market_wrap, company_news, outlet_names, link, url` (the story page), `summary` (its most reported
 event, else the English lead of its first article). Entity story lists add `via` and `direction`. An article has: `headline, en_headline, url, read` (in-app
 reader with translation), `outlet, outlet_country, ownership, language, published_at, seen_at,
 score, lean, lean_from, establishment, establishment_from, story_id`.
