@@ -202,3 +202,41 @@ def unusual(con, days: int = 7, base_days: int = 365, top: int = 25, min_events:
                     "violent": violent})
     out.sort(key=lambda r: -(r["force_ratio"] or 0) * min(1, r["force"] / 100))
     return out[:top]
+
+
+# Which GDELT counts sit beside each Newsdesk topic. GDELT classes events, not subjects, so only
+# topics with a fair match get a line: (label, quads to add up, or "protest"/"violent" for those columns).
+FOR_TOPIC = {
+    "conflict": ("GDELT force and conflict events", (4,)),
+    "politics": ("GDELT statements, meetings and disputes", (1, 3)),
+    "economy": ("GDELT aid, deals and other help", (2,)),
+    "society": ("GDELT protests", "protest"),
+}
+
+
+def topic_line(con, key: str, days: list[str]) -> dict | None:
+    """GDELT events worldwide per day for the topic's match, on the given days (None where not loaded yet).
+
+    Counted once per country involved, so an event between two countries counts twice. Also gives the usual
+    day: the median over the 365 days before the first of `days`."""
+    spec = FOR_TOPIC.get(key)
+    if not spec or not days:
+        return None
+    label, what = spec
+    if isinstance(what, str):
+        expr, where, args = f"SUM({what})", "", ()
+    else:
+        expr, where, args = "SUM(events)", f" AND quad IN ({','.join('?' * len(what))})", tuple(what)
+    first = days[0]
+    base_from = (date.fromisoformat(first) - timedelta(days=365)).isoformat()
+    loaded = {r[0] for r in con.execute(
+        "SELECT day FROM gdelt_days WHERE status='done' AND day>=? AND day<=?", (base_from, days[-1]))}
+    got = {r[0]: r[1] for r in con.execute(
+        f"SELECT day, {expr} FROM gdelt_daily WHERE day>=? AND day<=?{where} GROUP BY day",
+        (base_from, days[-1]) + args)}
+    values = [(got.get(d) or 0) if d in loaded else None for d in days]
+    base = sorted((got.get(d) or 0) for d in loaded if d < first)
+    usual = base[len(base) // 2] if len(base) >= 30 else None
+    if all(v is None for v in values) and usual is None:
+        return {"label": label, "values": values, "usual": None, "empty": True}
+    return {"label": label, "values": values, "usual": usual, "empty": False}

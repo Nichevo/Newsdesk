@@ -13,7 +13,7 @@ import statistics
 import time
 from datetime import datetime, timedelta, timezone
 
-from newsdesk import stories, themes
+from newsdesk import gdelt, stories, themes
 
 MIN_OUTLETS = 2
 NORMAL_DAYS = 14
@@ -179,7 +179,8 @@ def topic(con, key: str, days: int = 1) -> dict | None:
         (MIN_OUTLETS, since, f"%,{key},%"))]
     day_list, by = daily_by_theme(con, 30)
     out = {"key": key, "name": themes.NAMES[key], "days": days, "stories": listed["rows"], "total": len(ids),
-           "line_days": day_list, "line": by[key], "normal": _normal(by[key])}
+           "line_days": day_list, "line": by[key], "normal": _normal(by[key]),
+           "gdelt": gdelt.topic_line(con, key, day_list)}
     if not ids:
         out.update({"articles": 0, "outlets": 0, "languages": 0, "not_english": 0, "countries": [], "who": {},
                     "lean": {}, "storylines": [], "names": [], "events": []})

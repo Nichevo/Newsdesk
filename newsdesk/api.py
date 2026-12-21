@@ -375,19 +375,33 @@ def topic_page(key: str, days: int = 1) -> HTMLResponse:
         _panel("Companies, sectors and groups", "/entities", "All names", "named in these stories",
                [(n["name"], f'/stories?entity={n["id"]}&days={max(days, 2)}', f'{n["n"]} articles', "#575a66") for n in t["names"]]),
     ])
+    g = t.get("gdelt")
+    if not g:
+        gd = ('<p class="muted" style="margin:8px 0 0">GDELT sorts events by kind of action, not subject, '
+              'so this topic has no GDELT line to compare with.</p>')
+    elif g["empty"]:
+        gd = (f'<h3 style="margin-top:14px">{e(g["label"])} a day, worldwide</h3>'
+              '<p class="muted">No GDELT days loaded for this time yet (see <a href="/history">History</a>).</p>')
+    else:
+        gd = (f'<h3 style="margin-top:14px">{e(g["label"])} a day, worldwide</h3><div id="gdelt"></div>'
+              '<p class="muted" style="margin:4px 0 0">What the world\'s news reported, from GDELT. Counted once for each '
+              'country involved. GDELT runs about a day behind, so the last day or two can be empty.</p>')
     body = f"""<div class="deskhead"><h1>{e(t["name"])}</h1><span class="muted">stories two or more outlets carry</span>
 <span style="margin-left:auto;display:flex;gap:6px">{pick}</span></div>
 <div class="tiles">{tiles_html}</div>
-<section class="card"><h3>New stories a day, last 30 days</h3><div id="line"></div></section>
+<section class="card"><h3>New stories a day, last 30 days</h3><div id="line"></div>{gd}</section>
 <div class="cards3" style="grid-template-columns:2fr 1fr">
 <section class="card"><div class="head"><h3>Top stories in this topic</h3><a href="/stories?theme={key}&days={max(days, 2)}">All {t["total"]}</a></div>{rows}</section>
 <div style="display:flex;flex-direction:column;gap:14px"><section class="card"><h3>Where it is happening</h3>{places}
 <a href="/map">On the map</a></section><section class="card panel"><h3>Who is covering it</h3><p class="muted">articles by owner type</p>{who or '<p class="muted">Nothing yet.</p>'}</section></div></div>
 <div class="cards3">{side}</div>"""
     script = ("if(DATA.days.length){chart('line',DATA.days,[{name:'New stories',values:DATA.line,color:'#9aa3e8'}]"
-              ",{bars:true,xfmt:d=>d.slice(5),note:DATA.normal!=null?'Normal day (median of the last 14): '+DATA.normal:''});}")
+              ",{bars:true,xfmt:d=>d.slice(5),note:DATA.normal!=null?'Normal day (median of the last 14): '+DATA.normal:''});}"
+              "if(DATA.gdelt&&!DATA.gdelt.empty&&document.getElementById('gdelt')){chart('gdelt',DATA.days,"
+              "[{name:DATA.gdelt.label,values:DATA.gdelt.values,color:'#c98a3d'}]"
+              ",{xfmt:d=>d.slice(5),note:DATA.gdelt.usual!=null?'Usual day over the past year: '+DATA.gdelt.usual.toLocaleString():''});}")
     return HTMLResponse(ui.page(t["name"], f"/topic/{key}", body, data={"days": t["line_days"], "line": t["line"],
-                                                                         "normal": t["normal"]}, script=script))
+                                                                         "normal": t["normal"], "gdelt": t.get("gdelt")}, script=script))
 
 @app.get("/sources", response_class=HTMLResponse)
 def sources_page() -> str:

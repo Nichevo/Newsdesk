@@ -80,3 +80,22 @@ def test_series_unusual_and_page():
     r = c.get("/history?country=SDN&per=month")
     assert r.status_code == 200 and "Unusual this week" in r.text
     assert c.get("/history").status_code == 200
+
+
+def test_topic_line_matches_topics_and_shows_on_page():
+    end = date.today() - timedelta(days=2)
+    with db.opened() as con:
+        db.migrate(con)
+        for i in range(60):
+            d = (end - timedelta(days=i)).isoformat()
+            gdelt.save_day(con, d, {("SDN", 4): [10 + (i == 0) * 90, 5, -1.0, -1.0, 0, 3],
+                                    ("RUS", 4): [5, 5, -1.0, -1.0, 2, 1], ("NZL", 1): [7, 5, 1.0, 1.0, 1, 0]}, "test")
+        days = [(date.today() - timedelta(days=k)).isoformat() for k in range(29, -1, -1)]
+        line = gdelt.topic_line(con, "conflict", days)
+        assert line["values"][-1] is None and line["values"][-3] == 105   # not loaded yet / spike day
+        assert line["usual"] == 15 and not line["empty"]
+        assert gdelt.topic_line(con, "society", days)["values"][-3] == 3  # protests column
+        assert gdelt.topic_line(con, "food", days) is None
+    c = TestClient(app)
+    assert "GDELT force and conflict events" in c.get("/topic/conflict?days=7").text
+    assert "no GDELT line" in c.get("/topic/food").text
