@@ -15,6 +15,10 @@ SLANT_READY = ("SELECT {} FROM articles a WHERE a.wire_of IS NULL AND a.unchecke
                "AND (a.language='en' OR EXISTS (SELECT 1 FROM translations t WHERE t.article_id=a.id AND t.field='headline')) "
                "AND NOT EXISTS (SELECT 1 FROM article_slants x WHERE x.article_id=a.id)")
 
+# company subjects the model has not read yet (same rule as company.waiting, without the "grew by half" re-reads)
+COMPANY_WAIT = ("FROM company_news cn JOIN stories st ON st.id=cn.story_id WHERE cn.role='subject' AND st.status<>'merged' "
+                "AND cn.model_articles IS NULL")
+
 # a resent old piece: dated more than the collect age limit before it was seen (grouping leaves these out)
 TOO_OLD = "(a.published_at IS NOT NULL AND julianday(a.seen_at) - julianday(a.published_at) > :max_age)"
 GROUP_WAIT = ("FROM articles a WHERE a.wire_of IS NULL AND NOT " + TOO_OLD +
@@ -55,9 +59,15 @@ STAGES = [
     ("score", "Scored", "Importance score with its parts", True,
      "SELECT COUNT(DISTINCT story_id) FROM scores",
      "SELECT COUNT(*) FROM stories st WHERE st.status<>'merged' AND st.score IS NULL", None),
-    ("slant", "Left-right and establishment", "Two scores per article by the local model (idle time and overnight; English text needed)", True,
+    ("slant", "Left-right, good/bad and kind of piece",
+     "One model read per article (idle time and overnight; English text needed): left-right, establishment, good or bad "
+     "news, kind of piece, confirmed or claimed, sensational headline", True,
      "SELECT COUNT(DISTINCT article_id) FROM article_slants",
      SLANT_READY.format("COUNT(*)"), SLANT_READY.format("MIN(a.seen_at)")),
+    ("company", "Company news read by the model",
+     "Good or bad for each company a story is mainly about (MarketMonitor); sent as not checked until read (idle time)", True,
+     "SELECT COUNT(*) FROM company_news WHERE role='subject' AND by LIKE 'ollama:%'",
+     "SELECT COUNT(*) " + COMPANY_WAIT, "SELECT MIN(cn.made_at) " + COMPANY_WAIT),
     ("fulltext", "Full text kept", "Whole article saved for stories above the interest level", True,
      "SELECT COUNT(*) FROM articles WHERE full_at IS NOT NULL AND full_error IS NULL",
      "SELECT COUNT(*) FROM articles WHERE keep_full=1 AND full_at IS NULL",
@@ -160,6 +170,9 @@ FLOW = {
     "slant": ("slant",
               "SELECT COUNT(*) FROM articles a WHERE a.wire_of IS NULL AND a.unchecked=0 AND a.seen_at>=:t",
               SLANT_READY.format("substr(a.seen_at,1,10) d, COUNT(*) n") + " GROUP BY d"),
+    "company": ("company",
+                "SELECT COUNT(*) FROM company_news WHERE role='subject' AND made_at>=:t AND model_articles IS NULL",
+                "SELECT substr(cn.made_at,1,10) d, COUNT(*) n " + COMPANY_WAIT + " GROUP BY d"),
     "fulltext": ("fulltext",
                  "SELECT COUNT(*) FROM articles a WHERE a.keep_full=1 AND a.seen_at>=:t",
                  "SELECT substr(seen_at,1,10) d, COUNT(*) n FROM articles WHERE keep_full=1 AND full_at IS NULL GROUP BY d"),
@@ -206,7 +219,7 @@ def model_time(con, days: int) -> list[dict]:
     since = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat(timespec="seconds")
     return [{"t": r[0], "step": r[1], "minutes": round((r[2] or 0) / 60, 1)} for r in con.execute(
         "SELECT substr(started_at,1,13) t, step, SUM((julianday(finished_at)-julianday(started_at))*86400) FROM runs "
-        "WHERE step IN ('translate','slant','events','embed') AND started_at>=? AND finished_at IS NOT NULL "
+        "WHERE step IN ('translate','slant','events','embed','company') AND started_at>=? AND finished_at IS NOT NULL "
         "GROUP BY t, step ORDER BY t", (since,))]
 
 

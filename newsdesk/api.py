@@ -19,7 +19,7 @@ from datetime import datetime, timedelta, timezone
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
-from newsdesk import __version__, attention, company, desk, forecast, snapshots, trim, updates, config, entities, events, reader, db, gdelt, geo, gpu, measure, pipeline, report, saved, search, slant, stats, stories, summary, themes, ui, worker
+from newsdesk import __version__, attention, company, desk, mood, forecast, snapshots, trim, updates, config, entities, events, reader, db, gdelt, geo, gpu, measure, pipeline, report, saved, search, slant, stats, stories, summary, themes, ui, worker
 
 def _quiet_resets(loop, context) -> None:
     """On Windows, a client that hangs up (a browser tab, another app) makes asyncio print a long
@@ -2202,6 +2202,73 @@ fix anything that looks wrong on the outlet page, and fixes become test cases. D
 <th class="n">With a political angle</th></tr>{rows or '<tr><td colspan=6 class="muted">Nothing rated yet.</td></tr>'}</table>
 <details><summary>{len(waiting)} outlets with nothing rated yet</summary><p class="muted">{later}</p></details>"""
     return ui.page("Leaning", "/leaning", body, data=d, script=LEANING_JS, sub="Left-right and for/against those in power (measured)")
+
+
+@app.get("/api/mood")
+def api_mood(days: int = 30, country: str = "", based: str = "", theme: str = "") -> dict:
+    """Good or bad news a day (the model's tone per article), for all news or one country named / outlet country /
+    topic, plus the world line to compare with and which countries' news is turning better or worse."""
+    days = _days(days)
+    country, based, theme = country.upper()[:3], based.upper()[:3], theme if theme in themes.NAMES else ""
+
+    def go(con):
+        d = {"filter": mood.trend(con, days, country, based, theme), "countries": mood.countries(con, based=based, theme=theme),
+             "since": mood.first_day(con), "days": days, "country": country, "based": based, "theme": theme}
+        d["world"] = mood.trend(con, days, "", based, theme) if country else None
+        return d
+    return _ro(go) or {"filter": {"days": [], "rated": 0}, "countries": [], "since": None, "days": days,
+                       "country": country, "based": based, "theme": theme, "world": None}
+
+
+MOOD_JS = r"""
+const F=DATA.filter;
+if(F.rated){
+ chart('bars',F.days,[{name:'Good news',values:F.good,color:'#1a7f37'},{name:'Neutral',values:F.neutral,color:'#c9ccd6'},
+   {name:'Bad news',values:F.bad,color:'#b42318'}],{bars:true,stacked:true,xfmt:d=>d.slice(5)});
+ const lines=[{name:(DATA.country?DATA.country:'All news')+': share bad',values:F.bad_share,color:'#b42318'},
+   {name:(DATA.country?DATA.country:'All news')+': share good',values:F.good_share,color:'#1a7f37'}];
+ if(DATA.world){lines.push({name:'All news: share bad',values:DATA.world.bad_share,color:'#e8a29c',dash:'4 3',width:1.5});
+   lines.push({name:'All news: share good',values:DATA.world.good_share,color:'#8fc79a',dash:'4 3',width:1.5});}
+ chart('share',F.days,lines,{unit:'%',xfmt:d=>d.slice(5)});
+ const av=[{name:(DATA.country||'All news')+': average',values:F.average,color:'#1d2bd8'}];
+ if(DATA.world)av.push({name:'All news: average',values:DATA.world.average,color:'#575a66',dash:'4 3',width:1.5});
+ chart('avg',F.days,av,{xfmt:d=>d.slice(5),note:'-3 very bad news .. +3 very good news; days with fewer than 5 rated articles left out'});
+}
+"""
+
+
+@app.get("/mood", response_class=HTMLResponse)
+def mood_page(days: int = 30, country: str = "", based: str = "", theme: str = "") -> str:
+    e = html.escape
+    d = api_mood(days, country, based, theme)
+    sel = lambda v, cur: " selected" if str(v) == str(cur) else ""  # noqa: E731
+    form = (f'<form class="filters" method="get"><select name="days">'
+            + "".join(f'<option value="{v}"{sel(v, d["days"])}>{n}</option>' for v, n in
+                      [(7, "Last 7 days"), (30, "Last 30 days"), (90, "Last 90 days"), (365, "Last year")])
+            + f'</select><input name="country" value="{e(d["country"])}" placeholder="About country (ISO3)" size="18">'
+            f'<input name="based" value="{e(d["based"])}" placeholder="Outlets based in (ISO3)" size="18">'
+            '<select name="theme"><option value="">Every topic</option>'
+            + "".join(f'<option value="{k}"{sel(k, d["theme"])}>{e(n)}</option>' for k, n in themes.NAMES.items())
+            + '</select><button>Show</button> <a href="/mood">Clear</a></form>')
+    rows = "".join(
+        f'<tr><td><a href="/mood?country={e(c["country"])}&days={d["days"]}">{e(c["name"])}</a></td>'
+        f'<td class="n">{c["articles"]:,}</td><td class="n">{c["good_pct"]}%</td><td class="n">{c["bad_pct"]}%</td>'
+        f'<td class="n">{c["average"]:+.2f}</td><td class="n">{"" if c["before"] is None else format(c["before"], "+.2f")}</td>'
+        f'<td class="n" style="color:{"#1a7f37" if (c["change"] or 0) > 0 else "#b42318" if (c["change"] or 0) < 0 else "inherit"}">'
+        f'{"new" if c["change"] is None else format(c["change"], "+.2f")}</td></tr>' for c in d["countries"][:60])
+    since = (f'The model has read articles for this since {e(d["since"])}.' if d["since"]
+             else "No articles have been read for this yet: it starts once the model reads new articles with the new coding.")
+    body = f"""{form}
+<p class="muted">How good or bad the news itself is, from the local model's reading of each article (-3 very bad .. +3 very good;
+good = +1 or more, bad = -1 or less). Wire copies count once. {since} A country counts when an article names it.</p>
+<section class="card" style="margin:12px 0"><h3>Articles a day: good, neutral and bad{(" about " + e(d["country"])) if d["country"] else ""}</h3><div id="bars"></div></section>
+<section class="card" style="margin:12px 0"><h3>Share of good and bad news{" (dashed: all news)" if d["country"] else ""}</h3><div id="share"></div></section>
+<section class="card" style="margin:12px 0"><h3>Average tone</h3><div id="avg"></div></section>
+<h2>Countries in the news: getting better or worse?</h2>
+<p class="muted">Last 7 days against the 30 days before, for countries named in 20+ rated articles this week. Biggest changes first.</p>
+<table><tr><th>Country</th><th class="n">Articles, 7 days</th><th class="n">Good</th><th class="n">Bad</th><th class="n">Average now</th>
+<th class="n">30 days before</th><th class="n">Change</th></tr>{rows or '<tr><td colspan=7 class="muted">Not enough rated articles yet.</td></tr>'}</table>"""
+    return ui.page("Good or bad news", "/mood", body, data=d, script=MOOD_JS, sub="Is the news getting better or worse, and where")
 
 
 @app.get("/outlet/{oid}", response_class=HTMLResponse)
