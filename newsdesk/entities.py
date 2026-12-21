@@ -8,6 +8,10 @@ which stories are about which entity (story_entities), when each story started a
 A story is about an entity when it is named in 2+ of its articles or in a quarter of them (1 is enough in a
 story of 1-2 articles), the same rule as themes.
 
+Full text: articles whose page text was kept (see fulltext.py) are also searched for the names (not tickers).
+A name found only there is a weaker match (mentions role 'body'): it counts toward a story when the text names
+it twice or more, so a passing mention ("CrowdStrike, which caused the 2024 outage") does not make a story about it.
+
 Market-moving is a tag, not part of the score: the story has the markets theme, or the economy theme and names
 a company, sector or market topic (index, currency, rate, commodity, crypto, central bank, key data).
 
@@ -30,6 +34,8 @@ from newsdesk import config
 
 RETAG_DAYS = 7
 RETAG_BATCH = 20000
+BODY_BATCH = 1500
+BODY_LEAST = 2    # a name only in the full text counts toward a story when it is there this many times
 MARKET_KINDS = ("company", "sector", "index", "currency", "rate", "commodity", "crypto", "bank", "data")
 NO_DIRECTION = ("sector", "bank", "data")
 UP = re.compile(r"(?<!\w)(rise[sn]?|rising|rose|gain(s|ed)?|climb(s|ed)?|jump(s|ed)?|rall(y|ies|ied)|surge[sd]?|soar(s|ed)?|"
@@ -70,6 +76,7 @@ def names_loaded(con, others: list[dict], problems: list[str]) -> None:
                                  "at": _iso(datetime.now(timezone.utc))})
     if key != old.get("key") and (others or old.get("entities")):
         request_retag(con)
+        _state("entity_bodies.json").unlink(missing_ok=True)   # read the kept full texts again too
 
 
 def problems() -> list[str]:
@@ -100,8 +107,8 @@ def retag(con, batch: int = RETAG_BATCH) -> int:
                        "ORDER BY id LIMIT ?", (st["next"], st["upto"], batch)).fetchall()
     with con:
         for r in rows:
-            con.execute("DELETE FROM mentions WHERE article_id=? AND by='names' AND entity_id NOT LIKE 'country:%'",
-                        (r["id"],))
+            con.execute("DELETE FROM mentions WHERE article_id=? AND by='names' AND role<>'body' "
+                        "AND entity_id NOT LIKE 'country:%'", (r["id"],))
             hits = f.find(f"{r['headline']}\n{r['lead'] or ''}", r["language"])
             con.executemany("INSERT OR REPLACE INTO mentions(article_id, entity_id, role, hits, by) VALUES (?,?,?,?,?)",
                             [(r["id"], e, "named", n, "names") for e, n in hits.items()])
@@ -111,6 +118,30 @@ def retag(con, batch: int = RETAG_BATCH) -> int:
     else:
         st["next"] = rows[-1]["id"] + 1
         _write("entity_retag.json", st)
+    return len(rows)
+
+
+def scan_bodies(con, batch: int = BODY_BATCH) -> int:
+    """Look for the names in kept full texts not read yet (in the order they were fetched). Returns texts read."""
+    from newsdesk import fastpath
+    f = fastpath.body_finder(con)
+    st = _read("entity_bodies.json") or {}
+    after = st.get("after") or ""
+    rows = con.execute("SELECT id, language, body, full_at FROM articles WHERE body IS NOT NULL AND full_at IS NOT NULL "
+                       "AND (full_at>? OR (full_at=? AND id>?)) ORDER BY full_at, id LIMIT ?",
+                       (after, after, st.get("id") or 0, batch)).fetchall()
+    if not rows:
+        return 0
+    with con:
+        for r in rows:
+            con.execute("DELETE FROM mentions WHERE article_id=? AND role='body'", (r["id"],))
+            named = {x[0] for x in con.execute("SELECT entity_id FROM mentions WHERE article_id=?", (r["id"],))}
+            hits = {e: n for e, n in f.find(r["body"] or "", r["language"]).items() if e not in named}
+            con.executemany("INSERT OR REPLACE INTO mentions(article_id, entity_id, role, hits, by) VALUES (?,?,?,?,?)",
+                            [(r["id"], e, "body", n, "body") for e, n in hits.items()])
+    _write("entity_bodies.json", {"after": rows[-1]["full_at"], "id": rows[-1]["id"]})
+    if len(rows) == batch:
+        _write("entity_stories_wide.json", {"days": RETAG_DAYS + 1})
     return len(rows)
 
 
@@ -129,8 +160,9 @@ def refresh_stories(con, days: float = 3) -> int:
     for r in con.execute(
             "SELECT sa.story_id sid, m.entity_id e, COUNT(DISTINCT sa.article_id) n FROM stories st "
             "JOIN story_articles sa ON sa.story_id=st.id JOIN mentions m ON m.article_id=sa.article_id "
-            "WHERE st.status<>'merged' AND st.last_seen>=? AND m.entity_id NOT LIKE 'country:%' GROUP BY sa.story_id, m.entity_id",
-            (since,)):
+            "WHERE st.status<>'merged' AND st.last_seen>=? AND m.entity_id NOT LIKE 'country:%' "
+            "AND (m.role<>'body' OR m.hits>=?) GROUP BY sa.story_id, m.entity_id",
+            (since, BODY_LEAST)):
         hits.setdefault(r["sid"], {})[r["e"]] = r["n"]
     starts: dict[int, str] = {}
     for r in con.execute(
@@ -215,6 +247,7 @@ def run(con, s: dict | None = None) -> int:
     from newsdesk import fastpath
     fastpath.finder(con)  # reads the name files again if they changed
     done = retag(con)
+    done += scan_bodies(con)
     wide = _read("entity_stories_wide.json")
     n = refresh_stories(con, days=(wide or {}).get("days", 3))
     if wide:
@@ -310,6 +343,7 @@ def entity_articles(con, eid: str, since: str = "", limit: int = 200, link_base:
     from newsdesk import slant
     rows = [dict(r) for r in con.execute(
         "SELECT a.id, a.headline, a.url, a.language, a.published_at, a.seen_at, a.wire_of, m.hits, "
+        "CASE m.role WHEN 'body' THEN 'text' ELSE 'headline' END named_in, "
         "(SELECT t.text FROM translations t WHERE t.article_id=a.id AND t.field='headline' ORDER BY t.made_at DESC LIMIT 1) en_headline, "
         "o.id outlet_id, o.name outlet, o.country outlet_country, COALESCE(o.ownership,'unknown') ownership, "
         "(SELECT sa.story_id FROM story_articles sa WHERE sa.article_id=a.id LIMIT 1) story_id "

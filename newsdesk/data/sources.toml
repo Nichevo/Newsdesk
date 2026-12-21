@@ -1847,3 +1847,36 @@ country = "NZL"
 lang = "en"
 ownership = "independent"
 feeds = [["all", "https://itbrief.co.nz/feed"]]
+
+# ---------------- New Zealand business and general news 2026-12-21 (checked live) ----------------
+[[outlet]]
+id = "stuff"
+name = "Stuff"
+country = "NZL"
+lang = "en"
+ownership = "independent"
+feeds = [["top", "https://www.stuff.co.nz/rss"], ["business", "https://www.stuff.co.nz/rss/business"]]
+[[outlet]]
+id = "businessdesk"
+name = "BusinessDesk"
+country = "NZL"
+lang = "en"
+ownership = "independent"
+family = "nzherald"
+notes = "owned by NZME, like the NZ Herald"
+feeds = [["latest", "https://www.businessdesk.co.nz/arc/outboundfeeds/rss/latest/?outputType=xml"]]
+[[outlet]]
+id = "onenews"
+name = "1News (TVNZ)"
+country = "NZL"
+lang = "en"
+ownership = "public"
+feeds = [["latest", "https://www.1news.co.nz/arc/outboundfeeds/rss/?outputType=xml"]]
+[[outlet]]
+id = "scoop_business"
+name = "Scoop Business"
+country = "NZL"
+lang = "en"
+ownership = "independent"
+notes = "mostly press releases from companies and groups"
+feeds = [["all", "https://business.scoop.co.nz/feed/"]]
