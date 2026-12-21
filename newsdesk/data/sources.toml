@@ -15,7 +15,8 @@ country = "NZL"
 lang = "en"
 ownership = "public"
 every = 30
-feeds = [["world", "https://www.rnz.co.nz/rss/world.xml"], ["nz", "https://www.rnz.co.nz/rss/national.xml"], ["pacific", "https://www.rnz.co.nz/rss/pacific.xml"], ["business", "https://www.rnz.co.nz/rss/business.xml"]]
+# world feed (rss/world.xml) left out: empty at RNZ's end since about 2026-12-20; the wires cover world news
+feeds = [["nz", "https://www.rnz.co.nz/rss/national.xml"], ["pacific", "https://www.rnz.co.nz/rss/pacific.xml"], ["business", "https://www.rnz.co.nz/rss/business.xml"]]
 [[outlet]]
 id = "bbc"
 name = "BBC News"
