@@ -106,3 +106,35 @@ def test_attention_shared_uses_latest_reading():
                             (str(aid), src, metric, v, at))
         shared = attention.overview(con)["shared"]
         assert [(r["id"], r["hn_points"], r["bsky_likes"]) for r in shared] == [(sid, 50, 7)]
+
+
+def test_unchanged_scores_are_not_stored_again_but_history_has_every_hour():
+    from datetime import datetime, timedelta, timezone
+
+    from newsdesk import db, score
+    with db.opened() as con:
+        db.migrate(con)
+        with con:
+            con.execute("INSERT INTO stories(id, title, first_seen, last_seen, languages) VALUES "
+                        "(1, 't', '2026-12-20T00:00:00+00:00', '2026-12-20T01:00:00+00:00', 1)")
+        t0 = datetime(2026, 12, 20, 2, tzinfo=timezone.utc)
+        for h in range(5):
+            score.run(con, {}, now=t0 + timedelta(hours=h), story_ids=[1])
+        assert con.execute("SELECT COUNT(*) FROM scores").fetchone()[0] == 1
+        hist = score.history(con, 1)
+        assert [a for a, _ in hist] == [f"2026-12-20T0{h}:00" for h in range(2, 7)]
+        assert len({v for _, v in hist}) == 1
+        assert score.latest_parts(con, 1)["total"] == hist[-1][1]
+
+
+def test_migration_drops_repeated_score_rows():
+    from newsdesk import db
+    with db.opened() as con:
+        db.migrate(con)
+        with con:
+            con.execute("INSERT INTO stories(id, title) VALUES (1, 't')")
+            con.executemany("INSERT INTO scores(story_id, at, total, parts) VALUES (1,?,?,'{}')",
+                            [("2026-12-20T00:00", 5), ("2026-12-20T01:00", 5), ("2026-12-20T02:00", 7), ("2026-12-20T03:00", 7)])
+        con.executescript(db.SCHEMA_V17)
+        assert [tuple(r) for r in con.execute("SELECT at, total FROM scores ORDER BY at")] == [
+            ("2026-12-20T00:00", 5), ("2026-12-20T02:00", 7), ("2026-12-20T03:00", 7)]

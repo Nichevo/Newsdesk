@@ -151,6 +151,8 @@ def once(con, s: dict | None = None) -> list[dict]:
     out = []
     allowed, held, paused_gpu = None, False, False
     for step in STEPS:
+        if step.name not in FRESH and out and out[-1]["step"] not in FRESH:
+            out += fresh(con, s)       # a long step (a model run can take 10 minutes) does not hold back new articles
         if not due(con, step, s):
             continue
         if step.heavy:
@@ -165,6 +167,18 @@ def once(con, s: dict | None = None) -> list[dict]:
         out.append(run_step(con, step, s))
     beat("waiting")
     note_pass(held, paused_gpu)
+    return out
+
+
+FRESH = ("collect", "fast")           # new articles in and tagged: run again between other steps whenever due
+
+
+def fresh(con, s: dict) -> list[dict]:
+    out = []
+    for step in STEPS:
+        if step.name in FRESH and due(con, step, s):
+            beat(f"running {step.name}")
+            out.append(run_step(con, step, s))
     return out
 
 

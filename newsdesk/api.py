@@ -516,6 +516,12 @@ def _ro(fn, *args):
         return fn(con, *args)
 
 
+def _ro_cached(seconds: float, fn, *args):
+    """_ro with a short time cache, for pages that read a lot of rows and move slowly (Stats, Pipeline, this week)."""
+    key = f"{db.db_path()}:{getattr(fn, '__qualname__', fn)}:{args!r}"
+    return desk.cached(key, seconds, lambda: _ro(fn, *args))
+
+
 def _days(days: int) -> int:
     return max(1, min(int(days), 3650))
 
@@ -551,12 +557,12 @@ def api_gpu() -> dict:
 
 @app.get("/api/stats")
 def api_stats(days: int = 30) -> dict:
-    return _ro(stats.all_stats, _days(days)) or {}
+    return _ro_cached(120, stats.all_stats, _days(days)) or {}
 
 
 @app.get("/api/pipeline")
 def api_pipeline(days: int = 7) -> dict:
-    return _ro(pipeline.all_pipeline, _days(days)) or {}
+    return _ro_cached(30, pipeline.all_pipeline, _days(days)) or {}
 
 
 STATS_JS = r"""
@@ -627,7 +633,7 @@ def _leaning_form(days: int, f: dict, lines: list[dict]) -> str:
 def stats_page(days: int = 30, l_basis: str = "both", l_lang: str = "", l_country: str = "", l_based: str = "",
                l_own: str = "", l_line: int = 0, l_score: float = 0, l_outlet: str = "") -> str:
     days = _days(days)
-    data = _ro(stats.all_stats, days) or {}
+    data = _ro_cached(120, stats.all_stats, days) or {}
     f = {"basis": l_basis, "lang": l_lang, "country": l_country.upper(), "based": l_based.upper(), "ownership": l_own,
          "line": l_line, "min_score": l_score, "outlet": l_outlet}
     data["leaning"] = api_leaning_trend(days, l_lang, l_country, l_own, l_based, l_line, l_score, l_basis, l_outlet)
@@ -705,7 +711,7 @@ def _trim_line() -> str:
 @app.get("/pipeline", response_class=HTMLResponse)
 def pipeline_page(days: int = 7) -> str:
     days = _days(days)
-    data = _ro(pipeline.all_pipeline, days) or {}
+    data = _ro_cached(30, pipeline.all_pipeline, days) or {}
     first = (_ro(lambda con: con.execute("SELECT MIN(seen_at) FROM articles").fetchone()[0]) or "")[:10]
     since = f" Newsdesk has collected since {html.escape(first)}, so longer ranges show the same until then." if first else ""
     body = f"""<p class="muted">The top of this page is always now and the last few hours or days. The Day / Week / 30 days buttons
@@ -1792,7 +1798,7 @@ def _week_body(con, week: str) -> dict | None:
 @app.get("/api/week")
 def api_week(week: str = "") -> dict:
     """A week's report: a finished week as it was written up, or this week so far (week empty or "now")."""
-    got = _ro(_week_body, week[:10])
+    got = _ro_cached(120, _week_body, week[:10]) if week[:10] in ("", "now") else _ro(_week_body, week[:10])
     if got is None:
         raise HTTPException(404, "No report for that week.")
     return got

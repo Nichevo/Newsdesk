@@ -101,3 +101,15 @@ def test_trim_keeps_samples_counts_and_pilots(monkeypatch):
 def test_spread_picks_first_and_last():
     assert trim.spread(list(range(10)), 3) == {0, 4, 9} or trim.spread(list(range(10)), 3) == {0, 5, 9}
     assert trim.spread([1, 2], 5) == {1, 2}
+
+
+def test_war_updates_window_is_hours_not_days():
+    build()
+    with db.opened() as con:
+        src = con.execute("SELECT id FROM sources WHERE kind='telegram' LIMIT 1").fetchone()[0]
+        at = (datetime.now(timezone.utc) - timedelta(hours=30)).isoformat(timespec="seconds")
+        old = con.execute("INSERT INTO articles(source_id, url, url_key, language, seen_at, headline, unchecked) "
+                          "VALUES (?, 'https://t.me/x/9', 't.me/x/9', 'en', ?, 'Missile strike on Odesa port', 1)", (src, at)).lastrowid
+        con.commit()
+        assert old not in {r["id"] for r in updates.latest(con, 24)}
+        assert old in {r["id"] for r in updates.latest(con, 36)}

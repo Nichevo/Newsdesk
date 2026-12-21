@@ -81,9 +81,17 @@ def save_day(con, day: str, agg: dict, source: str) -> int:
     return len(agg)
 
 
+# GDELT puts out a day's file some hours after the day ends (UTC), so a missing file is only taken as missing at the
+# source once the day is this many days old; younger days are asked for again on later runs
+SETTLE_DAYS = 3
+
+
 def missing_days(con, since: str, until: date | None = None) -> list[str]:
     until = until or (datetime.now(timezone.utc) - timedelta(days=1)).date()
-    have = {r[0] for r in con.execute("SELECT day FROM gdelt_days WHERE status IN ('done','none')")}
+    # a 'none' noted before the day had settled was asked too early (before this fix, the day after): ask again
+    have = {r[0] for r in con.execute(
+        "SELECT day FROM gdelt_days WHERE status='done' OR (status='none' AND "
+        "(fetched_at IS NULL OR julianday(substr(fetched_at,1,19)) - julianday(day) >= ?))", (SETTLE_DAYS,))}
     d, out = until, []
     start = date.fromisoformat(since)
     while d >= start:
@@ -119,6 +127,8 @@ def run(con, s: dict, client=None) -> int:
                 log.warning("GDELT %s: %s", day, exc)
                 break
             if r.status_code == 404:
+                if (datetime.now(timezone.utc).date() - date.fromisoformat(day)).days < SETTLE_DAYS:
+                    continue          # not out yet: asked again next run
                 with con:
                     con.execute("INSERT OR REPLACE INTO gdelt_days(day, status, rows, fetched_at, source) VALUES (?,?,?,?,?)",
                                 (day, "none", 0, datetime.now(timezone.utc).isoformat(timespec="seconds"), url))

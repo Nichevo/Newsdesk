@@ -264,7 +264,7 @@ def storylines(con) -> list[dict]:
     rows = con.execute(
         "SELECT l.id, l.title, l.countries, l.pilot, l.watched, "
         "(SELECT COUNT(*) FROM storyline_stories ls JOIN stories st ON st.id=ls.story_id "
-        " WHERE ls.storyline_id=l.id AND st.last_seen>=datetime('now','-30 days')) recent "
+        " WHERE ls.storyline_id=l.id AND st.last_seen>=strftime('%Y-%m-%dT%H:%M:%S', 'now', '-30 days')) recent "
         "FROM storylines l WHERE l.countries IS NOT NULL AND l.countries<>'' AND l.closed IS NULL").fetchall()
     return [dict(r) for r in rows if r["pilot"] or r["watched"] or r["recent"] >= 3]
 

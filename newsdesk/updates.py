@@ -11,6 +11,7 @@ summary as `war_updates` so it can match them to its wars by country.
 from __future__ import annotations
 
 import re
+from datetime import datetime, timedelta, timezone
 
 from newsdesk import themes
 
@@ -49,8 +50,8 @@ def latest(con, hours: int = 24, country: str = "", limit: int = 100, war_only: 
         "(SELECT t.text FROM translations t WHERE t.article_id=a.id AND t.field='headline' ORDER BY t.made_at DESC LIMIT 1) en, "
         "(SELECT group_concat(substr(m.entity_id, 9)) FROM mentions m WHERE m.article_id=a.id AND m.entity_id LIKE 'country:%') countries "
         "FROM articles a JOIN sources s ON s.id=a.source_id LEFT JOIN outlets o ON o.id=s.outlet_id "
-        "WHERE s.kind='telegram' AND a.seen_at>=datetime('now', ?) ORDER BY a.seen_at DESC LIMIT ?",
-        (f"-{int(hours)} hours", limit * 3 if (country or war_only or english_only) else limit))]
+        "WHERE s.kind='telegram' AND a.seen_at>=? ORDER BY a.seen_at DESC LIMIT ?",
+        ((datetime.now(timezone.utc) - timedelta(hours=int(hours))).isoformat(timespec="seconds"), limit * 3 if (country or war_only or english_only) else limit))]
     out = []
     for r in rows:
         cs = sorted(set((r.pop("countries") or "").split(",")) - {""})

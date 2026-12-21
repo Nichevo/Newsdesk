@@ -508,10 +508,18 @@ ALTER TABLE article_slants ADD COLUMN certainty TEXT;    -- confirmed, claimed, 
 ALTER TABLE article_slants ADD COLUMN sensational INTEGER;  -- 0 plain .. 3 the headline oversells the story
 """
 
+# v17: score history keeps only the hours a story's score changed (it had a row per story per hour, most of the database)
+SCHEMA_V17 = """
+DELETE FROM scores WHERE rowid IN (
+  SELECT rid FROM (SELECT rowid rid, total, LAG(total) OVER w prev, LEAD(at) OVER w next FROM scores
+                   WINDOW w AS (PARTITION BY story_id ORDER BY at))
+  WHERE total=prev AND next IS NOT NULL);
+"""
+
 
 MIGRATIONS: list[str] = [SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8, SCHEMA_V9,
                          SCHEMA_V10, SCHEMA_V11, SCHEMA_V12, SCHEMA_V13, SCHEMA_V14,
-                         SCHEMA_V15, SCHEMA_V16]
+                         SCHEMA_V15, SCHEMA_V16, SCHEMA_V17]
 
 
 def db_path() -> Path:
@@ -542,6 +550,12 @@ def migrate(con: sqlite3.Connection) -> int:
         with con:
             con.executescript(sql)
             con.execute(f"PRAGMA user_version={i}")
+    if 0 < v < 17 <= version(con):   # v17 dropped most of the score history rows: give the space back once
+        try:
+            con.execute("VACUUM")
+            con.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        except sqlite3.OperationalError:  # in use elsewhere: the space is reused as the database grows instead
+            pass
     return version(con)
 
 

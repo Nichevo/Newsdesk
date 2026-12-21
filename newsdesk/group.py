@@ -822,7 +822,7 @@ def recount_families(con) -> int:
     """Once: recount the outlets of recent stories by owner family (TASS, RIA and RT count as one)."""
     if meta(con, "family_count") == FAMILY_COUNT:
         return 0
-    ids = {r[0] for r in con.execute("SELECT id FROM stories WHERE status<>'merged' AND last_seen>=datetime('now','-30 days')")}
+    ids = {r[0] for r in con.execute("SELECT id FROM stories WHERE status<>'merged' AND last_seen>=strftime('%Y-%m-%dT%H:%M:%S', 'now', '-30 days')")}
     refresh(con, ids)
     with con:
         meta(con, "family_count", FAMILY_COUNT)

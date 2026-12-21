@@ -146,7 +146,7 @@ def test_full_text_kept_for_stories_above_the_interest_level(monkeypatch):
     con, http = setup(monkeypatch)
     collect.run(con, config.load_settings(), http=http)
     with con:
-        con.execute("INSERT INTO stories(id, title) VALUES (1, 'talks'), (2, 'dollar')")
+        con.execute("INSERT INTO stories(id, title, score) VALUES (1, 'talks', 72), (2, 'dollar', 30)")
         con.execute("INSERT INTO story_articles(story_id, article_id) SELECT 1, id FROM articles WHERE headline LIKE 'Ceasefire%'")
         con.execute("INSERT INTO story_articles(story_id, article_id) SELECT 2, id FROM articles WHERE headline LIKE 'New Zealand%'")
         con.execute("INSERT INTO scores(story_id, at, total, parts) VALUES (1, '2026-12-18', 72, '{}'), (2, '2026-12-18', 30, '{}')")
