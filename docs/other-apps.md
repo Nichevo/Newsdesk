@@ -24,7 +24,9 @@ others still load; problems are listed on the Companies, sectors and markets pag
   Matching is whole words and **case matters**, so give each spelling you want ("Nvidia", "NVIDIA").
   Avoid names that are common words ("Meta", "Shell", "Target"): use a longer form ("Meta Platforms").
 - `tickers` count as `$NVDA`, `(NVDA)` or `NASDAQ: NVDA`; a bare `NVDA` counts only when the ticker
-  is 3+ capital letters and not a common word. Short tickers (`F`, `GM`, `BP`) never count bare.
+  is 3+ capital letters, not a common word, and the text has a market word (shares, stock, %, NZX,
+  earnings ...), so KMD (Kathmandu) or GMT (the time zone) do not tag companies. Short tickers (`F`, `GM`,
+  `BP`) never count bare.
 - Market topics use the same file and the Yahoo symbol as the id: `index:^NZ50`, `currency:NZDUSD=X`,
   `rate:^TNX`, `commodity:GC=F`, `crypto:BTC-USD`; also `bank:RBNZ` and `data:NZ-CPI` for central banks
   and key data. Give phrases, not bare words ("New Zealand dollar", "spot gold"). Optional fields:
@@ -42,7 +44,10 @@ others still load; problems are listed on the Companies, sectors and markets pag
 
 ## 2. What gets tagged
 
-- Articles: headline and lead, like countries (`mentions` table).
+- Articles: headline and lead, like countries (`mentions` table). Kept full texts (articles in stories
+  above the interest level) are also read for names, not tickers; such an article has `named_in: "text"`
+  in `/api/entity/{id}/articles` (else `"headline"`), and it counts toward a story only when the text
+  names the entity twice or more.
 - Stories: a story is about an entity when 2+ of its articles name it, or a quarter of them
   (1 is enough in a story of 1-2 articles).
 - Each story has `started_at` (its earliest article's publish time, else first seen) to line up

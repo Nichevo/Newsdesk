@@ -73,9 +73,16 @@ MOVE_WORDS = ("rise", "rises", "rising", "rose", "gain", "climb", "jump", "rally
               "lowest", "highest", "low against", "high against")
 
 
+# a bare ticker (KMD, GMT, IPL, NET) counts only beside one of these: on its own it is too often a place, a time
+# zone, a cricket league or .NET
+MARKET_CTX = re.compile(r"(?<!\w)(shares?|stocks?|NYSE|NASDAQ|Nasdaq|NZX|ASX|TSX|LSE|earnings|investors?|analysts?|"
+                        r"price target|market cap\w*|dividends?|sharemarket|traders?|per cent)(?!\w)|%", re.I)
+
+
 def bare_ticker(t: str) -> bool:
-    """A ticker counts on its own (NVDA) only when it is 3+ capital letters and not a common word; short ones
-    (F, GM, BP) would match too much text and count only as $F, (F) or NYSE: F."""
+    """A ticker counts on its own (NVDA) only when it is 3+ capital letters and not a common word, and the text
+    has a market word (see MARKET_CTX); short ones (F, GM, BP) would match too much text and count only as $F,
+    (F) or NYSE: F."""
     return len(t) >= 3 and t.isalpha() and t.isupper() and t not in TICKER_STOP
 
 
@@ -186,6 +193,7 @@ class Finder:
         self.words: dict[tuple, list[str]] = {}   # one name can belong to several entities (NZD/USD and NZD/AUD)
         self.tickers: dict[str, str] = {}
         self.rules: dict[str, tuple] = {}
+        name_keys: set[tuple] = set()
         add = lambda d, k, eid: d.setdefault(k, []).append(eid) if eid not in d.get(k, []) else None
         for e in ents:
             plain = e["kind"] != "country"
@@ -200,6 +208,7 @@ class Finder:
                             key = tuple(WORD.findall(n2))
                             if key:
                                 add(self.words, key, e["id"])
+                                name_keys.add(key)
                                 continue
                         add(by_lang.setdefault(l, {}), n2, e["id"])
             for t in e.get("tickers") or []:
@@ -213,6 +222,8 @@ class Finder:
                 ctx = list(r.get("context") or [])
                 self.rules[e["id"]] = (_any_rx(ctx + list(MOVE_WORDS)) if ctx else None, _any_rx(r.get("exclude") or []))
         self.longest = max((len(k) for k in self.words), default=0)
+        # bare tickers that are nobody's name: these need a market word in the text
+        self.bare_only = {k for k in self.words if len(k) == 1 and k[0] in self.tickers and k not in name_keys}
         self.lookup: dict[str, dict[str, list[str]]] = {}
         self.rx: dict[str, re.Pattern] = {}
         for l, by_name in by_lang.items():
@@ -241,6 +252,7 @@ class Finder:
             for m in rx.finditer(text):
                 hit(self.lookup[l][m.lastgroup])
         if self.words:
+            bare: list = []
             spans = list(WORD.finditer(text))
             toks = [m.group() for m in spans]
             i = 0
@@ -252,10 +264,16 @@ class Finder:
                     if eids and k > 1 and BREAK.search(text, spans[i].end(), spans[i + k - 1].start()):
                         continue
                     if eids:
-                        hit(eids)
+                        if k == 1 and eids and tuple(toks[i:i + 1]) in self.bare_only:
+                            bare.append(eids)
+                        else:
+                            hit(eids)
                         step = k
                         break
                 i += step
+            if bare and MARKET_CTX.search(text):
+                for eids in bare:
+                    hit(eids)
         if self.tickers and ("$" in text or "(" in text or ":" in text):
             for m in TICKER_RX.finditer(text):
                 t = (m.group(1) or m.group(2) or m.group(3) or "").rstrip(".-")

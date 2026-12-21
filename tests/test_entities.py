@@ -203,3 +203,44 @@ def test_market_stories_related_direction_wrap_and_symbol_lookup():
     assert web.get("/api/entity/by-symbol/ZZZ/stories").status_code == 404
     page = web.get("/entities?kind=currency")
     assert page.status_code == 200 and "NZDUSD=X" in page.text and "Companies, sectors and markets" in page.text
+
+
+def test_bare_tickers_need_a_market_word():
+    f = names.Finder([{"id": "company:KMD.NZ", "kind": "company", "names": {"en": ["KMD Brands"]}, "tickers": ["KMD"]},
+                      {"id": "company:GMT.NZ", "kind": "company", "names": {"en": ["Goodman Property"]}, "tickers": ["GMT"]}])
+    assert not f.find("KMD flights resume to Kathmandu valley", "en")      # a place code, not the company
+    assert not f.find("Talks start at 09:00 GMT", "en")
+    assert "company:KMD.NZ" in f.find("KMD shares slide 4% after profit warning", "en")
+    assert "company:GMT.NZ" in f.find("NZX: GMT lifts its dividend", "en")      # exchange form needs no market word
+
+
+def test_names_in_full_text_are_weaker_matches():
+    write_in("marketmonitor.json", {"entities": [
+        {"id": "company:CRWD", "kind": "company", "name": "CrowdStrike", "names": {"en": ["CrowdStrike"]}, "tickers": ["CRWD"]}]})
+    setup_news()
+    with db.opened() as con:
+        fastpath.finder(con)
+        src = con.execute("SELECT id FROM sources WHERE on_=1 AND kind='rss' AND language='en' LIMIT 2").fetchall()
+        now = entities._iso(datetime.now(timezone.utc))
+        texts = ["Breach at password firm. CrowdStrike was called in. CrowdStrike says the attackers left.",
+                 "Windows rewrite. It recalls the 2024 CrowdStrike outage. CRWD is not named here."]
+        sids = []
+        with con:
+            for k, body in enumerate(texts):
+                sid = con.execute("INSERT INTO stories(title, first_seen, last_seen, articles, outlets, languages) "
+                                  "VALUES (?,?,?,1,1,1)", (f"Story {k}", now, now)).lastrowid
+                aid = con.execute("INSERT INTO articles(source_id, url, url_key, language, published_at, seen_at, headline, "
+                                  "lead, cleaned, body, full_at) VALUES (?,?,?,'en',?,?,?,?,1,?,?)",
+                                  (src[k][0], f"https://b/{k}", f"b/{k}", now, now, f"Story {k}", "No names here", body,
+                                   now)).lastrowid
+                con.execute("INSERT INTO story_articles(story_id, article_id) VALUES (?,?)", (sid, aid))
+                sids.append(sid)
+        entities.run(con, {})
+        m = {r[0]: (r[1], r[2]) for r in con.execute(
+            "SELECT a.url, m.role, m.hits FROM mentions m JOIN articles a ON a.id=m.article_id WHERE m.entity_id='company:CRWD'")}
+        assert m == {"https://b/0": ("body", 2), "https://b/1": ("body", 1)}      # tickers are not read in full text
+        tagged = {r[0] for r in con.execute("SELECT story_id FROM story_entities WHERE entity_id='company:CRWD'")}
+        assert tagged == {sids[0]}                                             # a passing mention does not count
+        assert entities.scan_bodies(con) == 0                                  # each text is read once
+    arts = TestClient(app).get("/api/entity/company:CRWD/articles").json()["articles"]
+    assert {a["named_in"] for a in arts} == {"text"}
