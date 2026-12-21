@@ -1722,6 +1722,22 @@ lang = "en"
 ownership = "independent"
 feeds = [["all", "https://www.nasaspaceflight.com/feed/"]]
 [[outlet]]
+id = "techmeme"
+name = "Techmeme"
+country = "USA"
+lang = "en"
+ownership = "independent"
+notes = "aggregator: each item is stored under the original article's address (see collect.unwrap)"
+feeds = [["all", "https://www.techmeme.com/feed.xml"]]
+[[outlet]]
+id = "hackernews"
+name = "Hacker News (front page, 100+ points)"
+country = "USA"
+lang = "en"
+ownership = "independent"
+notes = "aggregator via hnrss.org: items link to the original article; points and comments come from the attention step"
+feeds = [["frontpage", "https://hnrss.org/frontpage?points=100"]]
+[[outlet]]
 id = "arstechnica"
 name = "Ars Technica"
 country = "USA"
