@@ -16,7 +16,7 @@ GROUPS = [
     ("Topics", []),
     ("Analysis", [("/week", "Week"), ("/forecasts", "Forecasts"), ("/leaning", "Leaning"), ("/attention", "Attention"),
                   ("/compare", "Compare terms")]),
-    ("Explore", [("/search", "Search"), ("/map", "Map"), ("/history", "History (GDELT)"), ("/entities", "Companies and sectors")]),
+    ("Explore", [("/search", "Search"), ("/map", "Map"), ("/history", "History (GDELT)"), ("/entities", "Companies and markets")]),
     ("System", [("/sources", "Sources and worker"), ("/pipeline", "Pipeline"), ("/stats", "Stats")]),
 ]
 PAGES = [("/", "Desk")] + [p for _, items in GROUPS for p in items]   # every page in the menu, flat

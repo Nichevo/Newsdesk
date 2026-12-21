@@ -8,7 +8,7 @@ writes its own names file; it never writes the database.
 
 Every `var\in\*.json` is read (worldmodel's `names.json` first, then the rest by name). Use your own
 file, for example `var\in\marketmonitor.json`. One broken file, or one bad entry, is skipped and the
-others still load; problems are listed on the Companies and sectors page and at `GET /api/entities`.
+others still load; problems are listed on the Companies, sectors and markets page and at `GET /api/entities`.
 
 ```json
 {"entities": [
@@ -25,6 +25,18 @@ others still load; problems are listed on the Companies and sectors page and at 
   Avoid names that are common words ("Meta", "Shell", "Target"): use a longer form ("Meta Platforms").
 - `tickers` count as `$NVDA`, `(NVDA)` or `NASDAQ: NVDA`; a bare `NVDA` counts only when the ticker
   is 3+ capital letters and not a common word. Short tickers (`F`, `GM`, `BP`) never count bare.
+- Market topics use the same file and the Yahoo symbol as the id: `index:^NZ50`, `currency:NZDUSD=X`,
+  `rate:^TNX`, `commodity:GC=F`, `crypto:BTC-USD`; also `bank:RBNZ` and `data:NZ-CPI` for central banks
+  and key data. Give phrases, not bare words ("New Zealand dollar", "spot gold"). Optional fields:
+  - `context`: the entity counts only when the headline or lead also has one of these words (word start,
+    any case, so "price" finds "prices"; `%` anywhere). Words that show a move (rose, fell, slides,
+    weakens ...) always count as context too.
+  - `exclude`: drop the match when one of these words is there (gold: medal, Olympic, Gold Coast).
+  - `related`: ids whose stories also belong here (`currency:NZDUSD=X` takes `bank:RBNZ` stories);
+    found only that way, the related id must be named in 2+ of the story's articles.
+  - `yahoo`, `country`: kept for lookups.
+  One name may belong to several entities ("New Zealand dollar" in NZD/USD and NZD/AUD). A name written
+  in lower case ("yen", "bitcoin") also counts with a capital first letter.
 - The file is read again within 15 minutes of a change. When the names change, the last 7 days of
   articles are tagged again. An entity you drop is removed with its tags.
 
@@ -35,7 +47,10 @@ others still load; problems are listed on the Companies and sectors page and at 
   (1 is enough in a story of 1-2 articles).
 - Each story has `started_at` (its earliest article's publish time, else first seen) to line up
   with price moves, and `market_moving`: the markets theme, or economy news that names a company or
-  sector. Market-moving is a tag only; it is not part of the score.
+  sector or market topic. Market-moving is a tag only; it is not part of the score.
+- `market_wrap`: the story is a daily close report ("NZ sharemarket closes higher").
+- Per story and entity: `via` (the related id it came through, else null) and `direction` (`up` /
+  `down` when the headlines that name the entity agree, else null; a hint).
 
 ## 3. Read-only API
 
@@ -43,16 +58,20 @@ others still load; problems are listed on the Companies and sectors page and at 
 | --- | --- |
 | `GET /api/entities?kind=company&days=7` | Watched entities with story and article counts, file problems |
 | `GET /api/entity/{id}` | One entity with its names and tickers (404 if unknown) |
-| `GET /api/entity/{id}/stories?since=7d&min_outlets=1&limit=100` | Stories about it, most important first |
+| `GET /api/entity/{id}/stories?since=7d&min_outlets=1&limit=100` | Stories about it, most important first (via-stories last) |
+| `GET /api/entity/by-symbol/{yahoo}/stories?since=7d` | The same, found by Yahoo symbol whatever the kind |
 | `GET /api/entity/{id}/articles?since=24h&limit=200` | Articles naming it, newest first |
 | `GET /api/search?entity={id}&q=...` | Full search, filtered to articles naming it |
 | `GET /api/stories?entity={id}&moving=true` | The story list, filtered |
+
+Symbols with `^` or `=` can go URL-encoded in the path: `/api/entity/currency:NZDUSD%3DX/stories`.
 
 `since` takes an ISO date or date-time (UTC if no zone), or `24h` / `7d`; the default is 7 days.
 
 A story has: `id, title, started_at, first_seen, last_seen, articles, outlets, languages, score,
 leaning` (outlets by left/centre/right and by establishment), `themes, countries, entities,
-market_moving, outlet_names, link`. An article has: `headline, en_headline, url, read` (in-app
+market_moving, market_wrap, outlet_names, link, url` (the story page), `summary` (its most reported
+event, else the English lead of its first article). Entity story lists add `via` and `direction`. An article has: `headline, en_headline, url, read` (in-app
 reader with translation), `outlet, outlet_country, ownership, language, published_at, seen_at,
 score, lean, lean_from, establishment, establishment_from, story_id`.
 

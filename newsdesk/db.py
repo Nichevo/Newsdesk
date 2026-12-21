@@ -467,8 +467,15 @@ CREATE INDEX IF NOT EXISTS outlets_family ON outlets(family);
 ALTER TABLE fetches ADD COLUMN capped INTEGER;         -- new items left out by the daily cap
 """
 
+SCHEMA_V14 = """
+ALTER TABLE entities ADD COLUMN rules TEXT;             -- JSON: context, exclude, related, yahoo, country (market topics)
+ALTER TABLE story_entities ADD COLUMN via TEXT;         -- set when the story belongs here through a related id (bank:RBNZ)
+ALTER TABLE story_entities ADD COLUMN direction TEXT;   -- up / down: what its headlines say the entity did (a hint)
+ALTER TABLE stories ADD COLUMN market_wrap INTEGER;     -- 1 = a daily market close report
+"""
+
 MIGRATIONS: list[str] = [SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8, SCHEMA_V9,
-                         SCHEMA_V10, SCHEMA_V11, SCHEMA_V12, SCHEMA_V13]
+                         SCHEMA_V10, SCHEMA_V11, SCHEMA_V12, SCHEMA_V13, SCHEMA_V14]
 
 
 def db_path() -> Path:

@@ -1,4 +1,5 @@
 import json
+from datetime import datetime, timezone
 
 from fastapi.testclient import TestClient
 
@@ -108,3 +109,97 @@ def test_since_values():
     assert entities.since_value("2026-01-02") == "2026-01-02T00:00:00+00:00"
     assert entities.since_value("2026-01-02T10:00:00Z") == "2026-01-02T10:00:00+00:00"
     assert entities.since_value("24h") > entities.since_value("7d") > entities.since_value("nonsense", 30)
+
+
+MARKETS = {"entities": [
+    {"id": "index:^NZ50", "kind": "index", "name": "NZX 50", "names": {"en": ["NZX 50", "NZ sharemarket"]}, "yahoo": "^NZ50"},
+    {"id": "currency:NZDUSD=X", "kind": "currency", "name": "NZD/USD",
+     "names": {"en": ["New Zealand dollar", "kiwi dollar", "the kiwi"]},
+     "context": ["traders", "markets", "per cent", "%", "US cents"], "exclude": ["kiwifruit"],
+     "related": ["bank:RBNZ"], "yahoo": "NZDUSD=X"},
+    {"id": "currency:NZDAUD=X", "kind": "currency", "name": "NZD/AUD", "names": {"en": ["New Zealand dollar"]},
+     "context": ["markets", "Australian cents"], "yahoo": "NZDAUD=X"},
+    {"id": "currency:JPY=X", "kind": "currency", "name": "USD/JPY", "names": {"en": ["yen"]},
+     "context": ["markets", "per dollar"], "related": ["bank:BOJ"], "yahoo": "JPY=X"},
+    {"id": "commodity:GC=F", "kind": "commodity", "name": "Gold", "names": {"en": ["gold price", "spot gold", "bullion"]},
+     "context": ["ounce", "futures", "price"], "exclude": ["medal", "Olympic", "Gold Coast"], "yahoo": "GC=F"},
+    {"id": "bank:RBNZ", "kind": "bank", "name": "Reserve Bank of New Zealand", "names": {"en": ["RBNZ", "Reserve Bank"]}},
+    {"id": "bank:BOJ", "kind": "bank", "name": "Bank of Japan", "names": {"en": ["BOJ", "Bank of Japan"]}},
+]}
+
+
+def test_market_names_need_context_and_skip_excluded_words():
+    write_in("marketmonitor-markets.json", MARKETS)
+    f = names.Finder([e for e in names.load_entities() if e["kind"] != "country"])
+    find = lambda t: set(f.find(t, "en"))
+    assert find("Yen sags as markets brace for BOJ hike") >= {"currency:JPY=X", "bank:BOJ"}     # 'Yen' at the start too
+    assert find("New Zealand dollar slides to 57 US cents") >= {"currency:NZDUSD=X", "currency:NZDAUD=X"}
+    assert "currency:NZDUSD=X" not in find("New Zealand dollar coin design unveiled")           # no market word
+    assert "currency:NZDUSD=X" in find("New Zealand dollar weakens")                           # a move counts as context
+    pair = names.Finder([{"id": "currency:NZDAUD=X", "kind": "currency", "names": {"en": ["NZD/AUD"]}}])
+    assert pair.find("NZD/AUD slips", "en") and not pair.find("Yen sags; NZD, AUD slip", "en")
+    assert "currency:NZDUSD=X" not in find("The kiwi dollar fell as kiwifruit exports slump")  # exclude word
+    assert "commodity:GC=F" in find("Spot gold rose 1% to $2,650 an ounce")
+    assert "commodity:GC=F" not in find("Bullion price no help: Olympic medal winners melt theirs down")
+    assert not find("Gold Coast price of homes rises")
+    assert "commodity:GC=F" in f.find("Gold Coast gold price", "en", rules=False)              # rules can be skipped
+
+
+def test_market_stories_related_direction_wrap_and_symbol_lookup():
+    setup_news()
+    write_in("marketmonitor-markets.json", MARKETS)
+    heads = [("NZ sharemarket closes higher as NZX 50 gains 0.8 per cent", 3),
+             ("New Zealand dollar slides against greenback as traders eye RBNZ", 2),
+             ("RBNZ cuts the official cash rate to 2.25 per cent", 3)]
+    web = TestClient(app)
+    with db.opened() as con:
+        fastpath.finder(con)
+        srcs = [r[0] for r in con.execute("SELECT id FROM sources WHERE on_=1 AND kind='rss' AND language='en' LIMIT 4")]
+        now = entities._iso(datetime.now(timezone.utc))
+        sids = []
+        with con:
+            for h, n in heads:
+                sid = con.execute("INSERT INTO stories(title, first_seen, last_seen, articles, outlets, languages, themes) "
+                                  "VALUES (?,?,?,?,?,1,'economy')", (h, now, now, n, n)).lastrowid
+                sids.append(sid)
+                for k in range(n):
+                    aid = con.execute("INSERT INTO articles(source_id, url, url_key, language, published_at, seen_at, headline, "
+                                      "lead) VALUES (?,?,?,?,?,?,?,?)", (srcs[k], f"https://m/{sid}/{k}", f"m/{sid}/{k}", "en",
+                                                                         now, now, h, "Markets wrap for the day.")).lastrowid
+                    con.execute("INSERT INTO story_articles(story_id, article_id) VALUES (?,?)", (sid, aid))
+        fastpath.run(con, {})
+        entities.run(con, {})
+        got = {(r[0], r[1]): (r[2], r[3]) for r in con.execute(
+            "SELECT story_id, entity_id, via, direction FROM story_entities")}
+        assert got[(sids[0], "index:^NZ50")] == (None, "up")
+        assert got[(sids[1], "currency:NZDUSD=X")] == (None, "down")
+        assert got[(sids[2], "currency:NZDUSD=X")] == ("bank:RBNZ", None)     # through its central bank
+        assert (sids[2], "currency:NZDAUD=X") not in got                      # NZD/AUD lists no related bank
+        wraps = {r[0]: r[1] for r in con.execute("SELECT id, market_wrap FROM stories")}
+        assert wraps[sids[0]] == 1 and wraps[sids[2]] == 0
+        assert con.execute("SELECT market_moving FROM stories WHERE id=?", (sids[1],)).fetchone()[0] == 1
+
+    r = web.get("/api/entity/currency:NZDUSD%3DX/stories?since=7d&limit=20")
+    assert r.status_code == 200
+    st = r.json()["stories"]
+    assert [s["id"] for s in st] == [sids[1], sids[2]]                      # direct first, then via
+    assert st[0]["direction"] == "down" and st[0]["via"] is None and st[1]["via"] == "bank:RBNZ"
+    assert st[0]["url"].endswith(f"/story/{sids[1]}") and st[0]["summary"] == "Markets wrap for the day."
+    assert {"id", "title", "summary", "first_seen", "outlets", "market_moving", "url"} <= set(st[0])
+    assert web.get("/api/entity/index:%5ENZ50/stories").json()["stories"][0]["market_wrap"] is True
+    e = web.get("/api/entity/currency:NZDUSD%3DX").json()
+    assert e["yahoo"] == "NZDUSD=X" and e["related"] == ["bank:RBNZ"] and "traders" in e["context"]
+    assert [x["id"] for x in web.get("/api/entities?kind=currency").json()["entities"]] and all(
+        x["kind"] == "currency" for x in web.get("/api/entities?kind=currency").json()["entities"])
+    # by Yahoo symbol, whatever the kind; a proper entry wins over an old company: stand-in
+    write_in("markets.json", {"entities": [{"id": "company:^NZ50", "kind": "index", "name": "NZX 50", "yahoo": "^NZ50",
+                                            "names": {"en": ["NZX 50"]}}]})
+    with db.opened() as con:
+        fastpath.finder(con)
+        assert entities.by_symbol(con, "^NZ50") == "index:^NZ50"
+        assert entities.by_symbol(con, "GC=F") == "commodity:GC=F" and entities.by_symbol(con, "NOPE") is None
+    assert web.get("/api/entity/by-symbol/NZDUSD%3DX/stories").json()["entity"]["id"] == "currency:NZDUSD=X"
+    assert web.get("/api/entity/by-symbol/%5ENZ50/stories").json()["entity"]["id"] == "index:^NZ50"
+    assert web.get("/api/entity/by-symbol/ZZZ/stories").status_code == 404
+    page = web.get("/entities?kind=currency")
+    assert page.status_code == 200 and "NZDUSD=X" in page.text and "Companies, sectors and markets" in page.text

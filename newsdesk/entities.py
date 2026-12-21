@@ -9,20 +9,37 @@ A story is about an entity when it is named in 2+ of its articles or in a quarte
 story of 1-2 articles), the same rule as themes.
 
 Market-moving is a tag, not part of the score: the story has the markets theme, or the economy theme and names
-a company or sector.
+a company, sector or market topic (index, currency, rate, commodity, crypto, central bank, key data).
+
+Market topics (see names.py) add three things here:
+- related: a story about bank:RBNZ also belongs to currency:NZDUSD=X when that entry lists it, marked `via`. Found
+  only that way, the related id must be named in 2+ of the story's articles (weaker evidence).
+- direction: up / down when the story's headlines that name the entity all say it rose or all say it fell
+  ("kiwi slides" = down). A hint only; none for stories found via a related id.
+- market wrap: a daily close report ("NZ sharemarket closes higher") is flagged on the story.
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
+import re
 from datetime import datetime, timedelta, timezone
 
 from newsdesk import config
 
 RETAG_DAYS = 7
 RETAG_BATCH = 20000
-MARKET_KINDS = ("company", "sector")
+MARKET_KINDS = ("company", "sector", "index", "currency", "rate", "commodity", "crypto", "bank", "data")
+NO_DIRECTION = ("sector", "bank", "data")
+UP = re.compile(r"(?<!\w)(rise[sn]?|rising|rose|gain(s|ed)?|climb(s|ed)?|jump(s|ed)?|rall(y|ies|ied)|surge[sd]?|soar(s|ed)?|"
+                r"higher|firm(s|ed|er)|strengthen(s|ed)?|advance[sd]?|record high|rebound(s|ed)?|up \d)(?!\w)", re.I)
+DOWN = re.compile(r"(?<!\w)(fall(s|en)?|fell|slide[sd]?|slid|drop(s|ped)?|dip(s|ped)?|slump(s|ed)?|sink(s)?|sank|"
+                  r"tumble[sd]?|plunge[sd]?|weaken(s|ed)?|lower|ease[sd]?|sag(s|ged)?|retreat(s|ed)?|slip(s|ped)?|"
+                  r"skid(s|ded)?|down \d)(?!\w)", re.I)
+WRAP = re.compile(r"(share ?market|stocks?|shares|markets?|Wall St(reet)?|NZX|ASX|FTSE|Nikkei|Dow|S&P|Nasdaq|bourse|"
+                  r"equities)\b[^.?!]{0,40}\b(close[sd]?|closing|end(s|ed)?|finish(es|ed)?|wrap)\b|market (close|wrap)|"
+                  r"closing bell|at the close|market update:", re.I)
 
 
 def _iso(dt: datetime) -> str:
@@ -46,7 +63,7 @@ def _write(name: str, d: dict) -> None:
 
 def names_loaded(con, others: list[dict], problems: list[str]) -> None:
     """Called when the name files were (re)read: note problems and ask for a re-tag when the names changed."""
-    key = hashlib.sha1(json.dumps([[e["id"], e["names"], e.get("tickers") or []] for e in
+    key = hashlib.sha1(json.dumps([[e["id"], e["names"], e.get("tickers") or [], e.get("rules") or {}] for e in
                                    sorted(others, key=lambda e: e["id"])], sort_keys=True).encode()).hexdigest()
     old = _read("entity_names.json") or {}
     _write("entity_names.json", {"key": key, "entities": len(others), "problems": problems,
@@ -128,19 +145,69 @@ def refresh_stories(con, days: float = 3) -> int:
                 t = r["p"]
         if t and (r["sid"] not in starts or t < starts[r["sid"]]):
             starts[r["sid"]] = t
-    kinds = {r[0]: r[1] for r in con.execute("SELECT id, kind FROM entities WHERE kind<>'country'")}
+    kinds, related = {}, {}
+    for r in con.execute("SELECT id, kind, rules FROM entities WHERE kind<>'country'"):
+        kinds[r[0]] = r[1]
+        rel = (json.loads(r[2]) if r[2] else {}).get("related") or []
+        if rel:
+            related[r[0]] = rel
+    heads: dict[int, list] = {}
+    for r in con.execute(
+            "SELECT sa.story_id sid, a.headline h, a.language l, (SELECT t.text FROM translations t WHERE t.article_id=a.id "
+            "AND t.field='headline' ORDER BY t.made_at DESC LIMIT 1) en FROM stories st JOIN story_articles sa ON sa.story_id=st.id "
+            "JOIN articles a ON a.id=sa.article_id WHERE st.status<>'merged' AND st.last_seen>=?", (since,)):
+        heads.setdefault(r["sid"], []).append((r["h"] or "", r["l"], r["en"]))
+    finder = _headline_finder(con) if heads else None
     with con:
         con.execute("DELETE FROM story_entities WHERE story_id IN (SELECT id FROM stories WHERE status='merged')")
         for sid, st in stories.items():
             con.execute("DELETE FROM story_entities WHERE story_id=?", (sid,))
-            got = {e: n for e, n in (hits.get(sid) or {}).items() if n >= need(st["articles"] or 0) and e in kinds}
-            con.executemany("INSERT INTO story_entities(story_id, entity_id, articles) VALUES (?,?,?)",
-                            [(sid, e, n) for e, n in got.items()])
+            h = hits.get(sid) or {}
+            got = {e: n for e, n in h.items() if n >= need(st["articles"] or 0) and e in kinds}
+            via = {}
+            for e, rel in related.items():
+                if e not in got:
+                    for x in rel:
+                        if x in got and got[x] >= 2:   # through a related id only: needs 2+ articles naming it
+                            via[e] = x
+                            break
+            hs = heads.get(sid) or []
+            dirs = {}
+            for e in got:
+                if kinds[e] in NO_DIRECTION or not hs:
+                    continue
+                dirs[e] = direction(finder, e, hs)
+            con.executemany("INSERT INTO story_entities(story_id, entity_id, articles, via, direction) VALUES (?,?,?,?,?)",
+                            [(sid, e, n, None, dirs.get(e)) for e, n in got.items()]
+                            + [(sid, e, got[x], x, None) for e, x in via.items()])
             th = set((st["themes"] or "").split(","))
             moving = int("markets" in th or ("economy" in th and any(kinds.get(e) in MARKET_KINDS for e in got)))
-            con.execute("UPDATE stories SET started_at=?, market_moving=? WHERE id=?",
-                        (starts.get(sid) or st["first_seen"], moving, sid))
+            wrap = int(any(WRAP.search(en or hl) for hl, _, en in hs))
+            con.execute("UPDATE stories SET started_at=?, market_moving=?, market_wrap=? WHERE id=?",
+                        (starts.get(sid) or st["first_seen"], moving, wrap, sid))
     return len(stories)
+
+
+def _headline_finder(con):
+    from newsdesk import fastpath
+    return fastpath.others_finder(con)
+
+
+def direction(finder, eid: str, heads: list) -> str | None:
+    """'up' / 'down' when the headlines that name the entity agree (2 to 1 or better) and each says one way only."""
+    up = down = 0
+    for h, lang, en in heads:
+        for text, l in ((h, lang), (en, "en")):
+            if text and eid in finder.find(text, l, rules=False):
+                u, d = bool(UP.search(text)), bool(DOWN.search(text))
+                if u != d:
+                    up, down = up + u, down + d
+                break
+    if up >= 2 * down and up:
+        return "up"
+    if down >= 2 * up and down:
+        return "down"
+    return None
 
 
 def run(con, s: dict | None = None) -> int:
@@ -163,7 +230,7 @@ def listing(con, kind: str = "", days: float = 7) -> list[dict]:
         where.append("e.kind=?")
         args.append(kind)
     rows = con.execute(
-        "SELECT e.id, e.kind, e.name, e.tickers, e.source, "
+        "SELECT e.id, e.kind, e.name, e.tickers, e.source, e.rules, "
         "(SELECT COUNT(*) FROM story_entities x JOIN stories st ON st.id=x.story_id WHERE x.entity_id=e.id AND st.last_seen>=?) stories, "
         "(SELECT COUNT(*) FROM mentions m JOIN articles a ON a.id=m.article_id WHERE m.entity_id=e.id AND a.seen_at>=?) articles "
         f"FROM entities e WHERE {' AND '.join(where)} ORDER BY stories DESC, articles DESC, e.name", args).fetchall()
@@ -171,6 +238,9 @@ def listing(con, kind: str = "", days: float = 7) -> list[dict]:
     for r in rows:
         d = dict(r)
         d["tickers"] = json.loads(d["tickers"]) if d["tickers"] else []
+        rules = json.loads(d.pop("rules")) if d.get("rules") else {}
+        d["yahoo"] = rules.get("yahoo")
+        d["related"] = rules.get("related") or []
         out.append(d)
     return out
 
@@ -191,7 +261,7 @@ def since_value(since: str, default_days: float = 7) -> str:
 
 
 STORY_COLS = ("st.id, st.title, st.first_seen, st.started_at, st.last_seen, st.articles, st.outlets, st.languages, "
-              "st.score, st.sides, st.themes, st.countries, st.market_moving")
+              "st.score, st.sides, st.themes, st.countries, st.market_moving, st.market_wrap")
 
 
 def story_row(con, r, link_base: str = "") -> dict:
@@ -207,16 +277,31 @@ def story_row(con, r, link_base: str = "") -> dict:
     d["outlet_names"] = [x[0] for x in con.execute(
         "SELECT o.name FROM story_articles sa JOIN articles a ON a.id=sa.article_id JOIN sources s ON s.id=a.source_id "
         "JOIN outlets o ON o.id=s.outlet_id WHERE sa.story_id=? GROUP BY o.id ORDER BY COUNT(*) DESC LIMIT 12", (d["id"],))]
-    d["link"] = f"{link_base}/story/{d['id']}"
+    d["market_wrap"] = bool(d.get("market_wrap"))
+    d["link"] = d["url"] = f"{link_base}/story/{d['id']}"
+    d["summary"] = story_summary(con, d["id"])
     return d
+
+
+def story_summary(con, sid: int) -> str | None:
+    """One line: the most reported event's summary, else the English lead of its first article."""
+    r = con.execute("SELECT summary FROM events WHERE story_id=? AND summary IS NOT NULL "
+                    "ORDER BY COALESCE(json_array_length(articles),0) DESC, id LIMIT 1", (sid,)).fetchone()
+    if r:
+        return r[0]
+    r = con.execute("SELECT COALESCE((SELECT t.text FROM translations t WHERE t.article_id=a.id AND t.field='lead' "
+                    "ORDER BY t.made_at DESC LIMIT 1), a.lead) FROM story_articles sa JOIN articles a ON a.id=sa.article_id "
+                    "WHERE sa.story_id=? AND COALESCE(a.lead,'')<>'' ORDER BY a.wire_of IS NOT NULL, a.id LIMIT 1",
+                    (sid,)).fetchone()
+    return (r[0][:400] if r and r[0] else None)
 
 
 def entity_stories(con, eid: str, since: str = "", min_outlets: int = 1, limit: int = 100,
                    link_base: str = "") -> list[dict]:
     rows = con.execute(
-        f"SELECT {STORY_COLS} FROM story_entities x JOIN stories st ON st.id=x.story_id "
+        f"SELECT {STORY_COLS}, x.via, x.direction FROM story_entities x JOIN stories st ON st.id=x.story_id "
         "WHERE x.entity_id=? AND st.status<>'merged' AND st.last_seen>=? AND st.outlets>=? "
-        "ORDER BY COALESCE(st.score,0) DESC, st.last_seen DESC LIMIT ?",
+        "ORDER BY x.via IS NOT NULL, COALESCE(st.score,0) DESC, st.last_seen DESC LIMIT ?",
         (eid, since_value(since), min_outlets, limit)).fetchall()
     return [story_row(con, r, link_base) for r in rows]
 
@@ -239,3 +324,24 @@ def entity_articles(con, eid: str, since: str = "", limit: int = 200, link_base:
         r["establishment"], r["establishment_from"] = ln.get("est"), ln.get("est_from")
         r["read"] = f"{link_base}/read/{r['id']}"
     return rows
+
+
+def by_symbol(con, symbol: str) -> str | None:
+    """The entity for a Yahoo symbol, whatever its kind: its `yahoo` field first, then an id ending in :SYMBOL whose
+    prefix is its kind (index:^NZ50 before an old company:^NZ50 stand-in), then a stock ticker."""
+    sym = symbol.strip()
+    rows = con.execute("SELECT id, kind, rules, tickers FROM entities WHERE kind<>'country' AND "
+                       "(id LIKE ? ESCAPE '\\' OR rules LIKE ? ESCAPE '\\' OR tickers LIKE ? ESCAPE '\\')",
+                       ("%:" + _esc(sym), "%" + _esc(json.dumps(sym)) + "%", "%" + _esc(json.dumps(sym)) + "%")).fetchall()
+    best = None
+    for r in rows:
+        rules = json.loads(r["rules"]) if r["rules"] else {}
+        rank = (0 if rules.get("yahoo") == sym else 1 if r["id"].split(":", 1)[1] == sym else 2 if sym in json.loads(
+            r["tickers"] or "[]") else 9, 0 if r["id"].split(":", 1)[0] == r["kind"] else 1, r["id"])
+        if rank[0] < 9 and (best is None or rank < best[0]):
+            best = (rank, r["id"])
+    return best[1] if best else None
+
+
+def _esc(v: str) -> str:
+    return v.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
