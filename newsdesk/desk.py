@@ -156,7 +156,7 @@ def panels(con) -> dict:
     return {
         "storylines": week["storylines"][:5], "rising": week["rising"][:3], "quiet": week["quiet"][:3],
         "ahead": week["ahead"][:5], "forecasts": fc[:4],
-        "updates": updates.latest(con, hours=24, limit=4), "most_read": wiki,
+        "updates": updates.latest(con, hours=24, limit=4, english_only=True), "most_read": wiki,
     }
 
 
