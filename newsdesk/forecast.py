@@ -376,6 +376,24 @@ def latest(con, lid: int | None = None) -> list[dict]:
     return list(out.values())
 
 
+def settled(con, since: str = "", limit: int = 2000) -> list[dict]:
+    """Forecasts already scored, newest first (for worldmodel's predictions record): each one chance, what it
+    was about, its base rate, and whether it happened (outcome 1 or 0)."""
+    rows = con.execute(
+        "SELECT f.id, f.storyline_id, l.title, l.countries, f.made_at, f.horizon_days, f.kind, f.chance, f.method, "
+        "f.outcome, f.scored_at, f.detail FROM forecasts f JOIN storylines l ON l.id=f.storyline_id "
+        "WHERE f.outcome IS NOT NULL AND f.made_at>=? ORDER BY f.made_at DESC, f.id LIMIT ?",
+        (since or "", max(1, min(int(limit), 10000)))).fetchall()
+    out = []
+    for r in rows:
+        d = json.loads(r["detail"] or "{}")
+        out.append({"id": r["id"], "storyline": r["storyline_id"], "title": r["title"], "countries": _split(r["countries"]),
+                    "made_at": r["made_at"], "as_of": d.get("as_of"), "horizon_days": r["horizon_days"], "kind": r["kind"],
+                    "chance": r["chance"], "base": d.get("base"), "cases": d.get("cases"), "method": r["method"],
+                    "outcome": r["outcome"], "scored_at": r["scored_at"]})
+    return out
+
+
 def record(con) -> dict:
     """How settled forecasts did: count, Brier score, and against the base rate they carried."""
     rows = con.execute("SELECT kind, horizon_days, chance, outcome, detail FROM forecasts WHERE outcome IS NOT NULL").fetchall()

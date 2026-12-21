@@ -1827,6 +1827,12 @@ def api_forecasts(storyline: int | None = None) -> dict:
             "backtest": forecast.backtest_saved(), "record": _ro(forecast.record) or {}}
 
 
+@app.get("/api/forecasts/settled")
+def api_forecasts_settled(since: str = "", limit: int = 2000) -> list[dict]:
+    """Every scored forecast made since a day (ISO), newest first, with whether it happened (outcome 1/0)."""
+    return _ro(forecast.settled, since[:25], limit) or []
+
+
 FC_LABEL = {"escalate": "Escalates", "calm": "Calms", "end": "Ends"}
 
 
