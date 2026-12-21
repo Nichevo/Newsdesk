@@ -6,6 +6,12 @@ writing in/names.json ({"entities": [{"id": "country:NZL", "kind": "country", "n
 in/marketmonitor.json with companies and sectors, which may carry stock "tickers"). Every in/*.json is read; a
 broken one is skipped. The files are read again when they change.
 
+Market topics (index:^NZ50, currency:NZDUSD=X, rate:^TNX, commodity:GC=F, crypto:BTC-USD, bank:RBNZ, data:NZ-CPI)
+are entities like companies, with three optional rules (see RULES): "context" = the article must also hold one of
+these words (gold counts beside "ounce" or "futures"), "exclude" = drop the match when one of these words is there
+(medal, Olympic), "related" = ids whose stories also belong to this one (the RBNZ for the New Zealand dollar; see
+entities.py). "yahoo" (the symbol) and "country" are kept for lookups.
+
 Matching per language: whole words for most; word starts for languages that change word
 endings (Russian, Ukrainian, Turkish, German, Indonesian); anywhere in the text for scripts
 without spaces or with attached prefixes (Chinese, Japanese, Korean, Arabic, Persian, Hebrew,
@@ -57,6 +63,15 @@ TICKER_RX = re.compile(rf"\$([A-Za-z0-9][A-Za-z0-9.\-]{{0,11}})|\(([A-Z0-9][A-Z0
 WORD = re.compile(r"\w+")
 
 
+RULES = ("context", "exclude", "related")
+KEEP = ("yahoo", "country")
+# words that show a market moved; they also count as context for entities that ask for context
+MOVE_WORDS = ("rise", "rises", "rising", "rose", "gain", "climb", "jump", "rally", "rallies", "surge", "soar", "higher",
+              "firm", "strengthen", "advance", "record high", "fall", "falls", "fell", "slide", "slid", "drop", "dip",
+              "slump", "sink", "sank", "tumble", "plunge", "weaken", "lower", "ease", "eases", "eased", "sag", "retreat",
+              "lowest", "highest", "low against", "high against")
+
+
 def bare_ticker(t: str) -> bool:
     """A ticker counts on its own (NVDA) only when it is 3+ capital letters and not a common word; short ones
     (F, GM, BP) would match too much text and count only as $F, (F) or NYSE: F."""
@@ -92,7 +107,16 @@ def load_entities(problems: list | None = None) -> list[dict]:
                 if cur is None:
                     cur = out[eid] = {"id": eid, "kind": str(e.get("kind") or eid.split(":", 1)[0]),
                                       "name": str(e.get("name") or eid), "worldmodel_id": e.get("worldmodel_id"),
-                                      "names": {}, "tickers": [], "source": f.name}
+                                      "names": {}, "tickers": [], "source": f.name, "rules": {}}
+                rules = cur.setdefault("rules", {})
+                for k in RULES:
+                    v = e.get(k)
+                    if v:
+                        v = [v] if isinstance(v, str) else [str(x) for x in v]
+                        rules[k] = sorted(set(rules.get(k, [])) | {x for x in v if x.strip()})
+                for k in KEEP:
+                    if e.get(k) and not rules.get(k):
+                        rules[k] = str(e[k])
                 for l, v in (e.get("names") or {}).items():
                     v = [v] if isinstance(v, str) else [str(x) for x in v]
                     cur["names"][l] = sorted(set(cur["names"].get(l, [])) | set(v))
@@ -119,11 +143,13 @@ def save_entities(con, ents: list[dict]) -> int:
             con.execute("DELETE FROM entity_names WHERE entity_id=?", (eid,))
             con.execute("DELETE FROM entities WHERE id=?", (eid,))
         for e in ents:
-            con.execute("INSERT INTO entities(id, kind, name, worldmodel_id, tickers, source) VALUES (?,?,?,?,?,?) "
+            con.execute("INSERT INTO entities(id, kind, name, worldmodel_id, tickers, source, rules) VALUES (?,?,?,?,?,?,?) "
                         "ON CONFLICT(id) DO UPDATE SET kind=excluded.kind, name=excluded.name, "
-                        "worldmodel_id=excluded.worldmodel_id, tickers=excluded.tickers, source=excluded.source",
+                        "worldmodel_id=excluded.worldmodel_id, tickers=excluded.tickers, source=excluded.source, "
+                        "rules=excluded.rules",
                         (e["id"], e["kind"], e["name"], e.get("worldmodel_id"),
-                         json.dumps(e.get("tickers") or []) if e.get("tickers") else None, e.get("source")))
+                         json.dumps(e.get("tickers") or []) if e.get("tickers") else None, e.get("source"),
+                         json.dumps(e["rules"], sort_keys=True) if e.get("rules") else None))
             con.execute("DELETE FROM entity_names WHERE entity_id=?", (e["id"],))
             for l, v in e["names"].items():
                 con.executemany("INSERT OR IGNORE INTO entity_names(entity_id, language, name) VALUES (?,?,?)",
@@ -140,6 +166,13 @@ def _pattern(name: str, lang: str) -> str:
     return rf"(?<!\w){n}(?!\w)"
 
 
+def _any_rx(words) -> re.Pattern | None:
+    """Any of these words or phrases, at a word start, any case ("price" also finds "prices"; "%" anywhere)."""
+    words = sorted({str(w).strip() for w in words if str(w).strip()}, key=len, reverse=True)
+    parts = [(r"(?<!\w)" if w[:1].isalnum() else "") + re.escape(w) for w in words]
+    return re.compile("|".join(parts), re.I) if parts else None
+
+
 class Finder:
     """Finds entities in text, per language. Build once, use for many articles.
 
@@ -148,58 +181,73 @@ class Finder:
     looked up in a dict, so the time per article hardly grows with the number of names."""
 
     def __init__(self, ents: list[dict]):
-        by_lang: dict[str, list[tuple[str, str]]] = {}
-        self.words: dict[tuple, str] = {}
+        by_lang: dict[str, dict[str, list[str]]] = {}
+        self.words: dict[tuple, list[str]] = {}   # one name can belong to several entities (NZD/USD and NZD/AUD)
         self.tickers: dict[str, str] = {}
+        self.rules: dict[str, tuple] = {}
+        add = lambda d, k, eid: d.setdefault(k, []).append(eid) if eid not in d.get(k, []) else None
         for e in ents:
             plain = e["kind"] != "country"
             for l, v in e["names"].items():
                 for n in v:
                     if len(n) < 2:
                         continue
-                    if plain and l not in ANYWHERE_LANGS and l not in STEM_LANGS:
-                        key = tuple(WORD.findall(n))
-                        if key:
-                            self.words.setdefault(key, e["id"])
-                            continue
-                    by_lang.setdefault(l, []).append((n, e["id"]))
+                    # a name written in lower case ("yen", "bitcoin") also counts at the start of a headline
+                    forms = {n, n[0].upper() + n[1:]} if plain and n[0].islower() else {n}
+                    for n2 in forms:
+                        if plain and l not in ANYWHERE_LANGS and l not in STEM_LANGS:
+                            key = tuple(WORD.findall(n2))
+                            if key:
+                                add(self.words, key, e["id"])
+                                continue
+                        add(by_lang.setdefault(l, {}), n2, e["id"])
             for t in e.get("tickers") or []:
                 t = str(t).strip()
                 if t and len(t) <= 12:
                     self.tickers.setdefault(t, e["id"])
                     if bare_ticker(t):
-                        self.words.setdefault((t,), e["id"])
+                        add(self.words, (t,), e["id"])
+            r = e.get("rules") or {}
+            if r.get("context") or r.get("exclude"):
+                ctx = list(r.get("context") or [])
+                self.rules[e["id"]] = (_any_rx(ctx + list(MOVE_WORDS)) if ctx else None, _any_rx(r.get("exclude") or []))
         self.longest = max((len(k) for k in self.words), default=0)
-        self.lookup: dict[str, dict[str, str]] = {}
+        self.lookup: dict[str, dict[str, list[str]]] = {}
         self.rx: dict[str, re.Pattern] = {}
-        for l, pairs in by_lang.items():
-            pairs.sort(key=lambda p: -len(p[0]))
+        for l, by_name in by_lang.items():
+            pairs = sorted(by_name.items(), key=lambda p: -len(p[0]))
             self.lookup[l] = {}
             parts = []
-            for i, (n, eid) in enumerate(pairs):
+            for i, (n, eids) in enumerate(pairs):
                 g = f"g{i}"
-                self.lookup[l][g] = eid
+                self.lookup[l][g] = eids
                 parts.append(f"(?P<{g}>{_pattern(n, l)})")
             self.rx[l] = re.compile("|".join(parts))
 
-    def find(self, text: str, lang: str | None) -> dict[str, int]:
+    def find(self, text: str, lang: str | None, rules: bool = True) -> dict[str, int]:
+        """Entity id -> times named. With rules, an entity that asks for context words is kept only when one is in
+        the text, and one with exclude words is dropped when one is there."""
         hits: dict[str, int] = {}
+
+        def hit(eids):
+            for eid in eids:
+                hits[eid] = hits.get(eid, 0) + 1
+
         for l in {"en", lang or "en", "*"}:
             rx = self.rx.get(l)
             if not rx:
                 continue
             for m in rx.finditer(text):
-                eid = self.lookup[l][m.lastgroup]
-                hits[eid] = hits.get(eid, 0) + 1
+                hit(self.lookup[l][m.lastgroup])
         if self.words:
             toks = WORD.findall(text)
             i = 0
             while i < len(toks):
                 step = 1
                 for k in range(min(self.longest, len(toks) - i), 0, -1):
-                    eid = self.words.get(tuple(toks[i:i + k]))
-                    if eid:
-                        hits[eid] = hits.get(eid, 0) + 1
+                    eids = self.words.get(tuple(toks[i:i + k]))
+                    if eids:
+                        hit(eids)
                         step = k
                         break
                 i += step
@@ -208,5 +256,10 @@ class Finder:
                 t = (m.group(1) or m.group(2) or m.group(3) or "").rstrip(".-")
                 eid = self.tickers.get(t)
                 if eid and not bare_ticker(t):  # bare-able tickers were already counted as words
-                    hits[eid] = hits.get(eid, 0) + 1
+                    hit([eid])
+        if rules and self.rules:
+            for eid in [x for x in hits if x in self.rules]:
+                ctx, excl = self.rules[eid]
+                if (excl and excl.search(text)) or (ctx and not ctx.search(text)):
+                    del hits[eid]
         return hits

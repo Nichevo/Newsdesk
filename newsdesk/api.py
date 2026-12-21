@@ -1188,7 +1188,7 @@ TRIAL = ('<p class="muted" style="background:#fff7e0;border:1px solid #f0d78c;pa
 
 
 def _tabs(active: str) -> str:
-    tabs = [("/stories", "Stories"), ("/storylines", "Storylines"), ("/entities", "Companies and sectors"),
+    tabs = [("/stories", "Stories"), ("/storylines", "Storylines"), ("/entities", "Companies and markets"),
             ("/stories/check", "Check")]
     return '<div class="filters" style="display:flex;gap:6px;margin:10px 0">' + "".join(
         f'<a class="btn{" on" if h == active else ""}" href="{h}">{n}</a>' for h, n in tabs) + "</div>"
@@ -1266,11 +1266,15 @@ def _base(request: Request) -> str:
 
 
 def _entity_or_404(con, eid: str) -> dict:
-    r = con.execute("SELECT id, kind, name, worldmodel_id, tickers, source FROM entities WHERE id=?", (eid,)).fetchone()
+    r = con.execute("SELECT id, kind, name, worldmodel_id, tickers, source, rules FROM entities WHERE id=?", (eid,)).fetchone()
     if not r:
         raise HTTPException(404, f"No entity {eid}. Add it to a names file in var\\in (read again within 15 minutes).")
     d = dict(r)
     d["tickers"] = json.loads(d["tickers"]) if d["tickers"] else []
+    rules = json.loads(d.pop("rules")) if d.get("rules") else {}
+    d["yahoo"] = rules.get("yahoo")
+    for k in ("context", "exclude", "related"):
+        d[k] = rules.get(k) or []
     d["names"] = {}
     for n in con.execute("SELECT language, name FROM entity_names WHERE entity_id=? ORDER BY language, name", (eid,)):
         d["names"].setdefault(n[0], []).append(n[1])
@@ -1282,6 +1286,19 @@ def api_entities(kind: str = "", days: float = 7) -> dict:
     """Companies, sectors and other non-country entities, with how many stories and articles named them lately."""
     rows = _ro(entities.listing, kind[:20], max(0.04, min(days, 90))) or []
     return {"entities": rows, "problems": entities.problems(), "retagging": entities.retagging()}
+
+
+@app.get("/api/entity/by-symbol/{symbol}/stories")
+def api_symbol_stories(request: Request, symbol: str, since: str = "", min_outlets: int = 1,
+                       limit: int = Query(100, ge=1, le=500)) -> dict:
+    """Stories for a Yahoo symbol (^NZ50, NZDUSD=X, GC=F, NVDA), whatever kind of entity it is."""
+    if not db.db_path().exists():
+        raise HTTPException(503, "No database yet")
+    with db.opened(readonly=True) as con:
+        eid = entities.by_symbol(con, symbol)
+    if not eid:
+        raise HTTPException(404, f"No entity for {symbol}. Add it to a names file in var\\in (read again within 15 minutes).")
+    return api_entity_stories(request, eid, since, min_outlets, limit)
 
 
 @app.get("/api/entity/{eid}")
@@ -1328,19 +1345,22 @@ def entities_page(kind: str = "", days: float = 7) -> str:
             + '</select><button>Show</button></form>')
     rows = "".join(
         f'<tr><td><a href="/stories?entity={e(r["id"])}&days={days:g}&min_outlets=1">{e(r["name"])}</a></td><td>{e(r["kind"])}</td>'
-        f'<td>{e(", ".join(r["tickers"]))}</td><td class="n">{r["stories"]:,}</td><td class="n">{r["articles"]:,}</td>'
+        f'<td>{e(", ".join(r["tickers"]) or (r.get("yahoo") or ""))}</td><td class="n">{r["stories"]:,}</td><td class="n">{r["articles"]:,}</td>'
         f'<td class="muted">{e(r["source"] or "")}</td></tr>' for r in d["entities"])
     probs = "".join(f"<li>{e(p)}</li>" for p in d["problems"])
     rt = d.get("retagging")
     body = f"""{_tabs("/entities")}{form}
-<p class="muted">Companies, sectors and other things other apps asked Newsdesk to watch, from the name files in var\\in
-(MarketMonitor writes marketmonitor.json). Names are matched like country names (case matters); stock tickers count as
-$NVDA, (NVDA) or NASDAQ: NVDA, and bare only when 3+ capital letters. A story is about one when 2+ of its articles (or a quarter) name it.</p>
+<p class="muted">Companies, sectors, markets (share indices, currencies, interest rates, commodities, crypto), central
+banks and key data that other apps asked Newsdesk to watch, from the name files in var\\in (MarketMonitor writes
+marketmonitor.json). Names are matched like country names (case matters); stock tickers count as $NVDA, (NVDA) or
+NASDAQ: NVDA, and bare only when 3+ capital letters. Market names can ask for a context word in the same article
+(gold beside "ounce" or "futures") and drop matches with an exclude word (medal). A story is about one when 2+ of its
+articles (or a quarter) name it; a currency also takes stories about its related central bank or data (shown as "via").</p>
 {f'<p class="muted">Tagging the last week of articles again after a names change (from article {rt["next"]:,} to {rt["upto"]:,}).</p>' if rt else ""}
 {f'<p><b>Problems reading the name files:</b></p><ul>{probs}</ul>' if probs else ""}
-<table><tr><th>Name</th><th>Kind</th><th>Tickers</th><th class="n">Stories</th><th class="n">Articles</th><th>From</th></tr>
+<table><tr><th>Name</th><th>Kind</th><th>Tickers / symbol</th><th class="n">Stories</th><th class="n">Articles</th><th>From</th></tr>
 {rows or '<tr><td colspan=6 class="muted">None yet. Another app adds them by writing a names file into var\\in.</td></tr>'}</table>"""
-    return ui.page("Companies and sectors", "/stories", body, sub="Named things other apps watch")
+    return ui.page("Companies, sectors and markets", "/stories", body, sub="Named things other apps watch")
 
 
 @app.get("/api/story/{sid}")

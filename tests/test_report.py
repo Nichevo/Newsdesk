@@ -23,6 +23,15 @@ def ai_model(answer):
     return httpx.Client(transport=httpx.MockTransport(handler)), calls
 
 
+def build_this_week():
+    """The test news, kept inside this week even when the tests run in the first hours of a Monday (UTC)."""
+    build()
+    start = report.week_start(datetime.now(timezone.utc)).isoformat(timespec="seconds")
+    with db.opened() as con, con:
+        con.execute("UPDATE articles SET seen_at=? WHERE seen_at<?", (start, start))
+        con.execute("UPDATE articles SET published_at=? WHERE published_at<?", (start, start))
+
+
 def test_week_bounds_and_labels():
     t = datetime(2026, 12, 20, 22, 0, tzinfo=timezone.utc)
     st = report.week_start(t)
@@ -31,7 +40,7 @@ def test_week_bounds_and_labels():
 
 
 def test_this_week_so_far_then_written_up_once():
-    build()
+    build_this_week()
     now = datetime.now(timezone.utc)
     with db.opened() as con:
         so_far = report.build(con, report.week_start(now))
@@ -49,7 +58,7 @@ def test_this_week_so_far_then_written_up_once():
 
 
 def test_rising_needs_growth_and_quiet_needs_a_busy_past(monkeypatch):
-    build()
+    build_this_week()
     monkeypatch.setattr(report, "RISING_LEAST", 1)
     now = datetime.now(timezone.utc)
     with db.opened() as con:
@@ -63,7 +72,7 @@ def test_rising_needs_growth_and_quiet_needs_a_busy_past(monkeypatch):
 
 
 def test_ai_write_up_added_once_and_marked():
-    build()
+    build_this_week()
     later = report.week_start() + timedelta(days=7, hours=1)
     c, calls = ai_model({"overview": "A busy week for Ukraine.", "points": ["Drones hit Kyiv"], "watch": ["Talks"]})
     with db.opened() as con:
@@ -87,7 +96,7 @@ def test_ai_write_up_added_once_and_marked():
 
 
 def test_unreadable_ai_answer_is_noted_not_retried():
-    build()
+    build_this_week()
     later = report.week_start() + timedelta(days=7, hours=1)
     c, calls = ai_model({"nothing": 1})
     with db.opened() as con:
