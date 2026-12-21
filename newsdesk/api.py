@@ -8,9 +8,11 @@ articles; /stats has charts over time, /pipeline the stages of analysis and thei
 
 from __future__ import annotations
 
+import asyncio
 import html
 import json
 import re
+from contextlib import asynccontextmanager
 from urllib.parse import parse_qs, urlencode
 from datetime import datetime, timedelta, timezone
 
@@ -19,7 +21,22 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 
 from newsdesk import __version__, attention, desk, forecast, snapshots, trim, updates, config, entities, events, reader, db, gdelt, geo, gpu, measure, pipeline, report, saved, search, slant, stats, stories, summary, themes, ui, worker
 
-app = FastAPI(title="Newsdesk", version=__version__)
+def _quiet_resets(loop, context) -> None:
+    """On Windows, a client that hangs up (a browser tab, another app) makes asyncio print a long
+    ConnectionResetError [WinError 10054] traceback. It is harmless, so it is not shown; anything else is."""
+    exc = context.get("exception")
+    if isinstance(exc, (ConnectionResetError, ConnectionAbortedError, BrokenPipeError)):
+        return
+    loop.default_exception_handler(context)
+
+
+@asynccontextmanager
+async def _lifespan(_app):
+    asyncio.get_running_loop().set_exception_handler(_quiet_resets)
+    yield
+
+
+app = FastAPI(title="Newsdesk", version=__version__, lifespan=_lifespan)
 
 
 def _heartbeat() -> dict:

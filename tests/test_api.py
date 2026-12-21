@@ -38,3 +38,21 @@ def test_desk_shows_sources_and_articles():
     assert "Заголовок &lt;b&gt;" in client.get("/articles").text
     assert client.get("/api/articles", params={"lang": "ru"}).json()[0]["outlet"] == "TASS"
     assert any(r["id"] == "bbc.world" for r in client.get("/api/sources").json())
+
+
+def test_client_hang_ups_are_not_printed():
+    import asyncio
+
+    from newsdesk import api
+    seen = []
+    loop = asyncio.new_event_loop()
+    try:
+        loop.default_exception_handler = lambda ctx: seen.append(ctx)
+        api._quiet_resets(loop, {"message": "x", "exception": ConnectionResetError(10054, "forcibly closed")})
+        assert seen == []
+        api._quiet_resets(loop, {"message": "x", "exception": ValueError("real")})
+        assert len(seen) == 1
+    finally:
+        loop.close()
+    with TestClient(api.app) as web:              # the handler is set when the app starts
+        assert web.get("/api/entities").status_code == 200
