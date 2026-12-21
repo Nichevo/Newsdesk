@@ -19,7 +19,7 @@ from datetime import datetime, timedelta, timezone
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
-from newsdesk import __version__, attention, desk, forecast, snapshots, trim, updates, config, entities, events, reader, db, gdelt, geo, gpu, measure, pipeline, report, saved, search, slant, stats, stories, summary, themes, ui, worker
+from newsdesk import __version__, attention, company, desk, forecast, snapshots, trim, updates, config, entities, events, reader, db, gdelt, geo, gpu, measure, pipeline, report, saved, search, slant, stats, stories, summary, themes, ui, worker
 
 def _quiet_resets(loop, context) -> None:
     """On Windows, a client that hangs up (a browser tab, another app) makes asyncio print a long
@@ -151,7 +151,8 @@ def _lean_cells(d: dict | None) -> str:
     d = d or {}
     return (f'<td class="n">{ui.score_badge(d.get("score"), d.get("story_id"))}</td>'
             f'<td>{ui.lean_badge(d.get("lean"), d.get("lean_from"), d.get("why", ""))}</td>'
-            f'<td>{ui.est_badge(d.get("est"), d.get("est_from"), d.get("why", ""))}</td>')
+            f'<td>{ui.est_badge(d.get("est"), d.get("est_from"), d.get("why", ""))}</td>'
+            f'<td>{ui.tone_badge(d.get("tone"))} {ui.code_tags(d)}</td>')
 
 
 def _article_lean(d: dict | None) -> str:
@@ -162,6 +163,10 @@ def _article_lean(d: dict | None) -> str:
         out += " &middot; " + ui.lean_badge(d["lean"], d.get("lean_from"), d.get("why", ""))
     if d.get("est") is not None:
         out += " " + ui.est_badge(d["est"], d.get("est_from"), d.get("why", ""))
+    if d.get("tone") is not None:
+        out += " " + ui.tone_badge(d["tone"])
+    if ui.code_tags(d):
+        out += " " + ui.code_tags(d)
     if d.get("fixed"):
         out += ' <span class="tag">set by hand</span>'
     return out
@@ -175,6 +180,10 @@ def _lean_tags(d: dict | None) -> str:
         out += " " + ui.lean_badge(d["lean"], d.get("lean_from"), d.get("why", ""))
     if d.get("est") is not None:
         out += " " + ui.est_badge(d["est"], d.get("est_from"), d.get("why", ""))
+    if d.get("tone") is not None:
+        out += " " + ui.tone_badge(d["tone"])
+    if ui.code_tags(d):
+        out += " " + ui.code_tags(d)
     if d.get("fixed"):
         out += ' <span class="tag">set by hand</span>'
     return out
@@ -478,7 +487,7 @@ def articles_page(lang: str = "", country: str = "", sort: str = "newest") -> st
         f'<td>{e(a["outlet"] or "")}<span class="tag own-{e(a["ownership"] or "unknown")}">{e(a["ownership"] or "")}</span></td>'
         f'{_lean_cells(ln.get(a["id"]))}'
         f'<td>{e(a["language"] or "")}</td><td>{e(a["countries"] or "")}</td><td>{_when(a)}</td></tr>'
-        for a in arts) or '<tr><td colspan="9" class="muted">None yet.</td></tr>'
+        for a in arts) or '<tr><td colspan="10" class="muted">None yet.</td></tr>'
     lang_opts = "".join(f'<option value="{e(l)}"{" selected" if l == lang else ""}>{e(l)}</option>'
                         for l in sorted({r["language"] or "" for r in srcs if r["language"]}))
 
@@ -489,7 +498,7 @@ def articles_page(lang: str = "", country: str = "", sort: str = "newest") -> st
 <a href="/search">Full search with more filters</a></form>
 <p class="muted" style="margin:2px 0">Score = importance of the story the article is in (0-100; click it for the story).
 Left/right and establishment are the article's own measure; <i>in italics</i> = its outlet's average until the article is measured. Hover for the reasons.</p>
-<table><tr><th style="width:27%">Headline (original language)</th><th style="width:24%">In English</th><th>Outlet</th><th class="n">Score</th><th>Left/right</th><th>Establishment</th><th>Lang</th><th>Countries</th><th>When</th></tr>{art_html}</table>"""
+<table><tr><th style="width:27%">Headline (original language)</th><th style="width:24%">In English</th><th>Outlet</th><th class="n">Score</th><th>Left/right</th><th>Establishment</th><th>Good/bad, kind</th><th>Lang</th><th>Countries</th><th>When</th></tr>{art_html}</table>"""
     return ui.page("Latest articles", "/articles", body)
 
 
@@ -1250,11 +1259,20 @@ def _company_news(rows: list | None) -> str:
     e = html.escape
     tone = {"positive": "#1a7f37", "negative": "#b42318", "neutral": "#575a66"}
     parts = [f'<span class="tag" style="color:{tone.get(r["tone"], "#575a66")}" title="{e(r["by"])}">{e(r["entity"].split(":", 1)[1])}: '
-             f'{e((r["type"] or "").replace("_", " "))}, {e(r["tone"] or "")} {r["confidence"] or 0:.1f}</span>'
+             f'{e((r["type"] or "").replace("_", " "))}, '
+             + (f'{e(r["tone"] or "")} {r["confidence"] or 0:.1f}' if r["by"] == "model" else "tone not checked yet")
+             + '</span>'
              for r in rows if r["role"] == "subject"]
     passing = [e(r["entity"].split(":", 1)[1]) for r in rows if r["role"] == "mention"]
     return (f'<p class="muted">Company news: {" ".join(parts) or "none"}'
             f'{" &middot; passing mention of " + ", ".join(passing) if passing else ""}</p>')
+
+
+def _story_tone(t: dict | None) -> str:
+    if not t:
+        return ""
+    return (f'<p class="muted">Good or bad news: {ui.tone_badge(t["average"])} &middot; {t["good"]} articles good, '
+            f'{t["bad"]} bad, {t["neutral"]} neutral (of {t["rated"]} read by the model)</p>')
 
 
 def _ents(names: str | None) -> str:
@@ -1383,15 +1401,23 @@ def api_company_news(since: str = "1095d", until: str = "", entity: str = "", ty
     if until:
         where.append("started_at<?")
         args.append(entities.since_value(until))
-    for col, v in (("entity_id", entity), ("type", type), ("tone", tone), ("role", role if role != "all" else "")):
+    for col, v in (("entity_id", entity), ("type", type), ("role", role if role != "all" else "")):
         if v:
             where.append(f"{col}=?")
             args.append(v[:80])
+    if tone == company.NOT_CHECKED:
+        where.append("by NOT LIKE 'ollama:%'")
+    elif tone:                    # a tone is only ever the model's: keyword guesses are not_checked
+        where += ["tone=?", "by LIKE 'ollama:%'"]
+        args.append(tone[:20])
     with db.opened(readonly=True) as con:
-        rows = [dict(r) for r in con.execute(
-            "SELECT story_id, entity_id entity, role, type, tone, confidence, CASE WHEN by LIKE 'ollama:%' THEN 'model' "
-            "ELSE 'keywords' END by, title, started_at, why FROM company_news WHERE " + " AND ".join(where) +
-            " ORDER BY started_at, id LIMIT ?", (*args, limit))]
+        rows = []
+        for r in con.execute("SELECT story_id, entity_id entity, role, type, tone, confidence, by, title, started_at, why "
+                             "FROM company_news WHERE " + " AND ".join(where) + " ORDER BY started_at, id LIMIT ?",
+                             (*args, limit)):
+            d = dict(r)
+            d["tone"], d["confidence"], d["by"] = company.shown(d["by"], d["tone"], d["confidence"])
+            rows.append(d)
     return {"since": args[0], "rows": rows}
 
 
@@ -1471,7 +1497,7 @@ def story_page(sid: int) -> HTMLResponse:
     body = f"""{TRIAL}{_tabs("")}<h2>{e(st["title"])}</h2>
 <p class="muted">{st["articles"]} articles from {st["outlets"]} outlets in {st["languages"]} languages &middot; {e(st["status"])}
 &middot; started {e(_ago(st.get("started_at") or st["first_seen"]))}, first seen {e(_ago(st["first_seen"]))}, latest {e(_ago(st["last_seen"]))}{line} {_tags(st["countries"])}{_themes(st.get("themes"))}{_ents(st.get("entity_names"))}{_moving(st)}</p>
-{_company_news(d.get("company_news"))}
+{_story_tone(d.get("tone"))}{_company_news(d.get("company_news"))}
 <form method="post" action="/story/{sid}/mark" class="filters">Is this one event? {marks}</form>
 {_score_box(d)}{_events_box(_ro(events.for_story, sid) or {})}{_carriers_box(d)}
 <div id="hours"></div>

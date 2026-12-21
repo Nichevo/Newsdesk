@@ -62,20 +62,25 @@ others still load; problems are listed on the Companies, sectors and markets pag
 Every story that names a company gets one `company_news` entry per company (code: `newsdesk/company.py`):
 
 - `role`: `subject` when, after passing mentions are taken out, the company or one of its brands is named in
-  at least one headline of the story (original or English), or 2+ times in an article's text in at least a
-  quarter of its articles; otherwise `mention` (passing; ignore these). Passing mentions: a brand used as a
+  the story's title, or in at least a quarter of its articles (each naming it in its headline, original or
+  English, or 2+ times in its text); otherwise `mention` (passing; ignore these). One headline inside a big
+  story does not make it the subject. Passing mentions: a brand used as a
   place or channel ("posted on X", "circulating on WhatsApp", "a Facebook post", "a video on YouTube", also
   "por WhatsApp", "en Facebook" ...), several of one owner's brands in a row (counted once), and a company named
   only as an example in a list ("tech giants such as Apple, Google and Meta"). A story about the brand itself
   counts ("WhatsApp outage hits millions", "EU fines Facebook"). Brands belong to their owner through the names
-  file (Facebook, Instagram, WhatsApp listed under company:META). Only company subjects appear in a company's
+  file (Facebook, Instagram, WhatsApp listed under company:META). A brand on its own needs the owner's name
+  (Meta, Zuckerberg) in the article's headline or lead, or a business word in the headline (outage, regulator,
+  fined, lawsuit, new feature, rolls out, shares ...): "a fake bond circulates on WhatsApp" is not Meta news. Only company subjects appear in a company's
   `/api/entity/{id}/stories` and in `entities` on a story.
 - `type`: one of `takeover, profit_warning, raised_forecast, analyst_upgrade, analyst_downgrade, leadership,
   buyback, dividend, legal, job_cuts, contract, product, results, other`, from the headlines (first match wins).
   An upgrade or downgrade counts as an analyst's only beside an analyst or rating word.
 - `tone`: `positive`, `negative` or `neutral` (neither, or both) for that company, with `confidence` 0-1 and
-  `by` (`keywords` or `model`). Keywords give an answer at once; the local model reads the story in idle time
-  (step `company`, settings `company_model_on`, `company_model`) and its answer replaces it. In a takeover the
+  `by` `model`, once the local model has read the story (step `company` in idle time, settings
+  `company_model_on`, `company_model`). Until then `tone` is `not_checked`, `confidence` null and `by`
+  `keywords`: keyword guesses are never sent. `?tone=positive` on `/api/company-news` gives only the model's
+  answers; `?tone=not_checked` gives the ones still waiting. In a takeover the
   company named after "to buy" / "bid for" is the target (positive), the one before it the buyer (neutral).
 - Built-in rules for names that are also places or leagues, added to the names file's own: Kathmandu (KMD
   Brands, also counted as a name, with Rip Curl and Oboz) only beside retail words and never beside Nepal,
@@ -84,6 +89,9 @@ Every story that names a company gets one `company_news` entry per company (code
   Santander need company words. See `names.BUILT_IN`.
 - Kept: `company_news` rows hold the story's title, start and first article, are never trimmed, survive a
   rebuild of stories (found again through the first article) and stay when a company leaves the names file.
+  While stories are being made again (or if a story is gone), `/api/entity/{id}/stories` still lists the
+  company's rows from what they kept: `id`, `link` and `url` are null and `kept_only` is true. When the names
+  file changes, company news keeps today's answers until the articles have been tagged again.
   Stories with a company subject from the last 3 years are not slimmed by trimming.
 
 ```json
@@ -112,9 +120,16 @@ Symbols with `^` or `=` can go URL-encoded in the path: `/api/entity/currency:NZ
 A story has: `id, title, started_at, first_seen, last_seen, articles, outlets, languages, score,
 leaning` (outlets by left/centre/right and by establishment), `themes, countries, entities,
 market_moving, market_wrap, company_news, outlet_names, link, url` (the story page), `summary` (its most reported
-event, else the English lead of its first article). Entity story lists add `via` and `direction`. An article has: `headline, en_headline, url, read` (in-app
+event, else the English lead of its first article), `tone` (good or bad news: `{good, bad, neutral, rated,
+average, label}` over the articles the model has read, or null). Entity story lists add `via` and `direction`.
+An article has: `headline, en_headline, url, read` (in-app
 reader with translation), `outlet, outlet_country, ownership, language, published_at, seen_at,
-score, lean, lean_from, establishment, establishment_from, story_id`.
+score, lean, lean_from, establishment, establishment_from, story_id`, and the model's coding (null until read):
+`tone` (-3 very bad news .. +3 very good news, general, not for any one company) with `tone_label`
+(`good`/`bad`/`neutral`), `piece` (`report, analysis, opinion, interview, explainer, live, press_release,
+other`), `certainty` (`confirmed`, `claimed` = rests on one side's word, `unverified`), `sensational` (0-3,
+the headline oversells the story), and `home` (true when the outlet's own country is in the article, false
+when only other countries are, null when it names none).
 
 ## 4. The summary (poll this hourly)
 

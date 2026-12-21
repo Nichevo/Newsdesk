@@ -251,6 +251,36 @@ def lean_badge(v, source: str | None = None, why: str = "") -> str:
             f'{word} {v:+.1f}</span>')
 
 
+def tone_badge(v, why: str = "") -> str:
+    """Good or bad news (the model's -3..+3 for the article)."""
+    if v is None:
+        return '<span class="muted">–</span>'
+    word, col = (("good news", "#1a7f37") if v >= 1 else ("bad news", "#b42318") if v <= -1 else ("neutral", "#575a66"))
+    tip = "How good or bad the news itself is, -3 to +3 (this article)" + (": " + why if why else "")
+    return f'<span class="tag" style="color:{col}" title="{html.escape(tip)}">{word} {v:+.0f}</span>'
+
+
+PIECE_WORDS = {"analysis": "analysis", "opinion": "opinion", "interview": "interview", "explainer": "explainer",
+               "live": "live blog", "press_release": "press release", "other": "other kind"}
+
+
+def code_tags(d: dict) -> str:
+    """Kind of piece (when not a plain report), claimed / unverified, sensational headline, home or foreign news."""
+    out = []
+    if d.get("piece") in PIECE_WORDS:
+        out.append(f'<span class="tag" title="Kind of piece (model)">{PIECE_WORDS[d["piece"]]}</span>')
+    if d.get("certainty") in ("claimed", "unverified"):
+        tip = ("Rests on what one side says" if d["certainty"] == "claimed" else "Rumour or unverified material")
+        out.append(f'<span class="tag" style="color:#b7791f" title="{tip} (model)">{d["certainty"]}</span>')
+    if (d.get("sensational") or 0) >= 2:
+        out.append(f'<span class="tag" style="color:#b42318" title="The headline oversells the story ({d["sensational"]}/3, model)">'
+                   f'sensational headline</span>')
+    if d.get("home") is not None:
+        out.append(f'<span class="tag" title="Whether the outlet\'s own country is in the article">'
+                   f'{"home news" if d["home"] else "foreign news"}</span>')
+    return " ".join(out)
+
+
 def est_badge(v, source: str | None = None, why: str = "") -> str:
     if v is None:
         return '<span class="muted">–</span>'
