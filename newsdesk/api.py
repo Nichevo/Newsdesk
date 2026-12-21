@@ -258,12 +258,15 @@ def _story_card(s: dict) -> str:
             f'<span class="muted">{e(tags)}</span></a>')
 
 
-def _panel(title: str, href: str, more: str, sub: str, rows: list[tuple[str, str, str, str]]) -> str:
-    """rows: (text, link or '', value, colour)"""
+def _panel(title: str, href: str, more: str, sub: str, rows: list[tuple]) -> str:
+    """rows: (text, link or '', value, colour[, hover text])"""
     e = html.escape
-    body = "".join(
-        '<div class="row">' + (f'<a href="{e(h)}">{e(t)}</a>' if h else f"<span>{e(t)}</span>") +
-        f'<b style="color:{c}">{e(v)}</b></div>' for t, h, v, c in rows) or '<p class="muted">Nothing yet.</p>'
+
+    def row(t, h, v, c, tip=""):
+        ti = f' title="{e(tip)}"' if tip else ""
+        return ('<div class="row">' + (f'<a href="{e(h)}"{ti}>{e(t)}</a>' if h else f"<span{ti}>{e(t)}</span>") +
+                f'<b style="color:{c}">{e(v)}</b></div>')
+    body = "".join(row(*r) for r in rows) or '<p class="muted">Nothing yet.</p>'
     return (f'<section class="card panel"><div class="head"><h3>{e(title)}</h3><a href="{href}">{e(more)}</a></div>'
             f'<p class="muted">{e(sub)}</p>{body}</section>')
 
@@ -295,7 +298,8 @@ def desk_page() -> str:
     fc = [(f'{r["title"]}: {r["word"]}', f'/storyline/{r["id"]}', f'{r["chance"] * 100:.0f}%'
            + (f' (usual {r["base"] * 100:.0f}%)' if r.get("base") is not None else ""), TONE["up"] if r["word"] == "escalates" else TONE["down"])
           for r in p["forecasts"]]
-    up = [(r["text"][:110], r["url"] or "", r["kind"], UPDATE_TONE.get(r["kind"], "#575a66")) for r in p["updates"]]
+    up = [(r["text"][:110], r["url"] or "", r["kind"], UPDATE_TONE.get(r["kind"], "#575a66"),
+           f'Original: {r["original"]}' if r["original"] else "") for r in p["updates"]]
     mr = [(r["title"] or r["page"], f'/story/{r["story_id"]}', f'{r["views"]:,} views', "#121318") for r in p["most_read"]]
     panels = "".join([
         _panel("Storylines this week", "/storylines", "Storylines", "articles this week against last week", lines),
@@ -1896,17 +1900,19 @@ def updates_page(hours: int = 24, country: str = "", kind: str = "") -> str:
     sel = lambda v, cur: " selected" if str(v) == str(cur) else ""  # noqa: E731
     form = f"""<form class="filters" method="get">
 <select name="hours">{"".join(f'<option value="{v}"{sel(v, hours)}>{n}</option>' for v, n in [(6, "Last 6 hours"), (24, "Last day"), (72, "Last 3 days"), (168, "Last week")])}</select>
-<select name="kind"><option value="">All kinds</option>{"".join(f'<option{sel(k, kind)}>{k}</option>' for k in ("escalation", "calming", "development"))}</select>
+<select name="kind"><option value="">All kinds</option>{"".join(f'<option{sel(k, kind)}>{k}</option>' for k in updates.KINDS)}</select>
 <input name="country" value="{e(country)}" placeholder="Country (ISO3)" size="14"><button>Show</button> <a href="/updates">Clear</a></form>"""
-    colour = {"escalation": "#b3261e", "calming": "#1d7a35", "development": "#575a66"}
+    colour = {"escalation": "#b3261e", "calming": "#1d7a35", "development": "#575a66", "other": "#9a9caa", "waiting": "#9a9caa"}
     items = "".join(
         f'<tr><td class="muted">{e((r["at"] or "")[:16].replace("T", " "))}</td><td>{e(r["channel"] or "")}</td>'
         f'<td><span class="tag" style="color:{colour[r["kind"]]};border-color:{colour[r["kind"]]}">{r["kind"]}</span></td>'
         f'<td><a href="{e(r["url"] or "")}" target="_blank" rel="noreferrer">{e(r["text"])}</a>'
         f'{f"<div class=muted>{e(r["original"])}</div>" if r["original"] else ""}'
         f'</td><td>{_tags(",".join(r["countries"]))}</td></tr>' for r in rows)
-    body = f"""{form}<p class="muted">Posts from the public Telegram channels Newsdesk reads, newest first, with a kind from their English words.
-These are unchecked posts, marked so wherever they show. They also go to worldmodel in the summary as war updates, with their countries.</p>
+    body = f"""{form}<p class="muted">Posts from the public Telegram channels Newsdesk reads, newest first, in English (the original below a
+translation), with a kind from their English words. "waiting" = not translated yet (Telegram posts are translated first);
+"other" = no war or security words (left out of the Desk and of the war updates worldmodel gets). These are unchecked posts,
+marked so wherever they show.</p>
 <table><tr><th>When (UTC)</th><th>Channel</th><th>Kind</th><th>Post</th><th>Countries</th></tr>
 {items or '<tr><td colspan=5 class="muted">No posts in this time.</td></tr>'}</table>"""
     return ui.page("Fast updates", "/updates", body, sub="Telegram posts, unchecked")

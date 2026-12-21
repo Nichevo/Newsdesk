@@ -188,18 +188,26 @@ def chat_json(client, url: str, model: str, system: str, user: str, ctx: int = C
 
 
 def waiting(con, limit: int, max_age_days: float = 14) -> list:
-    """Articles to translate. Mostly the newest (so today's news is readable quickly), but a quarter of
-    each run goes to the oldest still waiting, so nothing waits for ever when new articles keep coming.
+    """Articles to translate. Telegram posts of the last two days first (up to half a run), then mostly the
+    newest (so today's news is readable quickly), but a quarter of the rest goes to the oldest still waiting,
+    so nothing waits for ever when new articles keep coming.
     Articles older than max_age_days are left (grouping and scores no longer use them)."""
     base = ("SELECT a.id, a.language, a.headline, COALESCE(a.lead,'') lead FROM articles a "
             "WHERE a.language<>'en' AND a.wire_of IS NULL AND a.seen_at>=? "
             "AND NOT EXISTS (SELECT 1 FROM translations t WHERE t.article_id=a.id AND t.field='headline') ")
     since = (datetime.now(timezone.utc) - timedelta(days=max_age_days)).isoformat(timespec="seconds")
-    old_n = limit // 4
-    newest = con.execute(base + "ORDER BY a.seen_at DESC LIMIT ?", (since, limit - old_n)).fetchall()
-    seen = {r["id"] for r in newest}
+    # Telegram posts of the last two days go first: they are short and show at once as war updates
+    fast_since = (datetime.now(timezone.utc) - timedelta(days=2)).isoformat(timespec="seconds")
+    fast = con.execute(base + "AND a.source_id IN (SELECT id FROM sources WHERE kind='telegram') "
+                       "ORDER BY a.seen_at DESC LIMIT ?", (fast_since, limit // 2)).fetchall()
+    seen = {r["id"] for r in fast}
+    rest = limit - len(fast)
+    old_n = rest // 4
+    newest = [r for r in con.execute(base + "ORDER BY a.seen_at DESC LIMIT ?", (since, rest - old_n + len(fast))).fetchall()
+              if r["id"] not in seen][:rest - old_n]
+    seen |= {r["id"] for r in newest}
     oldest = [r for r in con.execute(base + "ORDER BY a.seen_at ASC LIMIT ?", (since, old_n)).fetchall() if r["id"] not in seen]
-    return newest + oldest
+    return fast + newest + oldest
 
 
 def save(con, art, by: str, h: str, l: str) -> None:
