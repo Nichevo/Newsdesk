@@ -80,3 +80,17 @@ def test_forecasts_made_weekly_shown_and_scored():
     assert "Russia&#x27;s war in Ukraine" in page and "How well the method did" in page and "Skill" in page
     assert "Chances ahead" in c.get("/storyline/1").text
     assert "No forecast yet" in c.get("/storyline/2").text
+
+
+def test_settled_list_for_worldmodel():
+    with db.opened() as con:
+        db.migrate(con)
+        con.execute("INSERT INTO storylines(id, title, countries, pilot) VALUES (7, 'Fighting in Sudan', 'SDN', 1)")
+        con.executemany("INSERT INTO forecasts(storyline_id, made_at, horizon_days, kind, chance, method, outcome, scored_at, detail) "
+                        "VALUES (7, ?, ?, ?, ?, 'gdelt-base-v1', ?, ?, ?)",
+                        [("2026-09-01T00:00:00+00:00", 30, "escalate", 0.3, 1, "2026-10-02", json.dumps({"base": 0.25, "cases": 900})),
+                         ("2026-09-01T00:00:00+00:00", 90, "calm", 0.4, None, None, "{}")])
+        con.commit()
+    got = TestClient(app).get("/api/forecasts/settled", params={"since": "2026-01-01"}).json()
+    assert len(got) == 1 and got[0]["outcome"] == 1 and got[0]["base"] == 0.25 and got[0]["countries"] == ["SDN"]
+    assert TestClient(app).get("/api/forecasts/settled", params={"since": "2026-12-01"}).json() == []

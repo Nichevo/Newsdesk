@@ -96,4 +96,5 @@ score, lean, lean_from, establishment, establishment_from, story_id`.
 - `war_updates`: Telegram posts of the last 24 hours, newest first: `at`, `channel`, `text` (English where translated), `original`,
   `countries`, `kind` (escalation, calming, development), `url`. Unchecked posts. More at `GET /api/updates?hours=&country=`.
 - `forecasts`: storyline id -> the newest chances (`escalate_30`, `calm_30`, `end_30`, and the same for 90 days; each
-  `{chance, base, cases}`), the countries, the trend/level cell, `as_of`, `method` and `link`. Back-test and record: `GET /api/forecasts`.
+  `{chance, base, cases}`), the countries, the trend/level cell, `as_of`, `method` and `link`. Back-test and record: `GET /api/forecasts`. Each scored forecast (for a predictions record): `GET /api/forecasts/settled?since=2026-01-01`
+  (`storyline`, `title`, `countries`, `made_at`, `horizon_days`, `kind`, `chance`, `base`, `outcome` 1/0, `scored_at`).
