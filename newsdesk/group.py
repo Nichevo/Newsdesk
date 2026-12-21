@@ -834,7 +834,10 @@ def recount_families(con) -> int:
 def rebuild(con, s: dict) -> dict:
     """Throw away all stories and made storylines and group again from the kept vectors."""
     attach(con)
+    from newsdesk import company
     with con:
+        company.unlink_all(con)           # company news is kept and found again through its first article
+        con.execute("DELETE FROM story_entities")
         con.execute("DELETE FROM storyline_stories")
         con.execute("DELETE FROM story_articles")
         con.execute("UPDATE stories SET merged_into=NULL")
@@ -856,6 +859,7 @@ def rebuild(con, s: dict) -> dict:
             con.execute("DELETE FROM vec.tvec WHERE model<>?", (model,))
     while cluster(con, s, limit=20000):
         pass
+    company.relink(con)
     with con:
         meta(con, "method", str(METHOD))
     return report(con, s)

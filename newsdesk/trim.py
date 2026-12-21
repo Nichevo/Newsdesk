@@ -5,8 +5,9 @@ After `trim_after_days` (90) an article is slimmed:
   the rest lose their lead, full text, lead translation and vector, and are marked not sampled.
   Headlines, outlet, time, language, tags, leanings and the story's counts all stay.
 * Articles in no story lose their full text and vector.
-* Never touched: articles whose full text was kept on purpose (keep_full), and the stories of pilot
-  and watched storylines. Weekly reports, snapshots and forecasts are stored on their own and do not
+* Never touched: articles whose full text was kept on purpose (keep_full), the stories of pilot
+  and watched storylines, and stories with a company as main subject for 3 years (company.KEEP_DAYS), which
+  MarketMonitor measures share moves against. Weekly reports, snapshots and forecasts are stored on their own and do not
   need the articles.
 Raw copies of feeds are removed after `raw_keep_days` by the tidy step (collect.clean_raw).
 Runs in quiet hours or when the PC is idle, a batch of stories at a time.
@@ -16,7 +17,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 
-from newsdesk import group
+from newsdesk import company, group
 
 SAMPLE = 50
 SAMPLE_SMALL = 5
@@ -60,11 +61,13 @@ def run(con, s: dict, now: datetime | None = None) -> int:
     stamp = now.isoformat(timespec="seconds")
     group.attach(con)
     keep_lines = "SELECT ls.story_id FROM storyline_stories ls JOIN storylines l ON l.id=ls.storyline_id WHERE l.pilot=1 OR l.watched=1"
+    keep_firms, firm_args = company.keep_ids_sql(now)
     stories = con.execute(
         f"SELECT st.id, COALESCE(st.score,0) score FROM stories st WHERE st.last_seen<? AND st.id NOT IN ({keep_lines}) "
+        f"AND st.id NOT IN ({keep_firms}) "
         f"AND EXISTS (SELECT 1 FROM story_articles sa JOIN articles a ON a.id=sa.article_id "
         f"            WHERE sa.story_id=st.id AND a.slimmed_at IS NULL AND a.keep_full=0) LIMIT ?",
-        (cut, STORIES_PER_RUN)).fetchall()
+        (cut, *firm_args, STORIES_PER_RUN)).fetchall()
     done = 0
     with con:
         for st in stories:

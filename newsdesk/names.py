@@ -65,6 +65,29 @@ BREAK = re.compile(r"[,;:.!?]\s")
 
 
 RULES = ("context", "exclude", "related")
+# Built-in rules for company names that are also places, rivers or sports leagues, keyed by Yahoo symbol. They are
+# added to whatever the name files say (MarketMonitor's file can carry the same words). "names" adds brand names,
+# "no_tickers" stops a ticker being matched on its own.
+RETAIL = ["store", "stores", "retailer", "retail", "outdoor", "brand", "brands", "sales", "shares", "Rip Curl", "Oboz",
+          "KMD", "NZX", "ASX", "profit", "earnings", "chief executive", "CEO"]
+BUILT_IN = {
+    "KMD.NZ": {"names": ["Kathmandu", "Rip Curl", "Oboz"], "context": RETAIL,
+               "exclude": ["Nepal", "Nepali", "Nepalese", "Everest", "Himalaya", "Himalayas", "Himalayan"]},
+    "IPL.NZ": {"no_tickers": True},
+    "AMZN": {"exclude": ["rainforest", "rain forest", "river", "basin", "deforestation", "Brazil", "Amazonia",
+                         "Amazonian", "indigenous", "jungle", "Amazonas", "Colombia", "Colombian", "Peru", "Peruvian",
+                         "Ecuador", "tribe", "tribes"]},
+    "XYZ": {"exclude": ["St Peter's Square", "Times Square", "Red Square", "Tahrir Square", "Trafalgar Square",
+                        "Tiananmen", "Independence Square", "Maidan", "town square", "Square in", "square metres",
+                        "square meters", "square kilometres"]},
+    "V": {"context": ["card", "cards", "payment", "payments", "Mastercard", "shares", "fintech", "merchant", "merchants",
+                      "fees", "network", "stock", "earnings", "transactions"]},
+    "STO.AX": {"context": ["oil", "gas", "LNG", "energy", "Barossa", "Narrabri", "Moomba", "shares", "ASX", "Woodside",
+                           "emissions", "petroleum", "carbon", "pipeline", "EPA", "drilling", "chief executive", "CEO"]},
+    "SAN.MC": {"context": ["bank", "banks", "banking", "Banco", "shares", "profit", "loans", "customers", "branch",
+                           "branches", "mortgage", "mortgages", "asset manager", "Botín", "Botin", "lender", "financial"]},
+    "RTX": {"exclude": ["Nvidia", "GeForce", "graphics card", "graphics cards", "GPU", "GPUs", "gaming"]},
+}
 KEEP = ("yahoo", "country")
 # words that show a market moved; they also count as context for entities that ask for context
 MOVE_WORDS = ("rise", "rises", "rising", "rose", "gain", "climb", "jump", "rally", "rallies", "surge", "soar", "higher",
@@ -135,7 +158,25 @@ def load_entities(problems: list | None = None) -> list[dict]:
             except (KeyError, TypeError, ValueError, AttributeError) as exc:
                 if problems is not None:
                     problems.append(f"{f.name}: an entry was skipped ({exc})")
+    for e in out.values():
+        add_built_in(e)
     return list(out.values())
+
+
+def add_built_in(e: dict) -> None:
+    """Add the built-in rules (BUILT_IN) for an entity whose Yahoo symbol is listed."""
+    sym = (e.get("rules") or {}).get("yahoo") or e["id"].split(":", 1)[1]
+    b = BUILT_IN.get(sym)
+    if not b or e["kind"] != "company":
+        return
+    rules = e.setdefault("rules", {})
+    for k in ("context", "exclude"):
+        if b.get(k):
+            rules[k] = sorted(set(rules.get(k, [])) | set(b[k]))
+    if b.get("names"):
+        e["names"]["en"] = sorted(set(e["names"].get("en", [])) | set(b["names"]))
+    if b.get("no_tickers"):
+        e["tickers"] = []
 
 
 def save_entities(con, ents: list[dict]) -> int:
@@ -220,7 +261,9 @@ class Finder:
             r = e.get("rules") or {}
             if r.get("context") or r.get("exclude"):
                 ctx = list(r.get("context") or [])
-                self.rules[e["id"]] = (_any_rx(ctx + list(MOVE_WORDS)) if ctx else None, _any_rx(r.get("exclude") or []))
+                # market words count as context for market topics, not for companies ("Kathmandu prices rise")
+                more = [] if e["kind"] == "company" else list(MOVE_WORDS)
+                self.rules[e["id"]] = (_any_rx(ctx + more) if ctx else None, _any_rx(r.get("exclude") or []))
         self.longest = max((len(k) for k in self.words), default=0)
         # bare tickers that are nobody's name: these need a market word in the text
         self.bare_only = {k for k in self.words if len(k) == 1 and k[0] in self.tickers and k not in name_keys}
@@ -236,21 +279,31 @@ class Finder:
                 parts.append(f"(?P<{g}>{_pattern(n, l)})")
             self.rx[l] = re.compile("|".join(parts))
 
-    def find(self, text: str, lang: str | None, rules: bool = True) -> dict[str, int]:
+    def rules_ok(self, eid: str, text: str) -> bool:
+        """Does the text meet the entity's context and exclude words (see find)?"""
+        ctx, excl = self.rules.get(eid, (None, None))
+        return not ((excl and excl.search(text)) or (ctx and not ctx.search(text)))
+
+    def find(self, text: str, lang: str | None, rules: bool = True, at: dict | None = None,
+             short_brackets: bool = True) -> dict[str, int]:
         """Entity id -> times named. With rules, an entity that asks for context words is kept only when one is in
-        the text, and one with exclude words is dropped when one is there."""
+        the text, and one with exclude words is dropped when one is there. `at`, when given, gets the position of
+        each entity's first match. short_brackets=False skips tickers of 1-2 letters in brackets ("(C)" is more
+        often a party or a state than Citigroup)."""
         hits: dict[str, int] = {}
 
-        def hit(eids):
+        def hit(eids, pos=0):
             for eid in eids:
                 hits[eid] = hits.get(eid, 0) + 1
+                if at is not None and (eid not in at or pos < at[eid]):
+                    at[eid] = pos
 
         for l in {"en", lang or "en", "*"}:
             rx = self.rx.get(l)
             if not rx:
                 continue
             for m in rx.finditer(text):
-                hit(self.lookup[l][m.lastgroup])
+                hit(self.lookup[l][m.lastgroup], m.start())
         if self.words:
             bare: list = []
             spans = list(WORD.finditer(text))
@@ -265,21 +318,23 @@ class Finder:
                         continue
                     if eids:
                         if k == 1 and eids and tuple(toks[i:i + 1]) in self.bare_only:
-                            bare.append(eids)
+                            bare.append((eids, spans[i].start()))
                         else:
-                            hit(eids)
+                            hit(eids, spans[i].start())
                         step = k
                         break
                 i += step
             if bare and MARKET_CTX.search(text):
-                for eids in bare:
-                    hit(eids)
+                for eids, pos in bare:
+                    hit(eids, pos)
         if self.tickers and ("$" in text or "(" in text or ":" in text):
             for m in TICKER_RX.finditer(text):
                 t = (m.group(1) or m.group(2) or m.group(3) or "").rstrip(".-")
+                if not short_brackets and m.group(2) and len(t) <= 2:
+                    continue
                 eid = self.tickers.get(t)
                 if eid and not bare_ticker(t):  # bare-able tickers were already counted as words
-                    hit([eid])
+                    hit([eid], m.start())
         if rules and self.rules:
             for eid in [x for x in hits if x in self.rules]:
                 ctx, excl = self.rules[eid]

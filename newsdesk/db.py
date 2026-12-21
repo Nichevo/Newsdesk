@@ -474,8 +474,34 @@ ALTER TABLE story_entities ADD COLUMN direction TEXT;   -- up / down: what its h
 ALTER TABLE stories ADD COLUMN market_wrap INTEGER;     -- 1 = a daily market close report
 """
 
+# v15: company news for MarketMonitor (see company.py); kept for years, so no foreign key to stories
+SCHEMA_V15 = """
+CREATE TABLE company_news (
+  id INTEGER PRIMARY KEY,
+  story_id INTEGER,              -- NULL for a moment while stories are made again (relinked by anchor_article)
+  entity_id TEXT NOT NULL,       -- company:SYMBOL (kept when the company leaves the names file)
+  role TEXT NOT NULL,            -- subject (main subject) or mention (passing)
+  why TEXT,                      -- headline, text (named 2+ times in a quarter of its articles) or passing
+  type TEXT,                     -- takeover, profit_warning, ... other (see company.TYPES)
+  tone TEXT,                     -- positive, negative, neutral: for this company
+  confidence REAL,               -- 0-1
+  by TEXT,                       -- keywords, or ollama:<model>:company-v<n>
+  title TEXT,                    -- the story's title, start and first article, kept with the tags
+  started_at TEXT,
+  anchor_article INTEGER,
+  articles INTEGER,              -- the story's article count when last looked at
+  model_articles INTEGER,        -- and when the model last read it
+  method TEXT,                   -- company.METHOD and a hash of the company names
+  made_at TEXT,
+  UNIQUE (story_id, entity_id)
+);
+CREATE INDEX company_news_entity ON company_news(entity_id, started_at);
+CREATE INDEX company_news_started ON company_news(started_at);
+"""
+
 MIGRATIONS: list[str] = [SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8, SCHEMA_V9,
-                         SCHEMA_V10, SCHEMA_V11, SCHEMA_V12, SCHEMA_V13, SCHEMA_V14]
+                         SCHEMA_V10, SCHEMA_V11, SCHEMA_V12, SCHEMA_V13, SCHEMA_V14,
+                         SCHEMA_V15]
 
 
 def db_path() -> Path:
