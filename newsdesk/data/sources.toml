@@ -1698,3 +1698,152 @@ lang = "en"
 ownership = "independent"
 every = 120
 feeds = [["all", "https://www.dailynk.com/english/feed/"]]
+
+# ---------------- Space, tech and science 2026-12-21: specialist outlets (checked live) ----------------
+[[outlet]]
+id = "spacenews"
+name = "SpaceNews"
+country = "USA"
+lang = "en"
+ownership = "independent"
+feeds = [["all", "https://spacenews.com/feed/"]]
+[[outlet]]
+id = "spacedotcom"
+name = "Space.com"
+country = "USA"
+lang = "en"
+ownership = "independent"
+feeds = [["all", "https://www.space.com/feeds.xml"]]
+[[outlet]]
+id = "nasaspaceflight"
+name = "NASASpaceflight"
+country = "USA"
+lang = "en"
+ownership = "independent"
+feeds = [["all", "https://www.nasaspaceflight.com/feed/"]]
+[[outlet]]
+id = "arstechnica"
+name = "Ars Technica"
+country = "USA"
+lang = "en"
+ownership = "independent"
+feeds = [["all", "https://feeds.arstechnica.com/arstechnica/index"]]
+[[outlet]]
+id = "theverge"
+name = "The Verge"
+country = "USA"
+lang = "en"
+ownership = "independent"
+feeds = [["all", "https://www.theverge.com/rss/index.xml"]]
+[[outlet]]
+id = "techcrunch"
+name = "TechCrunch"
+country = "USA"
+lang = "en"
+ownership = "independent"
+feeds = [["all", "https://techcrunch.com/feed/"]]
+[[outlet]]
+id = "theregister"
+name = "The Register"
+country = "GBR"
+lang = "en"
+ownership = "independent"
+feeds = [["all", "https://www.theregister.com/headlines.atom"]]
+[[outlet]]
+id = "mittr"
+name = "MIT Technology Review"
+country = "USA"
+lang = "en"
+ownership = "independent"
+feeds = [["all", "https://www.technologyreview.com/feed/"]]
+[[outlet]]
+id = "tomshardware"
+name = "Tom's Hardware"
+country = "USA"
+lang = "en"
+ownership = "independent"
+feeds = [["all", "https://www.tomshardware.com/feeds.xml"]]
+[[outlet]]
+id = "servethehome"
+name = "ServeTheHome"
+country = "USA"
+lang = "en"
+ownership = "independent"
+feeds = [["all", "https://www.servethehome.com/feed/"]]
+[[outlet]]
+id = "nature"
+name = "Nature News"
+country = "GBR"
+lang = "en"
+ownership = "independent"
+feeds = [["all", "https://www.nature.com/nature.rss"]]
+[[outlet]]
+id = "sciencemag"
+name = "Science (AAAS)"
+country = "USA"
+lang = "en"
+ownership = "independent"
+feeds = [["all", "https://www.science.org/rss/news_current.xml"]]
+[[outlet]]
+id = "newscientist"
+name = "New Scientist"
+country = "GBR"
+lang = "en"
+ownership = "independent"
+feeds = [["all", "https://www.newscientist.com/feed/"]]
+[[outlet]]
+id = "physorg"
+name = "Phys.org"
+country = "GBR"
+lang = "en"
+ownership = "independent"
+feeds = [["all", "https://phys.org/rss-feed/"]]
+[[outlet]]
+id = "quanta"
+name = "Quanta Magazine"
+country = "USA"
+lang = "en"
+ownership = "independent"
+feeds = [["all", "https://www.quantamagazine.org/feed/"]]
+[[outlet]]
+id = "statnews"
+name = "STAT News"
+country = "USA"
+lang = "en"
+ownership = "independent"
+feeds = [["all", "https://www.statnews.com/feed/"]]
+[[outlet]]
+id = "canarymedia"
+name = "Canary Media"
+country = "USA"
+lang = "en"
+ownership = "independent"
+feeds = [["all", "https://www.canarymedia.com/rss.rss"]]
+[[outlet]]
+id = "electrek"
+name = "Electrek"
+country = "USA"
+lang = "en"
+ownership = "independent"
+feeds = [["all", "https://electrek.co/feed/"]]
+[[outlet]]
+id = "cleantechnica"
+name = "CleanTechnica"
+country = "USA"
+lang = "en"
+ownership = "independent"
+feeds = [["all", "https://cleantechnica.com/feed/"]]
+[[outlet]]
+id = "smc_nzl"
+name = "Science Media Centre NZ"
+country = "NZL"
+lang = "en"
+ownership = "independent"
+feeds = [["all", "https://www.sciencemediacentre.co.nz/feed/"]]
+[[outlet]]
+id = "itbrief"
+name = "IT Brief NZ"
+country = "NZL"
+lang = "en"
+ownership = "independent"
+feeds = [["all", "https://itbrief.co.nz/feed"]]
