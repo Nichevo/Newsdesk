@@ -146,11 +146,42 @@ def parse_feed(content: bytes) -> list[dict]:
         if e.get("content"):
             body = plain(e["content"][0].get("value"), 20000)
         items.append({
-            "url": link, "headline": title, "lead": plain(e.get("summary"), 1500),
+            "url": link, "headline": title, "lead": plain(e.get("summary"), 1500), "_html": e.get("summary") or "",
             "body": body if len(body) > 600 else "", "image": image,
             "published_at": iso(e.get("published_parsed") or e.get("updated_parsed"))
             or loose_date(e.get("published") or e.get("updated"), link),
         })
+    return items
+
+
+HREF = re.compile(r"""href\s*=\s*["']([^"']+)["']""", re.I)
+CREDIT = re.compile(r"\s*\(([^()]{2,80})\)\s*$")
+
+
+def unwrap(address: str, items: list[dict]) -> list[dict]:
+    """Aggregators. Hacker News (hnrss.org) links to the article already; only its summary (links, points) is
+    dropped. Techmeme links to its own page and add a credit to the headline. Each item is stored under
+    the original article's address with the plain headline, so when Newsdesk also reads that outlet the item is
+    the same article (stored once), and a copy with another address is found as a copy by its headline."""
+    host = (urlsplit(address).hostname or "").removeprefix("www.")
+    for it in items:
+        html_ = it.pop("_html", "")
+        if host == "hnrss.org":   # Hacker News: the link is the article; the summary is only links and counts
+            it["lead"] = None
+            continue
+        if host != "techmeme.com":
+            continue
+        for h in HREF.findall(html_ or ""):
+            hh = (urlsplit(h).hostname or "").removeprefix("www.")
+            if h.startswith("http") and hh and hh != "techmeme.com":
+                it["url"] = h
+                break
+        m = CREDIT.search(it["headline"])
+        if m and ("/" in m.group(1) or len(m.group(1).split()) <= 4):
+            it["via"] = m.group(1)
+            it["headline"] = it["headline"][:m.start()].strip()
+        if it.get("lead") and it["lead"].startswith(it["headline"]):
+            it["lead"] = None
     return items
 
 
@@ -284,6 +315,7 @@ def fetch_source(con, http: httpx.Client, source: dict, max_age_days: float = 14
             error = f"HTTP {status}"
         else:
             items = parse_telegram(r.text, source["address"]) if source["kind"] == "telegram" else parse_feed(r.content)
+            items = unwrap(source["address"], items)
             if not items:
                 error = "no items found (layout changed or not a feed?)"
             save_raw(source["id"], {"at": started, "status": status, "url": str(r.url), "items": items})

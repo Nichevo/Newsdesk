@@ -185,3 +185,32 @@ def test_finance_outlets_listed():
     assert {"bloomberg", "wsj", "ft", "economist", "handelsblatt", "rbnz", "fed"} <= set(outs)
     assert outs["rbnz"]["ownership"] == "official" and "central bank" in outs["rbnz"]["notes"]
     assert {"the_record", "bleepingcomputer", "ncsc_uk", "acsc"} <= set(outs) and "cyber" in outs["acsc"]["notes"]
+
+
+TECHMEME = b"""<?xml version="1.0"?><rss version="2.0"><channel><title>Techmeme</title>
+<item><title>Nvidia agrees to buy a chip start-up for $4B (Jane Doe/Reuters)</title>
+<link>http://www.techmeme.com/261221/p1#a261221p1</link>
+<description>&lt;A HREF="http://www.techmeme.com/261221/p1#a261221p1"&gt;&lt;IMG SRC="x.jpg"&gt;&lt;/A&gt;
+&lt;P&gt;&lt;A HREF="https://www.reuters.com/tech/nvidia-deal-2026-12-21/"&gt;Jane Doe / Reuters&lt;/A&gt;:
+&lt;B&gt;Nvidia agrees to buy a chip start-up for $4B&lt;/B&gt; - The deal adds networking chips.&lt;/P&gt;</description>
+<pubDate>Sun, 21 Dec 2026 03:00:00 -0500</pubDate></item></channel></rss>"""
+
+
+def test_techmeme_items_point_at_the_original_article():
+    from newsdesk import collect
+    items = collect.unwrap("https://www.techmeme.com/feed.xml", collect.parse_feed(TECHMEME))
+    it = items[0]
+    assert it["url"] == "https://www.reuters.com/tech/nvidia-deal-2026-12-21/"
+    assert it["headline"] == "Nvidia agrees to buy a chip start-up for $4B" and it["via"] == "Jane Doe/Reuters"
+    assert "_html" not in it
+    other = collect.unwrap("https://example.com/feed", collect.parse_feed(TECHMEME))[0]
+    assert other["url"].startswith("http://www.techmeme.com/") and "_html" not in other
+
+
+def test_hacker_news_items_keep_the_article_link_without_the_counts_summary():
+    from newsdesk import collect
+    feed = b"""<?xml version="1.0"?><rss version="2.0"><channel><title>HN</title><item><title>A new database</title>
+<link>https://example.org/db</link><description>&lt;p&gt;Article URL: https://example.org/db&lt;/p&gt;&lt;p&gt;Points: 207&lt;/p&gt;</description>
+</item></channel></rss>"""
+    it = collect.unwrap("https://hnrss.org/frontpage?points=100", collect.parse_feed(feed))[0]
+    assert it["url"] == "https://example.org/db" and it["lead"] is None and "_html" not in it
