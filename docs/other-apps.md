@@ -108,6 +108,7 @@ Every story that names a company gets one `company_news` entry per company (code
 | `GET /api/entity/{id}` | One entity with its names and tickers (404 if unknown) |
 | `GET /api/entity/{id}/stories?since=7d&min_outlets=1&limit=100` | Stories about it, most important first (via-stories last); `until=`, `order=time` (oldest first), limit up to 2000; companies by start time |
 | `GET /api/entity/by-symbol/{yahoo}/stories?since=7d` | The same, found by Yahoo symbol whatever the kind |
+| `GET /api/mood?days=30&country=&based=&theme=` | Good, neutral and bad articles a day with shares and average tone (all news or one country named / outlet country / topic, with the all-news line beside it), and countries whose news turned better or worse this week |
 | `GET /api/company-news?since=1095d&type=&tone=&entity=&role=subject` | Every tagged company story for all companies, oldest first (past cases per type), up to 50,000 rows |
 | `GET /api/entity/{id}/articles?since=24h&limit=200` | Articles naming it, newest first |
 | `GET /api/search?entity={id}&q=...` | Full search, filtered to articles naming it |
