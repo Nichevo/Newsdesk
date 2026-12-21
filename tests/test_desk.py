@@ -48,3 +48,18 @@ def test_menu_groups_every_page():
     assert m.count('class="grp on"') == 1                       # News is marked as the open group
     assert 'href="/topic/conflict"' in ui.menu("/")
     assert 'class="grp on"' in ui.menu("/topic/cyber")
+
+
+def test_story_in_two_storylines_is_listed_once():
+    from newsdesk import stories
+    from test_group import setup_news
+    setup_news()
+    with db.opened() as con, con:
+        sid = con.execute("INSERT INTO stories(title, first_seen, last_seen, articles, outlets, languages, themes) "
+                          "VALUES ('Cyberattacks hit Australia', datetime('now'), datetime('now'), 3, 3, 1, 'cyber')").lastrowid
+        for t in ("Cyberattack disrupts a retailer", "Cyberattack on a ministry"):
+            lid = con.execute("INSERT INTO storylines(title, opened) VALUES (?, '2026-01-01')", (t,)).lastrowid
+            con.execute("INSERT INTO storyline_stories(storyline_id, story_id) VALUES (?,?)", (lid, sid))
+    with db.opened() as con:
+        rows = [r for r in stories.list_stories(con, days=2, min_outlets=2)["rows"] if r["id"] == sid]
+    assert len(rows) == 1 and rows[0]["line_title"] == "Cyberattack disrupts a retailer"

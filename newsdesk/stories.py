@@ -93,7 +93,9 @@ def list_stories(con, days: float = 2, min_outlets: int = 2, country: str = "", 
         f"st.score, st.sides, st.themes, st.market_moving, st.started_at, "
         f"(SELECT group_concat(e.name, '|') FROM story_entities x JOIN entities e ON e.id=x.entity_id WHERE x.story_id=st.id) entity_names, "
         f"l.id line_id, l.title line_title, l.pilot FROM stories st "
-        f"LEFT JOIN storyline_stories ls ON ls.story_id=st.id LEFT JOIN storylines l ON l.id=ls.storyline_id "
+        # one storyline per story (a story can sit in two), so a story is never listed twice
+        f"LEFT JOIN storylines l ON l.id=(SELECT ls.storyline_id FROM storyline_stories ls JOIN storylines l2 "
+        f"ON l2.id=ls.storyline_id WHERE ls.story_id=st.id ORDER BY l2.pilot DESC, ls.storyline_id LIMIT 1) "
         f"WHERE {w} ORDER BY {SORTS.get(sort, SORTS['score'])}, st.last_seen DESC LIMIT ?", (*args, limit)).fetchall()
     t = con.execute(f"SELECT COUNT(*) n, SUM(st.articles) a FROM stories st WHERE {w}", args).fetchone()
     allt = con.execute("SELECT COUNT(*) n, SUM(outlets>=2) multi, SUM(outlets>=5) wide FROM stories "
