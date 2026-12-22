@@ -23,13 +23,12 @@ _site_last: dict[str, float] = {}
 
 
 def mark(con, s: dict) -> int:
-    """Mark articles in stories at or above the interest level (latest score per story)."""
+    """Mark articles in stories at or above the interest level (each story's latest score)."""
     with con:
         cur = con.execute(
             "UPDATE articles SET keep_full=1 WHERE keep_full=0 AND id IN ("
-            " SELECT sa.article_id FROM story_articles sa JOIN ("
-            "  SELECT story_id, total FROM scores s1 WHERE at=(SELECT MAX(at) FROM scores s2 WHERE s2.story_id=s1.story_id)"
-            " ) sc ON sc.story_id=sa.story_id WHERE sc.total>=?)", (s["keep_full_score"],))
+            " SELECT sa.article_id FROM story_articles sa JOIN stories st ON st.id=sa.story_id WHERE st.score>=?)",
+            (s["keep_full_score"],))
     return cur.rowcount
 
 

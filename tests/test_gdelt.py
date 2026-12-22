@@ -99,3 +99,22 @@ def test_topic_line_matches_topics_and_shows_on_page():
     c = TestClient(app)
     assert "GDELT force and conflict events" in c.get("/topic/conflict?days=7").text
     assert "no GDELT line" in c.get("/topic/food").text
+
+
+def test_a_recent_day_not_out_yet_is_asked_again():
+    import httpx
+
+    from datetime import datetime, timedelta, timezone
+    from newsdesk import db, gdelt
+    yday = (datetime.now(timezone.utc) - timedelta(days=1)).date().isoformat()
+    old = "2025-06-26"
+    with db.opened() as con:
+        db.migrate(con)
+        with con:  # noted before this fix: yesterday asked just after midnight, an old day really missing
+            con.execute("INSERT INTO gdelt_days(day, status, rows, fetched_at) VALUES (?, 'none', 0, ?)", (yday, yday + "T00:05:00+00:00"))
+            con.execute("INSERT INTO gdelt_days(day, status, rows, fetched_at) VALUES (?, 'none', 0, '2026-12-19T15:00:00+00:00')", (old,))
+        todo = gdelt.missing_days(con, old)
+        assert yday in todo and old not in todo
+        client = httpx.Client(transport=httpx.MockTransport(lambda req: httpx.Response(404)))
+        gdelt.run(con, {"gdelt_from": yday, "gdelt_gap_seconds": 0}, client=client)
+        assert yday in gdelt.missing_days(con, yday)       # still to come, not marked missing

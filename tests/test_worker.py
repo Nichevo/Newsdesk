@@ -49,3 +49,13 @@ def test_settings_keep_only_known_keys():
         pass
     else:
         raise AssertionError("unknown setting accepted")
+
+
+def test_new_articles_come_in_between_long_steps(monkeypatch):
+    calls = []
+    step = lambda name: worker.Step(name, lambda con, s: calls.append(name) or 1, lambda s: 0)  # noqa: E731
+    monkeypatch.setattr(worker, "STEPS", [step("collect"), step("fast"), step("slant"), step("events")])
+    with db.opened() as con:
+        db.migrate(con)
+        worker.once(con)
+    assert calls == ["collect", "fast", "slant", "collect", "fast", "events"]

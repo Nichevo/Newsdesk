@@ -22,6 +22,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import time
 from datetime import date, datetime, timedelta, timezone
 from urllib.parse import quote
 
@@ -274,18 +275,25 @@ def big_story_links(con, s: dict) -> list:
         "SELECT a.id, a.url FROM stories st JOIN story_articles sa ON sa.story_id=st.id JOIN articles a ON a.id=sa.article_id "
         "WHERE st.status<>'merged' AND st.outlets>=? AND st.last_seen>=? AND a.unchecked=0 AND a.url LIKE 'http%' "
         "AND NOT EXISTS (SELECT 1 FROM attention x WHERE x.kind='article' AND x.target=CAST(a.id AS TEXT) "
-        "AND x.source='hn' AND x.at>=?) ORDER BY st.outlets DESC, a.seen_at DESC LIMIT ?",
+        "AND x.source='hn' AND x.at>=?) "
+        # Hacker News rarely links news pieces (19 of 6,000 lookups found one, Dec 2026): two empty lookups end it
+        "AND (SELECT COUNT(*) FROM attention z WHERE z.kind='article' AND z.target=CAST(a.id AS TEXT) AND z.source='hn' "
+        "AND z.metric='posts' AND z.value=0) < 2 ORDER BY st.outlets DESC, a.seen_at DESC LIMIT ?",
         (int(s.get("attention_social_min_outlets", 5)), since, recent, int(s.get("attention_social_per_run", 60)))).fetchall()
 
 
-def shares(con, s: dict, http) -> int:
+def shares(con, s: dict, http, limit_seconds: float = 90) -> int:
+    """Hacker News and Bluesky counts for links in the biggest stories, for at most `limit_seconds` a run (the
+    worker does one thing at a time, so this must not hold it for minutes)."""
     links = big_story_links(con, s)
     if not links:
         return 0
     stamp = now()
     bsky = Bluesky(http)
-    n = 0
+    n, start = 0, time.monotonic()
     for a in links:
+        if time.monotonic() - start > limit_seconds:
+            break
         rows = []
         try:
             hn = hacker_news(http, a["url"])

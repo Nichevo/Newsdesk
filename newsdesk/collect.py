@@ -2,8 +2,9 @@
 
 Polite means: one request at a time, a pause between requests to the same site, the feed's
 own ETag / Last-Modified honoured, and a site that refuses us (401, 403, 429, 451) is not
-asked again until the refusal is cleared on the Desk. Everything a source sent is kept as a
-raw copy under raw/<source>/<day>.jsonl.gz for `raw_keep_days`, so better methods can re-run.
+asked again until the refusal is cleared on the Desk. What a source sent is kept as a raw copy
+under raw/<source>/<day>.jsonl.gz for `raw_keep_days`, so better methods can re-run: each fetch that
+brought something new (or nothing readable); a resend of items already stored is not kept again.
 """
 
 from __future__ import annotations
@@ -318,9 +319,10 @@ def fetch_source(con, http: httpx.Client, source: dict, max_age_days: float = 14
             items = unwrap(source["address"], items)
             if not items:
                 error = "no items found (layout changed or not a feed?)"
-            save_raw(source["id"], {"at": started, "status": status, "url": str(r.url), "items": items})
             new = store(con, source, items, max_age_days, room(con, source, s or {}))
             capped = store.capped
+            if new or not items:  # a copy of what was sent when it brought something new (or nothing readable)
+                save_raw(source["id"], {"at": started, "status": status, "url": str(r.url), "items": items})
         with con:
             if status in REFUSALS:
                 con.execute("UPDATE sources SET last_try=?, refused_at=?, refused_why=? WHERE id=?",

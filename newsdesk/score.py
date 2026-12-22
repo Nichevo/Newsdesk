@@ -13,8 +13,9 @@ Parts (points at most):
   lasting      5  days between first and latest article (full at 4)
   wikipedia    5  matches an item in Wikipedia's Current events
 
-Articles show the score of the story they are in. Each scoring is kept in `scores`
-(one row per story per hour) so a story's rise and fall can be drawn.
+Articles show the score of the story they are in. A story's rise and fall is kept in `scores`: a row
+for each hour its score changed (an unchanged score only refreshes the parts of its latest row, so the
+table does not grow by every story every hour); history() fills the hours in between.
 """
 
 from __future__ import annotations
@@ -106,7 +107,7 @@ def run(con, s: dict, now: datetime | None = None, story_ids: list[int] | None =
         part = story_ids[k:k + 400]
         q = ",".join("?" * len(part))
         sts = {r["id"]: dict(r) for r in con.execute(
-            f"SELECT id, first_seen, last_seen, languages FROM stories WHERE id IN ({q})", part)}
+            f"SELECT id, first_seen, last_seen, languages, score FROM stories WHERE id IN ({q})", part)}
         outs: dict[int, list[dict]] = {}
         for r in con.execute(
                 f"SELECT DISTINCT sa.story_id, COALESCE(o.family, o.id) oid, o.country, o.ownership, o.lean, o.establishment "
@@ -128,8 +129,13 @@ def run(con, s: dict, now: datetime | None = None, story_ids: list[int] | None =
                 total, parts, sides = compute(st, outs.get(sid, []), n24.get(sid, 0), sid in wiki)
                 con.execute("UPDATE stories SET score=?, score_at=?, sides=? WHERE id=?",
                             (total, iso(now), json.dumps(sides), sid))
-                con.execute("INSERT OR REPLACE INTO scores(story_id, at, total, parts, provisional) VALUES (?,?,?,?,1)",
-                            (sid, hour, total, json.dumps(parts)))
+                kept = 0
+                if st["score"] is not None and round(st["score"], 1) == total:   # unchanged: refresh the latest row's reasons
+                    kept = con.execute("UPDATE scores SET parts=? WHERE story_id=? AND at=(SELECT MAX(at) FROM scores "
+                                       "WHERE story_id=?)", (json.dumps(parts), sid, sid)).rowcount
+                if not kept:
+                    con.execute("INSERT OR REPLACE INTO scores(story_id, at, total, parts, provisional) VALUES (?,?,?,?,1)",
+                                (sid, hour, total, json.dumps(parts)))
                 done += 1
     return done
 
@@ -139,5 +145,25 @@ def latest_parts(con, sid: int) -> dict | None:
     return {"total": r["total"], "at": r["at"], "parts": json.loads(r["parts"])} if r else None
 
 
-def history(con, sid: int) -> list[tuple[str, float]]:
-    return [(r[0], r[1]) for r in con.execute("SELECT at, total FROM scores WHERE story_id=? ORDER BY at", (sid,))]
+def history(con, sid: int, most_hours: int = 24 * 60) -> list[tuple[str, float]]:
+    """(hour, score) for every hour from the first scoring to the last (rows are kept only when the score changed)."""
+    rows = [(r[0], r[1]) for r in con.execute("SELECT at, total FROM scores WHERE story_id=? ORDER BY at", (sid,))]
+    if not rows:
+        return []
+    last = con.execute("SELECT score_at FROM stories WHERE id=?", (sid,)).fetchone()
+    try:
+        t = datetime.fromisoformat(rows[0][0]).replace(tzinfo=timezone.utc)
+        end = max(datetime.fromisoformat(rows[-1][0]).replace(tzinfo=timezone.utc),
+                  datetime.fromisoformat(last[0][:13] + ":00").replace(tzinfo=timezone.utc) if last and last[0] else t)
+    except ValueError:
+        return rows
+    t = max(t, end - timedelta(hours=most_hours))
+    out, i, val = [], 0, rows[0][1]
+    while t <= end:
+        k = t.strftime("%Y-%m-%dT%H:00")
+        while i < len(rows) and rows[i][0] <= k:
+            val = rows[i][1]
+            i += 1
+        out.append((k, val))
+        t += timedelta(hours=1)
+    return out
