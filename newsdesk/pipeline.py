@@ -76,6 +76,11 @@ STAGES = [
      "Stories that broke (10+ outlets in 24 hours, or a storyline turning point): 30 days looked back for earlier signs", True,
      "SELECT COUNT(*) FROM big_stories WHERE checked_at IS NOT NULL",
      "SELECT COUNT(*) FROM big_stories WHERE checked_at IS NULL", None),
+    ("learn", "People, organisations and places learned",
+     "Names the events step pulled out, matched once a week on Wikidata (or kept when 5+ outlets use them for 2+ weeks)", True,
+     "SELECT COUNT(*) FROM profiles",
+     "SELECT COUNT(*) FROM (SELECT norm FROM names_seen GROUP BY norm HAVING COUNT(*)>=2) n "
+     "WHERE NOT EXISTS (SELECT 1 FROM name_lookups l WHERE l.norm=n.norm)", None),
     ("fulltext", "Full text kept", "Whole article saved for stories above the interest level", True,
      "SELECT COUNT(*) FROM articles WHERE full_at IS NOT NULL AND full_error IS NULL",
      "SELECT COUNT(*) FROM articles WHERE keep_full=1 AND full_at IS NULL",
