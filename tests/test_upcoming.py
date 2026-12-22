@@ -140,6 +140,7 @@ def test_alerts_jump_worse_and_due():
     con.close()
     s = summary.build(db.connect())
     assert len(s["alerts"]) == 3 and s["upcoming"][0]["what"] == "Ceasefire deadline" and s["upcoming"][0]["kind"] == "deadline"
+    assert isinstance(s["upcoming"][0]["countries"], list)
 
 
 def test_pages():

@@ -299,7 +299,13 @@ def recent_alerts(con, days: int = ALERT_DAYS, base: str = "") -> list[dict]:
 
 
 def for_summary(con, base: str) -> list[dict]:
-    """Next 30 days, for worldmodel's calendar."""
-    return [{"day": r["day_from"], "day_to": r["day_to"], "what": r["what"], "kind": r["kind"], "approx": bool(r["approx"]),
+    """Next 30 days, for worldmodel's calendar (with the countries of the story each item came from)."""
+    rows = ahead(con, 30)[:100]
+    ids = sorted({r["story_id"] for r in rows if r.get("story_id")})
+    cs = {}
+    if ids:
+        cs = {r[0]: [c for c in (r[1] or "").split(",") if c] for r in con.execute(
+            f"SELECT id, countries FROM stories WHERE id IN ({','.join('?' * len(ids))})", ids)}
+    return [{"day": r["day_from"], "countries": cs.get(r["story_id"], []), "day_to": r["day_to"], "what": r["what"], "kind": r["kind"], "approx": bool(r["approx"]),
              "by": r["by_who"], "outlets": len(r["outlets"]), "storyline": r["storyline_id"], "story": r["story_id"],
-             "link": f"{base}/story/{r['story_id']}"} for r in ahead(con, 30)[:100]]
+             "link": f"{base}/story/{r['story_id']}"} for r in rows]

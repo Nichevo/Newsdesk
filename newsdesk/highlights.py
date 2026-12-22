@@ -1,0 +1,183 @@
+"""Worth a look: the best finds of the analysis pages, brought to where they are seen.
+
+The Desk panel, the /worth page, the weekly report's "What we found" section and summary.json all use
+collect(), which only reads what the worker and the analysis pages already work out. Kinds:
+
+* signs: big stories that broke in the window and had early signs LEAD_LEAST days or more before
+* blind: big stories the home country's media did not carry (highlights_home, default NZL)
+* campaign: the same claim from several state or party outlets with no independent outlet confirming it
+* link: two names together far more often this week than in their usual week
+* under: countries with the least news for their share of harm (conflict deaths, displacement)
+* first: the outlet that was first on the most stories that grew big
+
+Each kind gives its top items only; a kind with nothing worth showing is left out.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+from urllib.parse import quote
+
+KINDS = {"signs": "Early signs", "blind": "Blind spot", "campaign": "Likely campaign", "link": "New link",
+         "under": "Under-covered", "first": "First to report"}
+PAGES = {"signs": "/signs", "blind": "/signs?tab=blind", "campaign": "/spread", "link": "/spread",
+         "under": "/figures", "first": "/spread"}
+LEAD_LEAST = 2          # days of warning before an early sign counts
+LINK_TIMES = 3          # a link this many times its usual week
+UNDER_RATIO = 0.5       # under-covered: news share at most half of the harm share
+FIRST_DAYS = 7
+
+
+def _iso(t: datetime) -> str:
+    return t.astimezone(timezone.utc).isoformat(timespec="seconds")
+
+
+def _t(s: str) -> datetime:
+    d = datetime.fromisoformat(s)
+    return d if d.tzinfo else d.replace(tzinfo=timezone.utc)
+
+
+def _signs(con, a: str, b: str, top: int) -> tuple[list[dict], int, int]:
+    rows = con.execute(
+        "SELECT b.story_id, b.broke_at, b.first_sign_at, b.signs, b.checked_at, st.title, st.outlets FROM big_stories b "
+        "JOIN stories st ON st.id=b.story_id WHERE b.broke_at>=? AND b.broke_at<?", (a, b)).fetchall()
+    out = []
+    for r in rows:
+        if not r["checked_at"] or not r["first_sign_at"]:
+            continue
+        lead = (_t(r["broke_at"]) - _t(r["first_sign_at"])).total_seconds() / 86400
+        if lead < LEAD_LEAST:
+            continue
+        first = con.execute("SELECT kind, outlet, what FROM early_signs WHERE story_id=? ORDER BY at LIMIT 1",
+                            (r["story_id"],)).fetchone()
+        out.append({"story_id": r["story_id"], "title": r["title"], "broke_at": r["broke_at"], "lead_days": round(lead, 1),
+                    "signs": r["signs"], "outlets": r["outlets"],
+                    "first": dict(first) if first else None})
+    out.sort(key=lambda d: (-d["lead_days"], -(d["outlets"] or 0)))
+    return out[:top], len(out), len(rows)
+
+
+def _blind(con, home: str, a: str, b: str, end: datetime, days: float, top: int) -> tuple[list[dict], int]:
+    from newsdesk import signs
+    d = signs.blind_spots(con, home, days=max(1, round(days)), now=end)
+    rows = [r for r in d["stories"] if r["status"] == "none" and a <= (r["first_seen"] or "") < b]
+    return rows[:top], len(rows)
+
+
+def _campaigns(con, a: str, end: datetime, days: float, top: int) -> tuple[list[dict], int]:
+    from newsdesk import spread
+    rows = [r for r in spread.campaigns(con, days=max(1, round(days)), now=end) if r["first"] >= a]
+    return rows[:top], len(rows)
+
+
+def _links(con, end: datetime, top: int) -> tuple[list[dict], int]:
+    from newsdesk import spread
+    rows = [r for r in spread.links(con, now=end) if r["times"] >= LINK_TIMES]
+    return rows[:top], len(rows)
+
+
+def _under(con, top: int, fig: dict | None) -> tuple[list[dict], int]:
+    from newsdesk import against
+    d = against.under_covered(con, fig=fig)
+    names = {r[0][8:]: r[1] for r in con.execute("SELECT id, name FROM entities WHERE kind='country'")}
+    rows = [{**r, "name": names.get(r["country"], r["country"])} for r in d["rows"] if r["ratio"] <= UNDER_RATIO]
+    return rows[:top], len(rows)
+
+
+def _first(con, end: datetime, top: int) -> tuple[list[dict], int]:
+    from newsdesk import spread
+    rows = spread.first_to_report(con, days=FIRST_DAYS, now=end)
+    return rows[:top], len(rows)
+
+
+def collect(con, start: datetime, end: datetime, s: dict | None = None, top: int = 2, fig: dict | None = None) -> dict:
+    """The finds between start and end. Returns {"from", "to", "kinds": [{kind, name, page, count, items}], "counts"}."""
+    from newsdesk import config
+    s = s or config.load_settings()
+    want = [k for k in (s.get("highlights_kinds") or list(KINDS)) if k in KINDS]
+    home = (s.get("highlights_home") or "NZL").upper()[:3]
+    a, b = _iso(start), _iso(end)
+    days = (end - start).total_seconds() / 86400
+    out, counts = [], {}
+    for k in want:
+        try:
+            if k == "signs":
+                items, n, big = _signs(con, a, b, top)
+                counts["big"] = big
+            elif k == "blind":
+                items, n = _blind(con, home, a, b, end, days + 2, top)
+            elif k == "campaign":
+                items, n = _campaigns(con, a, end, days, top)
+            elif k == "link":
+                items, n = _links(con, end, top)
+            elif k == "under":
+                items, n = _under(con, top, fig)
+            else:
+                items, n = _first(con, end, 1)
+        except Exception:     # a part whose tables are missing or empty in an older database
+            items, n = [], 0
+        counts[k] = n
+        if items:
+            out.append({"kind": k, "name": KINDS[k], "page": PAGES[k], "count": n, "items": items})
+    return {"from": a, "to": b, "home": home, "kinds": out, "counts": counts}
+
+
+def latest(con, hours: float = 24, s: dict | None = None, top: int = 2, now: datetime | None = None) -> dict:
+    """The last `hours`; when nothing was found in them, the last 3 days (marked `wider`)."""
+    now = now or datetime.now(timezone.utc)
+    got = collect(con, now - timedelta(hours=hours), now, s, top)
+    if not got["kinds"]:
+        got = collect(con, now - timedelta(days=3), now, s, top)
+        got["wider"] = True
+    return got
+
+
+def line(k: dict, it: dict) -> str:
+    """One plain-text line for an item (the weekly write-up prompt, summary.json and worldmodel)."""
+    kind = k["kind"]
+    if kind == "signs":
+        return f'{it["title"]}: early signs {it["lead_days"]:g} days before it broke ({it["signs"]} signs)'
+    if kind == "blind":
+        return f'{it["title"]}: {it["outlets"]} outlets, none from the home country'
+    if kind == "campaign":
+        return f'{it["what"] or it["title"]}: {it["state_outlets"]} state or party outlets in {it["hours"]:g} h, no independent outlet'
+    if kind == "link":
+        return f'{it["a_name"]} and {it["b_name"]}: {it["articles"]} articles together this week (usually {it["usual"]:g})'
+    if kind == "under":
+        return f'{it["name"]}: {it["harm"]:g}% of the harm, {it["news"]:g}% of the news (ratio {it["ratio"]:g})'
+    return f'{it["name"]}: first on {it["first"]} stories, {it["hours_ahead"]:g} h ahead'
+
+
+def link_of(k: dict, it: dict, base: str = "") -> str:
+    kind = k["kind"]
+    if kind in ("signs", "blind", "campaign"):
+        return f'{base}/story/{it["story_id"]}'
+    if kind == "link":
+        return f'{base}/search?q={quote(it["a_name"] + " " + it["b_name"])}'
+    if kind == "under":
+        return f'{base}/figures'
+    return f'{base}/outlet/{it["outlet"]}'
+
+
+def for_summary(con, base: str, s: dict | None = None) -> dict:
+    """The last 24 hours (or 3 days) for summary.json: kind, line, link, countries."""
+    got = latest(con, s=s, top=3)
+    rows = []
+    for k in got["kinds"]:
+        for it in k["items"]:
+            c = []
+            if k["kind"] == "under":
+                c = [it["country"]]
+            elif k["kind"] in ("signs", "blind", "campaign"):
+                r = con.execute("SELECT countries FROM stories WHERE id=?", (it["story_id"],)).fetchone()
+                c = [x for x in ((r[0] if r else "") or "").split(",") if x]
+            rows.append({"kind": k["kind"], "name": k["name"], "what": line(k, it), "link": link_of(k, it, base),
+                         "countries": c})
+    under = []
+    try:
+        from newsdesk import against
+        under = [{"country": r["country"], "ratio": r["ratio"], "harm": r["harm"], "news": r["news"]}
+                 for r in against.under_covered(con)["rows"]]
+    except Exception:
+        pass
+    return {"from": got["from"], "to": got["to"], "home": got["home"], "items": rows, "under_covered": under}

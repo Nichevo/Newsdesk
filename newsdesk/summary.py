@@ -5,7 +5,7 @@ worldmodel reads only this, never the database. The format is versioned: a reade
 check `format` and ignore fields it does not know. Fields are only ever added within a format.
 
 Format 1: top_stories (ids), stories (id -> compact story), entities (company/sector id -> story ids),
-countries (ISO3 -> story ids), alerts, war_updates, week. Each story also carries up to EVENTS_PER_STORY of its
+countries (ISO3 -> story ids), alerts, upcoming, war_updates, forecasts, week, highlights. Each story also carries up to EVENTS_PER_STORY of its
 events (what happened, where, when, of what kind), most reported first, so a map can place it on a town.
 """
 
@@ -111,7 +111,8 @@ def build(con: sqlite3.Connection) -> dict:
         "upcoming": _upcoming(con, base),  # next 30 days: dates, deadlines, expiries, threats, predictions named in the news
         "war_updates": _updates(con),  # Telegram posts of the last 24 h: countries, kind (escalation/calming/development/waiting); unchecked posts
         "forecasts": _forecasts(con, base),  # storyline id -> chances of escalating / calming / ending in 30 and 90 days
-        "week": _week(con, base),  # the latest weekly report's short version (top, rising, quiet, AI write-up, link)
+        "week": _week(con, base),  # the latest weekly report's short version (top, rising, quiet, found, AI write-up, link)
+        "highlights": _highlights(con, base),  # Worth a look, last 24 h (or 3 days): kind, name, what, link, countries; under_covered ratios
     }
 
 
@@ -139,6 +140,16 @@ def _week(con, base: str) -> dict | None:
     from newsdesk import report
     r = con.execute("SELECT body FROM reports ORDER BY week DESC LIMIT 1").fetchone()
     return report.short(json.loads(r[0]), base) if r else None
+
+
+def _highlights(con, base: str) -> dict | None:
+    from newsdesk import highlights
+    if not config.load_settings().get("highlights_on", True):
+        return None
+    try:
+        return highlights.for_summary(con, base)
+    except sqlite3.OperationalError:   # an older database
+        return None
 
 
 def write(con: sqlite3.Connection) -> dict:

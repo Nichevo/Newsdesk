@@ -161,5 +161,13 @@ when only other countries are, null when it names none).
   `worse` = much more bad news this week, `due` = an item due within 48 hours), `what`, `at`, `link`.
 - `upcoming`: next 30 days (for a calendar): `day`, `day_to` (a range when outlets give different days), `what`, `kind`
   (`scheduled`, `deadline`, `expiry`, `threat`, `prediction`), `approx` (worked out from "within N days"), `by`, `outlets`
-  (how many say it), `storyline`, `story`, `link`. More, with what was due and whether it happened, at
+  (how many say it), `storyline`, `story`, `countries` (the story's), `link`. More, with what was due and whether it happened, at
   `GET /api/upcoming?days=30&group=scheduled|threats|predictions&storyline=`.
+- `highlights` (null when `highlights_on` is off): "Worth a look", the analysis pages' best finds of the last 24 hours
+  (the last 3 days when nothing new): `from`, `to`, `home` (whose media the blind spots are about), `items` (each `kind`:
+  `signs` early signs before a big story, `blind` a big story the home country's media did not carry, `campaign` the same
+  claim from several state or party outlets with no independent outlet, `link` two names together far more than usual,
+  `under` a country with little news for its share of harm, `first` the quickest outlet; plus `name`, `what` (one line),
+  `link`, `countries`), and `under_covered` (every country with figures: `country`, `ratio` = news share / harm share,
+  `harm`, `news` in %). More, for any number of days: `GET /api/highlights?days=7`.
+- `week` also carries `found`: the week's finds by kind (`kind`, `name`, `count`, `lines`).
