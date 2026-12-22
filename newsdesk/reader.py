@@ -153,7 +153,8 @@ def fetch(url: str, http=None) -> tuple[str | None, str | None]:
             http.close()
 
 
-def translate_paras(aid: int, lang: str, paras: list[dict], s: dict, client=None) -> None:
+def translate_paras(aid: int, lang: str, paras: list[dict], s: dict, client=None, stop_when_paused: bool = False) -> None:
+    """stop_when_paused: the worker's idle-time use (tidyups.translate_full) gives up at a pause instead of waiting."""
     import httpx
 
     url = s.get("ollama_url", "http://127.0.0.1:11434").rstrip("/")
@@ -169,6 +170,9 @@ def translate_paras(aid: int, lang: str, paras: list[dict], s: dict, client=None
         k = 0
         while k < len(todo):
             if gpu.paused():
+                if stop_when_paused:
+                    _save(aid, {"state": "translating", "paras": paras, "by": model})
+                    return
                 _save(aid, {"state": "waiting", "paras": paras, "by": model,
                             "error": "Another program has paused use of the graphics card; carrying on when it ends."})
                 time.sleep(5)
@@ -190,6 +194,9 @@ def translate_paras(aid: int, lang: str, paras: list[dict], s: dict, client=None
                 with gpu.desk_using(model, url):
                     rows = list(translate.split_retry(one, part, "Reader").values())
             except gpu.Paused:
+                if stop_when_paused:
+                    _save(aid, {"state": "translating", "paras": paras, "by": model})
+                    return
                 continue                         # cut part-way: this chunk again once the pause ends
             k += CHUNK
             for x in rows if isinstance(rows, list) else []:

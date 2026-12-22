@@ -87,6 +87,8 @@ DEFAULTS: dict = {
     "upcoming_check_on": True,       # a day after something was due, the local model reads the newer headlines: did it happen?
     "upcoming_checks_per_run": 20,
     "alerts_on": True,               # alerts for watched and pilot storylines: jumps, turning much worse, items due in 48 h
+    "full_translate_on": True,       # translate kept full texts in other languages paragraph by paragraph in idle time
+    "wikidata_names_on": True,       # once a month: names in other languages for the most-named people and organisations
     "model_keep_alive": "20m",       # how long Ollama keeps the chat model loaded after a call (steps run every 10 minutes)
     "report_on": True,               # write up each week (Monday to Monday, PC time) once it is over; kept as made
     "report_ai": True,               # add a short write-up of the week from the local model (marked AI (local))

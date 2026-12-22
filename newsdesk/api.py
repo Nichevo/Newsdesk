@@ -19,7 +19,7 @@ from datetime import datetime, timedelta, timezone
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
-from newsdesk import __version__, attention, company, desk, mood, perspectives, signs, spread, upcoming, forecast, snapshots, trim, updates, config, entities, events, reader, db, gdelt, geo, gpu, measure, pipeline, report, saved, search, slant, stats, stories, summary, themes, ui, worker
+from newsdesk import __version__, against, tidyups, attention, company, desk, mood, perspectives, signs, spread, upcoming, forecast, snapshots, trim, updates, config, entities, events, reader, db, gdelt, geo, gpu, measure, pipeline, report, saved, search, slant, stats, stories, summary, themes, ui, worker
 
 def _quiet_resets(loop, context) -> None:
     """On Windows, a client that hangs up (a browser tab, another app) makes asyncio print a long
@@ -1481,7 +1481,7 @@ def api_story(sid: int) -> dict:
 
 
 @app.get("/story/{sid}", response_class=HTMLResponse)
-def story_page(sid: int, by: str = "region") -> HTMLResponse:
+def story_page(sid: int, by: str = "region", fix: str = "") -> HTMLResponse:
     e = html.escape
     d = api_story(sid)
     if "merged_into" in d:
@@ -1493,8 +1493,11 @@ def story_page(sid: int, by: str = "region") -> HTMLResponse:
     marks = "".join(
         f'<button name="mark" value="{v}" class="{"btn on" if mark == v else ""}">{n}</button> '
         for v, n in [("good", "Good: one event"), ("mixed", "Mixed: more than one event"), ("clear", "Clear mark")])
+    odd = {r["id"] for r in (_ro(tidyups.check_translations, [a["id"] for a in d["articles"] if a["language"] != "en"]) or [])}
     arts = "".join(
-        f'<div class="result"><div class="h"><a href="/read/{a["id"]}">{e(a["headline"])}</a>{_orig(a["url"])}'
+        f'<div class="result"><div class="h"><input type="checkbox" name="a" value="{a["id"]}" form="splitform" title="Tick to split out"> '
+        f'<a href="/read/{a["id"]}">{e(a["headline"])}</a>{_orig(a["url"])}'
+        f'{"<span class=tag style=color:#b25e00 title=See&nbsp;Translation&nbsp;check>translations differ</span>" if a["id"] in odd else ""}'
         f'{"<span class=tag>copy</span>" if a["wire_of"] else ""}{"<span class=tag>unchecked</span>" if a["unchecked"] else ""}</div>'
         f'<div class="muted">{e(a["outlet"] or "")}<span class="tag own-{e(a["ownership"] or "unknown")}">{e(a["ownership"] or "unknown")}</span>'
         f' &middot; {e(a["language"] or "")} &middot; {e(_ago(a["seen_at"]))}'
@@ -1506,12 +1509,13 @@ def story_page(sid: int, by: str = "region") -> HTMLResponse:
     body = f"""{TRIAL}{_tabs("")}<h2>{e(st["title"])}</h2>
 <p class="muted">{st["articles"]} articles from {st["outlets"]} outlets in {st["languages"]} languages &middot; {e(st["status"])}
 &middot; started {e(_ago(st.get("started_at") or st["first_seen"]))}, first seen {e(_ago(st["first_seen"]))}, latest {e(_ago(st["last_seen"]))}{line} {_tags(st["countries"])}{_themes(st.get("themes"))}{_ents(st.get("entity_names"))}{_moving(st)}</p>
-{_story_tone(d.get("tone"))}{_company_news(d.get("company_news"))}
+{_story_tone(d.get("tone"))}{_figures_moved(sid)}{_company_news(d.get("company_news"))}{_fix_box(sid, fix == "saved")}
 <form method="post" action="/story/{sid}/mark" class="filters">Is this one event? {marks}</form>
 {_score_box(d)}{_sides_box(sid, by)}{_signs_box(sid)}{_events_box(_ro(events.for_story, sid) or {})}{_carriers_box(d)}
 <div id="hours"></div>
 <p class="muted">Languages: {facts(d["languages"])}<br>Owners: {facts(d["ownership"])}<br>Outlets based in: {facts(d["from"])}</p>
-{_attention_box(att)}<h2>Articles</h2>{arts}"""
+{_attention_box(att)}<h2>Articles</h2><form method="post" action="/story/{sid}/fix" id="splitform" class="filters">
+<input type="hidden" name="act" value="split"><button>Split ticked articles out</button></form>{arts}"""
     script = ("const SH=DATA.score_history||[];if(SH.length>1)chart('scorehist',SH.map(r=>r[0]),[{name:'Score',values:SH.map(r=>r[1])}],"
               "{height:120,xfmt:d=>d.slice(5,10)+' '+d.slice(11,13)+'h'});"
               "const H=DATA.hours;if(H.length>1)chart('hours',H.map(r=>r[0]),[{name:'Articles',values:H.map(r=>r[1])}],"
@@ -2733,14 +2737,15 @@ storyline shows once; when outlets give different days they show as a range. Sen
 async def storyline_watch(lid: int, request: Request) -> RedirectResponse:
     form = parse_qs((await request.body()).decode())
     on = (form.get("on") or ["1"])[0] == "1"
-    with db.opened() as con:
-        with con:
-            con.execute("UPDATE storylines SET watched=? WHERE id=?", (1 if on else 0, lid))
+    tidyups.add_request("watch", storyline=lid, on=on)        # the Desk never writes the database: the worker applies it
     return RedirectResponse(f"/storyline/{lid}", status_code=303)
 
 
 def _storyline_coming(lid: int, watched: bool, pilot: bool) -> str:
     e = html.escape
+    asked = [r for r in tidyups.pending("watch") if r.get("storyline") == lid]
+    if asked:
+        watched = bool(asked[-1]["on"])
     d = api_upcoming(60, "", lid)
     form = ("" if pilot else
             f'<form method="post" action="/storyline/{lid}/watch" class="filters" style="display:inline"><input type="hidden" name="on" '
@@ -2802,3 +2807,112 @@ average week of the {spread.LINK_WEEKS} before ({spread.LINK_LEAST}+ articles th
 {spread.CONFIRM_HOURS} hours. Labelled "likely campaign", never as fact either way: open the story to see every version side by side.
 Last {spread.CAMPAIGN_DAYS} days.</p>{camp or '<p class="muted">None found.</p>'}"""
     return ui.page("How news moves", "/spread", body, sub="Who reports first, claims that spread, who is suddenly linked")
+
+
+# ------------------------------------------------------------------------------------------- against the figures, tidy-ups
+
+@app.get("/api/figures-news")
+def api_figures_news(days: int = 90, based: str = "") -> dict:
+    """Under-covered (news share against share of deaths in fighting and displaced people) and news before figures."""
+    based = based.upper()[:3]
+
+    def go(con):
+        return {"under": against.under_covered(con, max(7, min(days, 365)), based), "before": against.news_before(con)}
+    return _ro_cached(600, go) or {"under": {"rows": [], "ready": False}, "before": []}
+
+
+@app.get("/figures", response_class=HTMLResponse)
+def figures_page(days: int = 90, based: str = "") -> str:
+    e = html.escape
+    d = api_figures_news(days, based)
+    u = d["under"]
+    top = max([r["ratio"] for r in u["rows"]] + [1])
+
+    def bar(r):
+        w = min(100, 100 * r["ratio"] / max(top, 2))
+        col = "#b42318" if r["ratio"] < 0.5 else "#b25e00" if r["ratio"] < 1 else "#1a7f37"
+        return f'<span style="display:inline-block;height:9px;width:{w:.0f}%;background:{col};border-radius:2px"></span>'
+    rows = "".join(
+        f'<tr><td>{e(r["country"])}</td><td class="n">{r["harm"]}%</td><td class="n">{r["news"]}%</td>'
+        f'<td style="width:30%">{bar(r)}</td><td class="n"><b>{r["ratio"]}</b></td></tr>' for r in u["rows"][:60])
+    note = ("" if u.get("ready") else '<p class="s-quiet">No harm figures yet: they come from worldmodel (deaths in fighting, '
+            'displaced people) once a week while it is running.</p>')
+    bf = "".join(
+        f'<tr><td>{e(r["name"])}</td><td class="n">{r["moves"] or ""}</td><td class="n">{r["first"] or ""}</td>'
+        f'<td class="n">{"" if r["lead_months"] is None else r["lead_months"]}</td>'
+        f'<td class="n">{"" if not r["rises"] else str(round(100 * r["false_alarms"] / r["rises"])) + "%"}</td><td>{e(r["verdict"] or "")}</td></tr>'
+        for r in d["before"])
+    body = f"""<form class="filters" method="get"><select name="days">{"".join(f'<option value="{v}"{" selected" if v == days else ""}>Last {v} days</option>' for v in (30, 90, 365))}</select>
+<input name="based" value="{e(based)}" placeholder="Outlets based in (ISO3)" size="20"><button>Show</button></form>
+<h2>Under-covered: share of the news against share of the harm</h2>{note}
+<p class="muted">Harm = each country's share of the world's deaths in fighting (UCDP/ACLED) and of internally displaced people (UNHCR),
+averaged, from worldmodel{(" (" + e(str(u.get("year"))) + ", read " + e((u.get("made_at") or "")[:10]) + ")") if u.get("made_at") else ""}.
+News = share of articles naming the country{(" from outlets based in " + e(based)) if based else ""}. Ratio below 1 = less news than its
+share of the harm. Countries with {against.HARM_LEAST}%+ of the harm.</p>
+<table><tr><th>Country</th><th class="n">Share of harm</th><th class="n">Share of news</th><th>News for its harm</th><th class="n">Ratio</th></tr>
+{rows or '<tr><td colspan=5 class="muted">Nothing yet.</td></tr>'}</table>
+<h2>News before figures: does coverage move first?</h2><p class="muted">For each kind of news and monthly figure from worldmodel: months the
+figure moved a lot in a country ({against.MOVE_SD} standard deviations of its monthly changes), how often news of that kind about the country
+had risen ({against.RISE}x its usual month) in the {against.LEAD_MONTHS} months before, by how many months, and how often news rose with no
+move after (false alarms). Needs {against.MIN_MONTHS} months of news first. Story pages show "Figures that moved here".</p>
+<table><tr><th>News kind and figure</th><th class="n">Moves checked</th><th class="n">News came first</th><th class="n">Months ahead</th>
+<th class="n">False alarms</th><th>Verdict</th></tr>{bf}</table>"""
+    return ui.page("Against the figures", "/figures", body, data={"days": days}, sub="Who gets less news than their share of the harm, and does news move first")
+
+
+@app.get("/api/translation-check")
+def api_translation_check(days: int = 7) -> list[dict]:
+    """Headlines where GDELT's English and ours differ a lot."""
+    return _ro(tidyups.check_translations, None, max(1, min(days, 60))) or []
+
+
+@app.get("/translations", response_class=HTMLResponse)
+def translations_page(days: int = 7) -> str:
+    e = html.escape
+    rows = api_translation_check(days)
+    items = "".join(
+        f'<div class="result"><div class="h"><a href="/read/{r["id"]}">{e(r["headline"])}</a></div>'
+        f'<div class="muted">{e(r["outlet"] or "")} &middot; {e(r["language"] or "")} &middot; {e(_ago(r["seen_at"]))}</div>'
+        f'<div class="en">GDELT: {e(r["gdelt"])}</div><div class="en">Ours ({e(r["by"].split(":")[1] if ":" in r["by"] else r["by"])}): {e(r["ours"])}</div></div>'
+        for r in rows)
+    body = (f'{ui.range_picker("/translations", days)}<p class="muted">Headlines translated both by GDELT and by our local model where the '
+            f'two share fewer than {int(tidyups.CHECK_SHARED * 100)}% of their words: one of them is likely wrong. Open the article to '
+            f'read the original.</p>{items or "<p class=muted>None in these days.</p>"}')
+    return ui.page("Translation check", "/translations", body, sub="Where GDELT's translation and ours differ a lot")
+
+
+@app.post("/story/{sid}/fix")
+async def story_fix(sid: int, request: Request) -> RedirectResponse:
+    """Merge another story into this one, or split ticked articles out. Saved for the worker to apply."""
+    form = parse_qs((await request.body()).decode())
+    act = (form.get("act") or [""])[0]
+    if act == "merge":
+        m = re.search(r"(\d+)\s*$", (form.get("other") or [""])[0])
+        if m and int(m.group(1)) != sid:
+            tidyups.add_request("merge", keep=sid, other=int(m.group(1)))
+    elif act == "split":
+        ids = [int(x) for x in form.get("a", []) if x.isdigit()]
+        if ids:
+            tidyups.add_request("split", story=sid, articles=ids[:500])
+    return RedirectResponse(f"/story/{sid}?fix=saved", status_code=303)
+
+
+def _fix_box(sid: int, saved: bool) -> str:
+    note = ('<p class="s-ok">Saved. The worker applies it within a couple of minutes; reload then.</p>' if saved else "")
+    waiting = [r for r in tidyups.pending() if r.get("keep") == sid or r.get("story") == sid]
+    wait = f'<p class="muted">{len(waiting)} change(s) to this story waiting for the worker.</p>' if waiting else ""
+    return (f'{note}{wait}<details><summary>Merge or split this story</summary><form method="post" action="/story/{sid}/fix" class="filters">'
+            f'<input type="hidden" name="act" value="merge">Join another story into this one: <input name="other" size="28" '
+            f'placeholder="its number or link (/story/123)"> <button>Merge</button></form>'
+            f'<p class="muted">To split, tick the articles below that belong elsewhere and press "Split ticked articles out". '
+            f'Merges and splits are logged and used to tune the grouping.</p></details>')
+
+
+def _figures_moved(sid: int) -> str:
+    e = html.escape
+    rows = _ro(against.moved_here, sid) or []
+    if not rows:
+        return ""
+    items = " &middot; ".join(f'{e(r["name"])} in {e(r["country"])} moved {r["change"]:+.1f} in {e(r["month"])} (now {r["value"]:.1f})'
+                              for r in rows)
+    return f'<p class="muted"><b>Figures that moved here</b> (worldmodel): {items}</p>'
