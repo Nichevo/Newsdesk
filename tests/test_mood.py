@@ -20,7 +20,7 @@ def fill(days: int = 40, per_day: int = 30, seed: int = 3):
                 con.execute("INSERT OR IGNORE INTO entities(id, kind, name) VALUES (?,?,?)", (f"country:{c}", "country", name))
             n = 0
             for k in range(days):
-                t = (now - timedelta(days=k, hours=1)).isoformat(timespec="seconds")
+                t = (now - timedelta(days=k)).isoformat(timespec="seconds")
                 for j in range(per_day):
                     n += 1
                     c = "UKR" if j % 2 else "NZL"
@@ -30,7 +30,7 @@ def fill(days: int = 40, per_day: int = 30, seed: int = 3):
                     con.execute("INSERT INTO mentions(article_id, entity_id, role, hits, by) VALUES (?,?,?,?,?)",
                                 (aid, f"country:{c}", "named", 1, "names"))
                     con.execute("INSERT INTO article_slants(article_id, lean, by, made_at, tone, piece, certainty, sensational) "
-                                "VALUES (?,?,?,?,?,?,?,?)", (aid, None, "ollama:m:v2", t, tone, "report", "confirmed", 0))
+                                "VALUES (?,?,?,?,?,?,?,?)", (aid, None, "ollama:m:v3", t, tone, "report", "confirmed", 0))
         return con
 
 
