@@ -14,6 +14,8 @@ What it holds:
 * themes: the biggest story in each theme; countries: the countries in the most stories
 * ahead: things the news says will happen in the next two weeks (events dated after the week)
 * gdelt: countries whose GDELT event counts stood out against their own usual week
+* found: "What we found", the week's best finds of the analysis pages (early signs, blind spots, likely
+  campaigns, new links, under-covered countries, first to report) and a scorecard (highlights.py)
 * ai: a short write-up of the week from the local model, added later by the `report_ai` step
   (heavy, honours the GPU pause), marked as AI (local). Without it the report is still complete.
 
@@ -85,8 +87,10 @@ def _split(v) -> list[str]:
     return [x for x in (v or "").split(",") if x]
 
 
-def build(con, start: datetime, now: datetime | None = None) -> dict:
-    """The report for the week starting `start` (as it stands at `now`, for a week still running)."""
+def build(con, start: datetime, now: datetime | None = None, found: bool = True) -> dict:
+    """The report for the week starting `start` (as it stands at `now`, for a week still running).
+
+    found=False leaves out "What we found" (the Desk's panels only need the storylines and are opened often)."""
     now = now or datetime.now(timezone.utc)
     end = start + timedelta(days=7)
     a, b = _u(start), _u(min(end, now) if now < end else end)
@@ -194,8 +198,32 @@ def build(con, start: datetime, now: datetime | None = None) -> dict:
         "top": top_out, "storylines": line_rows, "rising": rising[:8], "quiet": quiet[:8],
         "themes": by_theme, "countries": by_country, "ahead": ahead, "gdelt": stand_out,
         "both_sides": {"top": len(top_out), "left_and_right": both},
+        "found": found_part(con, start, min(end, now)) if found else None,
         "ai": None,
     }
+
+
+def found_part(con, start: datetime, end: datetime) -> dict | None:
+    """What we found: the week's finds of the analysis pages, and a small scorecard."""
+    from newsdesk import config, highlights
+    s = config.load_settings()
+    if not s.get("highlights_on", True):
+        return None
+    got = highlights.collect(con, start, end, s, top=3)
+    a, b = _u(start), _u(end)
+    card: dict = {"big": got["counts"].get("big", 0), "with_signs": got["counts"].get("signs", 0)}
+    try:
+        r = con.execute("SELECT COUNT(*) n, SUM(status='happened') yes FROM upcoming WHERE status IN "
+                        "('happened','did_not_happen','postponed') AND checked_at>=? AND checked_at<?", (a, b)).fetchone()
+        card.update({"settled": r["n"] or 0, "happened": r["yes"] or 0})
+        card["alerts"] = con.execute("SELECT COUNT(*) FROM alerts WHERE at>=? AND at<?", (a, b)).fetchone()[0]
+        from newsdesk import upcoming
+        card["coming"] = len(upcoming.ahead(con, 7, now=end))
+    except Exception:  # an older database without the coming-up tables
+        pass
+    for k in got["kinds"]:
+        k["lines"] = [highlights.line(k, it) for it in k["items"]]
+    return {"kinds": got["kinds"], "counts": got["counts"], "home": got["home"], "card": card}
 
 
 def save(con, body: dict) -> None:
@@ -259,6 +287,8 @@ def prompt(body: dict) -> str:
                                                          for r in body["rising"][:5]))
     if body["quiet"]:
         lines.append("Went quiet: " + "; ".join(r["title"] for r in body["quiet"][:5]))
+    for k in ((body.get("found") or {}).get("kinds") or []):
+        lines.append(f"{k['name']} (found by Newsdesk's own checks): " + "; ".join(k.get("lines") or []))
     if body["ahead"]:
         lines.append("Coming up: " + "; ".join(f"{r['day']}: {r['summary']}" for r in body["ahead"][:8]))
     return "\n".join(lines)
@@ -330,6 +360,8 @@ def short(body: dict | None, base: str = "") -> dict | None:
             "rising": [{"id": r["id"], "title": r["title"], "this_week": r["this_week"], "last_week": r["last_week"]}
                        for r in body["rising"][:5]],
             "quiet": [{"id": r["id"], "title": r["title"]} for r in body["quiet"][:5]],
+            "found": [{"kind": k["kind"], "name": k["name"], "count": k["count"], "lines": k.get("lines") or []}
+                      for k in ((body.get("found") or {}).get("kinds") or [])],
             "ai": ({"overview": body["ai"]["overview"], "points": body["ai"]["points"], "model": body["ai"]["model"]}
                    if body.get("ai") else None),
             "link": f"{base}/week/{body['week']}"}

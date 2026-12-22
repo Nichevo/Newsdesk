@@ -19,7 +19,7 @@ from datetime import datetime, timedelta, timezone
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
-from newsdesk import __version__, against, tidyups, attention, company, desk, mood, perspectives, signs, spread, upcoming, forecast, snapshots, trim, updates, config, entities, events, reader, db, gdelt, geo, gpu, measure, pipeline, report, saved, search, slant, stats, stories, summary, themes, ui, worker
+from newsdesk import __version__, against, highlights, tidyups, attention, company, desk, mood, perspectives, signs, spread, upcoming, forecast, snapshots, trim, updates, config, entities, events, reader, db, gdelt, geo, gpu, measure, pipeline, report, saved, search, slant, stats, stories, summary, themes, ui, worker
 
 def _quiet_resets(loop, context) -> None:
     """On Windows, a client that hangs up (a browser tab, another app) makes asyncio print a long
@@ -307,6 +307,7 @@ def desk_page() -> str:
     ahead = ([(r["what"], f'/story/{r["story_id"]}', _due_when(r), KIND_LABEL.get(r["kind"] or "", ("", "#121318"))[1]) for r in soon[:5]]
              or [(r["summary"], f'/story/{r["story_id"]}', r["day"][5:] if r.get("day") else "", "#121318") for r in p["ahead"]])
     alerts = _ro(upcoming.recent_alerts, 1) or []
+    worth = _worth_box(_ro_cached(600, _worth_latest)) if config.load_settings().get("highlights_on", True) else ""
     fc = [(f'{r["title"]}: {r["word"]}', f'/storyline/{r["id"]}', f'{r["chance"] * 100:.0f}%'
            + (f' (usual {r["base"] * 100:.0f}%)' if r.get("base") is not None else ""), TONE["up"] if r["word"] == "escalates" else TONE["down"])
           for r in p["forecasts"]]
@@ -325,7 +326,7 @@ def desk_page() -> str:
     share = f'{b["state_share"] * 100:.1f}%' if b["state_share"] is not None else "–"
     under = " · ".join(f'<b>{e(u["name"])}</b> {u["times"]:g}×' for u in b["under"]) or \
         '<span class="muted">needs population figures from worldmodel</span>'
-    body = f"""{_gpu_line()}{_alerts_box(alerts)}<div class="deskhead"><h1>Top stories now</h1><span class="muted">last 24 hours, by importance
+    body = f"""{_gpu_line()}{_alerts_box(alerts)}{worth}<div class="deskhead"><h1>Top stories now</h1><span class="muted">last 24 hours, by importance
 (outlets, countries, languages, sides){paused}</span><a href="/stories">All stories</a></div>
 <div class="cards5">{top}</div>
 <p class="muted" style="margin:4px 0 0">Bar = outlets carrying it: <span style="color:{ui.LEAN_COLOURS['left']}">left</span> ·
@@ -1874,6 +1875,7 @@ def _week_html(b: dict, past: list[dict]) -> str:
     gd = "".join(f'<li>{e(r["country"])}: {r["force"]:,} force events against a usual {r["force_usual"]:,} '
                  f'({r["force_ratio"]} times)</li>' for r in b["gdelt"])
     bs = b.get("both_sides") or {}
+    found_html = _found_html(b.get("found"))
     weeks_html = " ".join(f'<a href="/week/{e(w["week"])}">{e(w["from"] or w["week"])}</a>' for w in past[:12])
     state = ("Written up " + e(b["made_at"][:16].replace("T", " ")) + " UTC, kept as made." if b.get("finished")
              else "This week so far, worked out now. It is written up and kept once the week is over.")
@@ -1881,7 +1883,7 @@ def _week_html(b: dict, past: list[dict]) -> str:
 <p class="muted">{state} <a href="/week">This week so far</a>{" · Past weeks: " + weeks_html if weeks_html else ""}</p>
 <div class="tiles">{tiles}</div>{ai_html}
 <h2>Biggest stories</h2><p class="muted">By score, then outlets. {bs.get("left_and_right", 0)} of {bs.get("top", 0)} were carried by both left and right outlets.</p>
-<table>{top or '<tr><td class="muted">No stories yet.</td></tr>'}</table>
+<table>{top or '<tr><td class="muted">No stories yet.</td></tr>'}</table>{found_html}
 <div class="grid2"><div><h2>Storylines this week</h2>{line_rows(b["storylines"], "No storylines moved.")}</div>
 <div><h2>Rising fast, still small</h2>{line_rows(b["rising"], "Nothing grew several times over.")}
 <h2>Went quiet</h2>{line_rows(b["quiet"], "No busy storyline went quiet.")}</div></div>
@@ -1890,6 +1892,33 @@ def _week_html(b: dict, past: list[dict]) -> str:
 <h2>Coming up</h2><p class="muted">Things the week's news says will happen in the next two weeks (from events the local model pulled out).</p>
 <table>{ahead or '<tr><td class="muted">Nothing dated ahead yet.</td></tr>'}</table>
 {f'<h2>Stood out in GDELT</h2><p class="muted">Countries with far more use-of-force events than in their usual week.</p><ul>{gd}</ul>' if gd else ""}"""
+
+
+def _found_html(f: dict | None) -> str:
+    """The weekly report's "What we found": each kind's top finds, then the scorecard."""
+    if not f:
+        return ""
+    e = html.escape
+    rows = "".join(
+        f'<tr><td><a href="{e(k["page"])}"><b>{e(k["name"])}</b></a></td><td>'
+        + "".join(f'<div>{_worth_item(k, it, dated=True)}</div>' for it in k["items"]) + f'</td><td class="n">{k["count"]}</td></tr>'
+        for k in f.get("kinds") or [])
+    c = f.get("card") or {}
+    pills = []
+    if c.get("big"):
+        pills.append(f'Big stories with early signs: {c.get("with_signs", 0)} of {c["big"]}')
+    if c.get("settled"):
+        pills.append(f'Coming-up items settled: {c.get("happened", 0)} of {c["settled"]} happened')
+    if c.get("alerts"):
+        pills.append(f'Alerts on watched storylines: {c["alerts"]}')
+    if c.get("coming"):
+        pills.append(f'Coming up in the next 7 days: {c["coming"]}')
+    pill_html = " ".join(f'<span class="tag">{e(x)}</span>' for x in pills)
+    return (f'<h2>What we found</h2><p class="muted">The week\'s best finds of the analysis pages (blind spots are about '
+            f'{e(f.get("home") or "")} media).</p>'
+            + (f'<table><tr><th>Kind</th><th>Top finds</th><th class="n">Found</th></tr>{rows}</table>' if rows
+               else '<p class="muted">Nothing stood out this week.</p>')
+            + (f'<p>{pill_html}</p>' if pill_html else ""))
 
 
 @app.get("/week", response_class=HTMLResponse)
@@ -2659,6 +2688,94 @@ storyline's Wikipedia pages. No model is used.</p>
 so a source that shouts every day does not look clever. Wikipedia jumps are per storyline and have no false-alarm count.</p>
 <h2>Big stories</h2><div style="display:flex;flex-direction:column;gap:10px">{"".join(story(b) for b in d["stories"]) or '<p class="muted">None yet.</p>'}</div>"""
     return ui.page("Early signs", "/signs", body, data={"days": d["days"]}, sub="Could we have seen it coming?")
+
+
+# ------------------------------------------------------------------------------------------- worth a look (highlights)
+
+WORTH_COLOUR = {"signs": "#b7791f", "blind": "#b42318", "campaign": "#6b3fd1", "link": "#0b7a75", "under": "#1d2bd8",
+                "first": "#1a7f37"}
+
+
+def _worth_latest(con) -> dict:
+    return highlights.latest(con)
+
+
+def _worth_item(k: dict, it: dict, dated: bool = False) -> str:
+    """One find: the linked headline (or names) and a short line under it."""
+    e = html.escape
+    kind = k["kind"]
+    href = highlights.link_of(k, it)
+    if kind == "signs":
+        f = it.get("first") or {}
+        src = signs.KINDS.get(f.get("kind") or "", f.get("kind") or "")
+        return (f'<a href="{href}">{e(it["title"] or "")}</a> broke {e("on " + it["broke_at"][:10] if dated else _ago(it["broke_at"]))}. {it["signs"]} early sign'
+                f'{"" if it["signs"] == 1 else "s"}, the first {it["lead_days"]:g} days before.'
+                + (f'<div class="muted">First sign: {e(src)}{" (" + e(f["outlet"]) + ")" if f.get("outlet") else ""}</div>' if f else ""))
+    if kind == "blind":
+        return (f'<a href="{href}">{e(it["title"] or "")}</a>: {it["outlets"]} outlets, none from here.'
+                + (f'<div class="muted">Carried most in {e(", ".join(it["carried_by"]))}</div>' if it.get("carried_by") else ""))
+    if kind == "campaign":
+        return (f'<a href="{href}">{e(it["what"] or it["title"] or "")}</a>'
+                f'<div class="muted">{it["state_outlets"]} state or party outlets in {it["hours"]:g} h, no independent outlet yet</div>')
+    if kind == "link":
+        return (f'<a href="{href}">{e(it["a_name"])} and {e(it["b_name"])}</a> together in {it["articles"]} articles this week'
+                f'<div class="muted">usually {it["usual"]:g} a week</div>')
+    if kind == "under":
+        return (f'<a href="/figures">{e(it["name"])}</a>: {it["harm"]:g}% of the harm, {it["news"]:g}% of the news'
+                f'<div class="muted">ratio {it["ratio"]:g}</div>')
+    return (f'<a href="{href}">{e(it["name"])}</a> was first on {it["first"]} stories that grew big'
+            f'<div class="muted">{it["hours_ahead"]:g} h ahead of the 5th outlet (median)</div>')
+
+
+def _worth_grid(got: dict, per: int = 2) -> str:
+    e = html.escape
+    out = []
+    for k in got.get("kinds") or []:
+        c = WORTH_COLOUR.get(k["kind"], "#575a66")
+        items = "".join(f'<div class="t">{_worth_item(k, it)}</div>' for it in k["items"][:per])
+        more = f' <a class="muted" href="{e(k["page"])}">all {k["count"]}</a>' if k["count"] > per else ""
+        out.append(f'<div class="witem" style="--c:{c}"><div class="k">{e(k["name"])}{more}</div>{items}</div>')
+    return '<div class="wgrid">' + "".join(out) + "</div>"
+
+
+WORTH_STYLE = """<style>.wgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:10px}
+.witem{border-left:4px solid var(--c);padding:6px 10px;background:#fafbfd;border-radius:0 6px 6px 0;display:flex;flex-direction:column;gap:4px}
+.witem .k{font-size:12px;font-weight:700;color:var(--c);text-transform:uppercase;letter-spacing:.03em}.witem .k a{text-transform:none;font-weight:400}
+.witem .t{font-size:14px}.witem .t .muted{font-size:12.5px}</style>"""
+
+
+def _worth_box(got: dict | None) -> str:
+    if not got or not got.get("kinds"):
+        return ""
+    when = "last 3 days (nothing new in the last 24 hours)" if got.get("wider") else "last 24 hours"
+    return (f'{WORTH_STYLE}<section class="card" style="margin:12px 0"><div style="display:flex;gap:10px;align-items:baseline">'
+            f'<h3 style="margin:0;flex-grow:1">Worth a look</h3><span class="muted">{when} · <a href="/worth">more</a></span></div>'
+            f'{_worth_grid(got)}</section>')
+
+
+@app.get("/api/highlights")
+def api_highlights(days: int = 1) -> dict:
+    """The analysis pages' best finds of the last `days` days (1 to 30)."""
+    days = max(1, min(30, days))
+
+    def go(con):
+        now = datetime.now(timezone.utc)
+        return highlights.collect(con, now - timedelta(days=days), now, top=8)
+    return (_ro_cached(600, go) if days == 1 else _ro(go)) or {"kinds": []}
+
+
+@app.get("/worth", response_class=HTMLResponse)
+def worth_page(days: int = 1) -> str:
+    days = max(1, min(30, days))
+    got = api_highlights(days) or {"kinds": []}
+    picker = '<div class="filters" style="display:flex;gap:6px;margin:10px 0">' + "".join(
+        f'<a class="btn{" on" if d == days else ""}" href="/worth?days={d}">{lbl}</a>'
+        for d, lbl in ((1, "Day"), (3, "3 days"), (7, "Week"), (30, "30 days"))) + "</div>"
+    body = (f'{WORTH_STYLE}{picker}<p class="muted">The best finds of the analysis pages: early signs, blind spots in '
+            f'{html.escape(got.get("home") or "home")} media, likely campaigns, new links between names, under-covered countries '
+            f'and the quickest outlet. Each kind links to its own page. Switch kinds off in Settings (highlights_kinds).</p>'
+            + (_worth_grid(got, per=8) if got.get("kinds") else '<p class="muted">Nothing found yet in this time. The checks need a few days of news first.</p>'))
+    return ui.page("Worth a look", "/worth", body, sub="What the analysis found")
 
 
 # ------------------------------------------------------------------------------------------- coming up, did it happen, alerts

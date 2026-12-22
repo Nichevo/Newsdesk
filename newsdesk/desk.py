@@ -141,7 +141,7 @@ def balance(con) -> dict:
 def panels(con) -> dict:
     """The short lists under the topics: storylines, rising and quiet, coming up, forecasts, war updates, most read."""
     from newsdesk import forecast, report, updates
-    week = report.build(con, report.week_start())
+    week = report.build(con, report.week_start(), found=False)
     fc = []
     for f in forecast.latest(con):
         c = f["chances"]

@@ -10,18 +10,20 @@ import html
 import json
 
 # The menu: the Desk, then groups that open on hover or focus. Topic pages are added from themes.NAMES.
+# An entry with no address ("", "Heading") is a small heading inside the group.
 GROUPS = [
     ("News", [("/stories", "Stories"), ("/storylines", "Storylines"), ("/events", "Events and claims"),
               ("/coming", "Coming up"), ("/updates", "War updates (Telegram)"), ("/articles", "Latest articles")]),
     ("Topics", []),
-    ("Analysis", [("/week", "Week"), ("/forecasts", "Forecasts"), ("/leaning", "Leaning"), ("/mood", "Good or bad news"),
-                  ("/signs", "Early signs and blind spots"), ("/spread", "How news moves"), ("/figures", "Against the figures"),
-                  ("/attention", "Attention"),
-                  ("/compare", "Compare terms")]),
+    ("Analysis", [("", "Overview"), ("/week", "Week"), ("/worth", "Worth a look"),
+                  ("", "Who says what"), ("/leaning", "Leaning"), ("/mood", "Good or bad news"), ("/spread", "How news moves"),
+                  ("/compare", "Compare terms"),
+                  ("", "What's coming and what we missed"), ("/forecasts", "Forecasts"),
+                  ("/signs", "Early signs and blind spots"), ("/figures", "Against the figures"), ("/attention", "Attention")]),
     ("Explore", [("/search", "Search"), ("/map", "Map"), ("/history", "History (GDELT)"), ("/entities", "Companies and markets")]),
     ("System", [("/sources", "Sources and worker"), ("/pipeline", "Pipeline"), ("/translations", "Translation check"), ("/stats", "Stats")]),
 ]
-PAGES = [("/", "Desk")] + [p for _, items in GROUPS for p in items]   # every page in the menu, flat
+PAGES = [("/", "Desk")] + [p for _, items in GROUPS for p in items if p[0]]   # every page in the menu, flat
 
 STYLE = """
 *{box-sizing:border-box}
@@ -35,7 +37,8 @@ nav.menu .grp>div{display:none;position:absolute;top:100%;left:0;z-index:20;back
 box-shadow:0 6px 20px rgba(0,0,0,.15);padding:6px;min-width:230px}
 nav.menu .grp:hover>div,nav.menu .grp:focus-within>div{display:block}
 nav.menu .grp>div a{display:block;color:#121318;padding:6px 10px;border-radius:5px;white-space:nowrap}nav.menu .grp>div a:hover,
-nav.menu .grp>div a.on{background:#eef0fb;text-decoration:none}nav.menu .grp>div .n{color:#575a66;font-size:12px;margin-left:6px}
+nav.menu .grp>div a.on{background:#eef0fb;text-decoration:none}nav.menu .grp>div .hd{display:block;color:#575a66;font:700 11px system-ui;
+text-transform:uppercase;letter-spacing:.03em;padding:8px 10px 2px;white-space:nowrap}nav.menu .grp>div .hd:first-child{padding-top:2px}nav.menu .grp>div .n{color:#575a66;font-size:12px;margin-left:6px}
 header form.q{margin-left:auto}header form.q input{border:0;width:210px}header .health{color:#fff;font-size:12.5px;opacity:.9}
 header .dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:5px;background:#9aa0ad}
 header .dot.ok{background:#7ee08f}header .dot.warn{background:#ffc857}header .sub{opacity:.85;font-size:13px;flex-basis:100%;margin-top:-4px}
@@ -192,8 +195,9 @@ def menu(active: str) -> str:
     out = [f'<a href="/" class="{"on" if active == "/" else ""}">Desk</a>']
     for name, items in GROUPS:
         items = items or topic_items()
-        on = any(active == href or (href != "/" and active.startswith(href + "/")) for href, _ in items)
-        links = "".join(f'<a href="{href}" class="{"on" if href == active else ""}">{e(label)}</a>' for href, label in items)
+        on = any(href and (active == href or (href != "/" and active.startswith(href + "/"))) for href, _ in items)
+        links = "".join(f'<a href="{href}" class="{"on" if href == active else ""}">{e(label)}</a>' if href
+                        else f'<span class="hd">{e(label)}</span>' for href, label in items)
         out.append(f'<div class="grp{" on" if on else ""}"><button type="button" aria-haspopup="true">{e(name)} &#9662;</button>'
                    f'<div>{links}</div></div>')
     return '<nav class="menu">' + "".join(out) + "</nav>"
