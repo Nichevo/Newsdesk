@@ -113,6 +113,7 @@ Every story that names a company gets one `company_news` entry per company (code
 | `GET /api/storyline/{id}/lanes?by=region&days=30` | One lane per side over a storyline's days: articles, average tone and the day's most distinctive word |
 | `GET /api/signs?days=30` | Stories that broke (10+ outlets in 24 h, or a storyline turning point), earlier signs found for each in the 30 days before, and which kinds of source come first (with false alarms) |
 | `GET /api/blind-spots?country=NZL&days=30` | Big stories (15+ outlets from 4+ countries) a country's outlets did not carry or carried 2+ days late, and which regions each country's media skip |
+| `GET /api/spread` | How news moves: `first` (outlets first on stories later carried by 5+, median hours ahead, share held up), `campaigns` (a claim version from 3+ state/party outlets within 12 h, no independent/public outlet within 48 h: "likely campaign"), `links` (pairs of names together this week far more than usual) |
 | `GET /api/company-news?since=1095d&type=&tone=&entity=&role=subject` | Every tagged company story for all companies, oldest first (past cases per type), up to 50,000 rows |
 | `GET /api/entity/{id}/articles?since=24h&limit=200` | Articles naming it, newest first |
 | `GET /api/search?entity={id}&q=...` | Full search, filtered to articles naming it |

@@ -19,7 +19,7 @@ from datetime import datetime, timedelta, timezone
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
-from newsdesk import __version__, attention, company, desk, mood, perspectives, signs, upcoming, forecast, snapshots, trim, updates, config, entities, events, reader, db, gdelt, geo, gpu, measure, pipeline, report, saved, search, slant, stats, stories, summary, themes, ui, worker
+from newsdesk import __version__, attention, company, desk, mood, perspectives, signs, spread, upcoming, forecast, snapshots, trim, updates, config, entities, events, reader, db, gdelt, geo, gpu, measure, pipeline, report, saved, search, slant, stats, stories, summary, themes, ui, worker
 
 def _quiet_resets(loop, context) -> None:
     """On Windows, a client that hangs up (a browser tab, another app) makes asyncio print a long
@@ -2755,3 +2755,50 @@ def _storyline_coming(lid: int, watched: bool, pilot: bool) -> str:
             f'(jumps, turning much worse, items due) and are never trimmed.</span></p>{_alerts_box(al)}'
             + (f'<h2>Coming up</h2><table><tr><th>When</th><th>What</th><th class="n">Outlets</th></tr>{items}</table>' if items else "")
             + (f'<h2>Was due: did it happen?</h2><table><tr><th>Due</th><th>What</th><th>Result</th></tr>{done}</table>' if done else ""))
+
+
+# ------------------------------------------------------------------------------------------- how news moves
+
+@app.get("/api/spread")
+def api_spread() -> dict:
+    """First to report (90 days), likely campaigns (30 days), names suddenly linked (this week)."""
+    def go(con):
+        return {"first": spread.first_to_report(con), "campaigns": spread.campaigns(con), "links": spread.links(con)}
+    return _ro_cached(600, go) or {"first": [], "campaigns": [], "links": []}
+
+
+@app.get("/spread", response_class=HTMLResponse)
+def spread_page() -> str:
+    e = html.escape
+    d = api_spread()
+    first = "".join(
+        f'<tr><td><a href="/outlet/{e(r["outlet"])}">{e(r["name"])}</a> <span class="muted">{e(r["country"] or "")}</span>'
+        f'<span class="tag own-{e(r["ownership"] or "unknown")}">{e(r["ownership"] or "unknown")}</span></td>'
+        f'<td class="n">{r["first"]}</td><td class="n">{r["hours_ahead"]}</td>'
+        f'<td class="n">{"" if r["held_up"] is None else str(r["held_up"]) + "%"} <span class="muted">{("of " + str(r["read"])) if r["read"] else ""}</span></td></tr>'
+        for r in d["first"][:40])
+    camp = "".join(
+        f'<div class="card" style="margin:8px 0"><div class="top"><b>"{e(r["what"])}"</b><span class="tag" style="color:#b25e00;'
+        f'border-color:#b25e00">likely campaign</span></div><div class="muted">{r["state_outlets"]} state or party outlets in '
+        f'{r["countries"]} countries within {r["hours"]} hours &middot; {r["languages"]} languages &middot; no independent or public '
+        f'outlet carried it within {spread.CONFIRM_HOURS} hours{(" &middot; " + str(r["other_versions"]) + " other versions of this") if r["other_versions"] else ""}'
+        f'{(" &middot; says " + e(r["by"])) if r["by"] else ""} &middot; <a href="/story/{r["story_id"]}">{e(r["title"])}</a></div></div>'
+        for r in d["campaigns"][:40])
+    lk = "".join(
+        f'<tr><td><a href="/stories?entity={e(r["a"])}&q={e(r["b_name"])}&days=7">{e(r["a_name"])} + {e(r["b_name"])}</a></td>'
+        f'<td class="n">{r["articles"]}</td><td class="n">{r["usual"]}</td><td class="n"><b>{r["times"]}x</b></td></tr>' for r in d["links"])
+    body = f"""<div class="cards3" style="grid-template-columns:repeat(2,minmax(0,1fr));align-items:start">
+<section class="card"><h3>First to report</h3><p class="muted">Stories later carried by {spread.FIRST_LEAST}+ outlets, last {spread.FIRST_DAYS} days
+(outlets first on {spread.FIRST_MIN_STORIES}+). Hours ahead = median hours before the {spread.FIRST_LEAST}th outlet started. Held up = share of its
+first reports whose claims sit in no topic where versions differ (stories the model has read).</p>
+<table><tr><th>Outlet</th><th class="n">First</th><th class="n">Hours ahead</th><th class="n">Held up</th></tr>
+{first or '<tr><td colspan=4 class="muted">Not enough stories yet.</td></tr>'}</table></section>
+<section class="card"><h3>Who is linked with whom</h3><p class="muted">Pairs named in the same article this week far more than in an
+average week of the {spread.LINK_WEEKS} before ({spread.LINK_LEAST}+ articles this week). Opens the stories naming both.</p>
+<table><tr><th>Pair</th><th class="n">Articles</th><th class="n">Usual week</th><th class="n">Times usual</th></tr>
+{lk or '<tr><td colspan=4 class="muted">Nothing unusual this week.</td></tr>'}</table></section></div>
+<h2>Claims that spread: possible campaigns</h2><p class="muted">One version of a claim (as the events step read it) carried by
+{spread.CAMPAIGN_OUTLETS}+ state or party outlets within {spread.CAMPAIGN_HOURS} hours, with no independent or public outlet carrying it within
+{spread.CONFIRM_HOURS} hours. Labelled "likely campaign", never as fact either way: open the story to see every version side by side.
+Last {spread.CAMPAIGN_DAYS} days.</p>{camp or '<p class="muted">None found.</p>'}"""
+    return ui.page("How news moves", "/spread", body, sub="Who reports first, claims that spread, who is suddenly linked")
