@@ -96,8 +96,11 @@ DEFAULTS: dict = {
     "report_think": False,           # thinking before writing it up: "model", True or False
     "forecast_on": True,             # chances that storylines escalate, calm or end in 30 and 90 days (GDELT, back-tested weekly)
     "snapshots_on": True,            # write each storyline's day (size, lanes, events, GDELT force share) once the day is over; kept for good
+    "learn_on": True,                # learn people and organisations from the news and match them on Wikidata (weekly, batched)
+    "learn_kinds": ["person", "org"],   # also "place" and "thing" (laws, treaties, operations, storms, weapons)
+    "learn_lookup_days": 7,
     "highlights_on": True,           # "Worth a look": the best finds of the analysis pages on the Desk, in the weekly report and in summary.json
-    "highlights_kinds": ["signs", "blind", "campaign", "link", "under", "first"],   # which kinds to show
+    "highlights_kinds": ["signs", "blind", "campaign", "link", "under", "first", "newface"],   # which kinds to show
     "highlights_home": "NZL",        # whose media the blind spots are about (ISO3)
     "signs_on": True,                # find stories that broke (10+ outlets in 24 h) and look back 30 days for earlier signs (no model)
     "company_news_on": True,         # tag company stories for MarketMonitor (main subject or passing, type, good/bad); off = no company_news, and companies count by the old naming rule

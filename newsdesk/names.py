@@ -49,7 +49,7 @@ def in_files() -> list[Path]:
 def files_stamp() -> tuple:
     """Changes when any name file in in/ is added, changed or removed (and with the Newsdesk folder)."""
     out = [str(config.home())]
-    for p in in_files() + [config.path("state", "wikidata_names.json")]:
+    for p in in_files() + [config.path("state", "wikidata_names.json"), config.path("state", "learned_entities.json")]:
         try:
             st = p.stat()
             out.append((p.name, st.st_mtime_ns, st.st_size))
@@ -159,10 +159,26 @@ def load_entities(problems: list | None = None) -> list[dict]:
             except (KeyError, TypeError, ValueError, AttributeError) as exc:
                 if problems is not None:
                     problems.append(f"{f.name}: an entry was skipped ({exc})")
+    add_learned(out)
     for e in out.values():
         add_built_in(e)
     add_wikidata(out)
     return list(out.values())
+
+
+def add_learned(out: dict) -> None:
+    """People and organisations learned from the news (learn.py), unless a name file already lists them."""
+    try:
+        got = json.loads(config.path("state", "learned_entities.json").read_text(encoding="utf-8")).get("entities") or []
+    except (OSError, ValueError, AttributeError):
+        return
+    for e in got:
+        if not isinstance(e, dict) or not isinstance(e.get("id"), str) or e["id"] in out:
+            continue
+        out[e["id"]] = {"id": e["id"], "kind": str(e.get("kind") or "person"), "name": str(e.get("name") or e["id"]),
+                        "worldmodel_id": None, "names": {k: [str(x) for x in v] for k, v in (e.get("names") or {}).items()
+                                                         if isinstance(v, list)},
+                        "tickers": [], "source": "learned", "rules": {}}
 
 
 def add_wikidata(out: dict) -> None:

@@ -19,7 +19,7 @@ from datetime import datetime, timedelta, timezone
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
-from newsdesk import __version__, against, highlights, tidyups, attention, company, desk, mood, perspectives, signs, spread, upcoming, forecast, snapshots, trim, updates, config, entities, events, reader, db, gdelt, geo, gpu, measure, pipeline, report, saved, search, slant, stats, stories, summary, themes, ui, worker
+from newsdesk import __version__, against, highlights, learn, tidyups, attention, company, desk, mood, perspectives, signs, spread, upcoming, forecast, snapshots, trim, updates, config, entities, events, reader, db, gdelt, geo, gpu, measure, pipeline, report, saved, search, slant, stats, stories, summary, themes, ui, worker
 
 def _quiet_resets(loop, context) -> None:
     """On Windows, a client that hangs up (a browser tab, another app) makes asyncio print a long
@@ -1512,7 +1512,7 @@ def story_page(sid: int, by: str = "region", fix: str = "") -> HTMLResponse:
 &middot; started {e(_ago(st.get("started_at") or st["first_seen"]))}, first seen {e(_ago(st["first_seen"]))}, latest {e(_ago(st["last_seen"]))}{line} {_tags(st["countries"])}{_themes(st.get("themes"))}{_ents(st.get("entity_names"))}{_moving(st)}</p>
 {_story_tone(d.get("tone"))}{_figures_moved(sid)}{_company_news(d.get("company_news"))}{_fix_box(sid, fix == "saved")}
 <form method="post" action="/story/{sid}/mark" class="filters">Is this one event? {marks}</form>
-{_score_box(d)}{_sides_box(sid, by)}{_signs_box(sid)}{_events_box(_ro(events.for_story, sid) or {})}{_carriers_box(d)}
+{_people_box(sid)}{_score_box(d)}{_sides_box(sid, by)}{_signs_box(sid)}{_events_box(_ro(events.for_story, sid) or {})}{_carriers_box(d)}
 <div id="hours"></div>
 <p class="muted">Languages: {facts(d["languages"])}<br>Owners: {facts(d["ownership"])}<br>Outlets based in: {facts(d["from"])}</p>
 {_attention_box(att)}<h2>Articles</h2><form method="post" action="/story/{sid}/fix" id="splitform" class="filters">
@@ -2690,10 +2690,190 @@ so a source that shouts every day does not look clever. Wikipedia jumps are per 
     return ui.page("Early signs", "/signs", body, data={"days": d["days"]}, sub="Could we have seen it coming?")
 
 
+# ------------------------------------------------------------------------------------------- people and organisations
+
+KIND_NAME = {"person": "Person", "org": "Organisation", "place": "Place", "thing": "Named thing"}
+
+
+def _people_box(sid: int) -> str:
+    e = html.escape
+    rows = _ro(learn.in_story, sid) or []
+    if not rows:
+        return ""
+    items = " &middot; ".join(f'<a href="/who/{e(r["entity_id"])}">{e(r["name"])}</a>'
+                              + (f' <span class="muted">({e(r["description"])})</span>' if r.get("description") else "") for r in rows)
+    return f'<p><b>People and organisations in this story:</b> {items}</p>'
+
+
+def _vs_usual(r: dict) -> str:
+    if r["new"]:
+        return "new"
+    return f'{r["times"]:g}×' if r["times"] else ""
+
+
+@app.get("/api/people")
+def api_people(kind: str = "", country: str = "", days: int = 7) -> dict:
+    """People and organisations learned from the news, with articles in the last `days` against their usual."""
+    days = max(1, min(90, days))
+    return {"days": days, "rows": _ro(learn.listing, kind[:10], country[:3], days) or []}
+
+
+@app.get("/api/who/{eid}")
+def api_who(eid: str) -> dict:
+    d = _ro(learn.profile, eid[:120])
+    if not d:
+        raise HTTPException(404, "No such person or organisation.")
+    return d
+
+
+@app.get("/people", response_class=HTMLResponse)
+def people_page(kind: str = "", country: str = "", days: int = 7, new: int = 0) -> str:
+    e = html.escape
+    d = api_people(kind, country, days)
+    rows = [r for r in d["rows"] if r["new"]] if new else [r for r in d["rows"] if r["now_n"]]
+    sel = lambda v, cur: " selected" if str(v) == str(cur) else ""
+    form = (f'<form class="filters" method="get"><select name="kind"><option value="">People and organisations</option>'
+            + "".join(f'<option value="{k}"{sel(k, kind)}>{n}</option>' for k, n in KIND_NAME.items())
+            + f'</select><input name="country" size="5" placeholder="ISO3" value="{e(country)}"><select name="days">'
+            + "".join(f'<option value="{v}"{sel(v, days)}>{n}</option>' for v, n in [(1, "Last day"), (7, "Last week"), (30, "Last 30 days")])
+            + f'</select><label><input type="checkbox" name="new" value="1"{" checked" if new else ""}> only new</label><button>Show</button></form>')
+    body_rows = "".join(
+        f'<tr><td><a href="/who/{e(r["entity_id"])}">{e(r["name"])}</a></td><td>{e(KIND_NAME.get(r["kind"], r["kind"]))}</td>'
+        f'<td>{e(r["who"] or "")}</td><td>{e(r["countries"] or "")}</td><td class="n">{r["now_n"]:,}</td>'
+        f'<td class="n">{_vs_usual(r)}</td>'
+        f'<td>{"Wikidata" if r["status"] != "unmatched" else "<span style=color:#b7791f>not matched</span>"}</td></tr>'
+        for r in rows[:300])
+    body = f"""{form}<p class="muted">Names the events step pulled out of the stories (who acted, who was acted on, who said
+what), matched once a week to one person or organisation on Wikidata. A name Wikidata does not know is kept once 5 or more
+outlets used it over 2+ weeks. Click one for its page; a wrong match can be fixed there.</p>
+<table><tr><th>Name</th><th>Kind</th><th>Who</th><th>Country</th><th class="n">Articles</th><th class="n">Against usual</th><th>Match</th></tr>
+{body_rows or '<tr><td colspan=7 class="muted">Nobody learned yet. The first names are matched a day or so after the events step has read stories.</td></tr>'}</table>"""
+    return ui.page("People and organisations", "/people", body, sub="Learned from the news")
+
+
+@app.get("/who/{eid}", response_class=HTMLResponse)
+def who_page(eid: str, fix: str = "") -> str:
+    e = html.escape
+    d = api_who(eid)
+
+    def go(con):
+        since = (datetime.now(timezone.utc) - timedelta(days=60)).date()
+        per = {r[0]: r[1] for r in con.execute(
+            "SELECT substr(a.seen_at,1,10) d, COUNT(*) FROM mentions m JOIN articles a ON a.id=m.article_id "
+            "WHERE m.entity_id=? AND a.seen_at>=? GROUP BY d", (d["entity_id"], since.isoformat()))}
+        days = [(since + timedelta(days=k)).isoformat() for k in range(61)]
+        tot = con.execute("SELECT COUNT(DISTINCT a.id), COUNT(DISTINCT s.outlet_id), COUNT(DISTINCT a.language) FROM mentions m "
+                          "JOIN articles a ON a.id=m.article_id JOIN sources s ON s.id=a.source_id WHERE m.entity_id=?",
+                          (d["entity_id"],)).fetchone()
+        top = entities.entity_stories(con, d["entity_id"], "60d", 1, 8, "")
+        q = ",".join("?" * len(d["norms"])) or "''"
+        said = [dict(r) for r in con.execute(
+            f"SELECT DISTINCT c.what, c.topic, c.story_id, c.outlets, c.first_said FROM claims c JOIN names_seen n ON n.story_id=c.story_id "
+            f"WHERE n.norm IN ({q}) AND c.claimed_by LIKE ? ORDER BY c.first_said DESC LIMIT 6",
+            (*d["norms"], f"%{d['name'].split()[-1]}%"))]
+        ahead = [dict(r) for r in con.execute(
+            "SELECT day, what, kind, story_id FROM upcoming WHERE status='open' AND by_who LIKE ? AND day>=date('now') "
+            "ORDER BY day LIMIT 5", (f"%{d['name'].split()[-1]}%",))]
+        withs = [dict(r) for r in con.execute(
+            "SELECT e.id, e.name, COUNT(*) n FROM mentions m1 JOIN mentions m2 ON m2.article_id=m1.article_id "
+            "JOIN entities e ON e.id=m2.entity_id JOIN articles a ON a.id=m1.article_id "
+            "WHERE m1.entity_id=? AND m2.entity_id<>m1.entity_id AND a.seen_at>=? GROUP BY e.id ORDER BY n DESC LIMIT 8",
+            (d["entity_id"], since.isoformat()))]
+        lean = {r[0]: r[1] for r in con.execute(
+            "SELECT CASE WHEN o.lean<=-0.5 THEN 'left' WHEN o.lean>=0.5 THEN 'right' WHEN o.lean IS NULL THEN 'unrated' ELSE 'centre' END k, "
+            "COUNT(*) FROM mentions m JOIN articles a ON a.id=m.article_id JOIN sources s ON s.id=a.source_id "
+            "LEFT JOIN outlets o ON o.id=s.outlet_id WHERE m.entity_id=? AND a.seen_at>=? GROUP BY k", (d["entity_id"], since.isoformat()))}
+        tone = {r[0]: r[1] for r in con.execute(
+            "SELECT CASE WHEN o.lean<=-0.5 THEN 'left' WHEN o.lean>=0.5 THEN 'right' ELSE 'centre' END k, ROUND(AVG(sl.tone),1) "
+            "FROM mentions m JOIN articles a ON a.id=m.article_id JOIN sources s ON s.id=a.source_id LEFT JOIN outlets o ON o.id=s.outlet_id "
+            "JOIN article_slants sl ON sl.article_id=a.id WHERE m.entity_id=? AND a.seen_at>=? AND sl.tone IS NOT NULL "
+            "AND o.lean IS NOT NULL GROUP BY k", (d["entity_id"], since.isoformat()))}
+        first = con.execute(f"SELECT MIN(at) FROM names_seen WHERE norm IN ({q})", d["norms"]).fetchone()[0]
+        return {"line": [per.get(x, 0) for x in days], "tot": tot, "top": top, "said": said, "ahead": ahead,
+                "with": withs, "lean": lean, "tone": tone, "first": first}
+    x = _ro(go) or {}
+    kv = []
+    if d.get("description"):
+        kv.append(("Who", e(d["description"]) + (' <span class="muted">(Wikidata)</span>' if d["wikidata"] else "")))
+    if d.get("born"):
+        kv.append(("Born", e(d["born"])))
+    if d["countries"]:
+        kv.append(("Country", " ".join(f'<a class="tag" href="/stories?country={e(c)}">{e(c)}</a>' for c in d["countries"])))
+    if d.get("party"):
+        kv.append(("Party", e(d["party"])))
+    if d.get("employer"):
+        kv.append(("Works for", e(d["employer"])))
+    if d["positions"]:
+        kv.append(("Positions", "<br>".join(f'{e(p["what"])} <span class="muted">({e(p["start"] or "?")}–{e(p["end"] or "")})</span>'
+                                             for p in d["positions"])))
+    if d["roles"]:
+        kv.append(("The news calls them", " ".join(f'<span class="tag">{e(r)} ({n})</span>' for r, n in d["roles"])))
+    if d.get("lat") is not None:
+        kv.append(("Where", f'{d["lat"]:.3f}, {d["lon"]:.3f}'))
+    links = [f'<a href="{e(d["wiki_url"])}">Wikipedia</a>' if d.get("wiki_url") else "",
+             f'<a href="https://www.wikidata.org/wiki/{e(d["wikidata"])}">Wikidata</a>' if d.get("wikidata") else "",
+             f'<a href="/stories?entity={e(d["entity_id"])}&days=30&min_outlets=1">All stories</a>']
+    kv.append(("Links", " &middot; ".join(l for l in links if l)))
+    kv_html = "".join(f"<tr><th style='width:170px'>{k}</th><td>{v}</td></tr>" for k, v in kv)
+    tot = x.get("tot") or (0, 0, 0)
+    lean = x.get("lean") or {}
+    lt = sum(lean.values()) or 1
+    bar = "".join(f'<span style="width:{100 * lean.get(k, 0) / lt:.0f}%;background:{ui.LEAN_COLOURS[k]}"></span>'
+                  for k in ("left", "centre", "right", "unrated"))
+    tone = x.get("tone") or {}
+    tone_txt = " · ".join(f"{k} {v:+.1f}" for k, v in tone.items()) if tone else "not read yet"
+    top = "".join(f'<li><a href="/story/{s["id"]}">{e(s["title"] or "")}</a> <span class="muted">{s.get("outlets") or 0} outlets</span></li>'
+                  for s in x.get("top") or [])
+    said = "".join(f'<li>{e(c["what"])} <span class="muted">({e(c["topic"] or "")})</span> <a href="/story/{c["story_id"]}">story</a></li>'
+                   for c in x.get("said") or [])
+    ahead = "".join(f'<li><b>{e(a["day"])}</b> {e(a["what"])} <a href="/story/{a["story_id"]}">story</a></li>' for a in x.get("ahead") or [])
+    withs = " ".join(f'<a class="tag" href="{"/who/" if not w["id"].startswith(("country:", "company:")) else "/stories?entity="}{e(w["id"])}">{e(w["name"])} ({w["n"]})</a>'
+                     for w in x.get("with") or [])
+    note = ('<p class="s-ok">Saved. The worker applies it within a couple of minutes; reload then.</p>' if fix == "saved" else "")
+    fixbox = (f'{note}<details><summary>Wrong match? Fix it</summary>'
+              f'<form method="post" action="/who/{e(eid)}/fix" class="filters"><input type="hidden" name="act" value="reject">'
+              f'<button>Not this {"person" if d["kind"] == "person" else "one"}</button> <span class="muted">(its names are never matched again)</span></form>'
+              f'<form method="post" action="/who/{e(eid)}/fix" class="filters"><input type="hidden" name="act" value="pick">'
+              f'Pick another Wikidata item: <input name="qid" size="12" placeholder="Q12345"> <button>Use it</button></form>'
+              f'<form method="post" action="/who/{e(eid)}/fix" class="filters"><input type="hidden" name="act" value="merge">'
+              f'Merge another into this one: <input name="other" size="28" placeholder="its link (/who/person:Q1)"> <button>Merge</button></form></details>')
+    body = f"""<div class="grid2"><div class="card"><h2 style="margin:0">{e(d["name"])} <span class="muted" style="font-size:14px">{e(KIND_NAME.get(d["kind"], d["kind"]))}{"" if d["status"] != "unmatched" else " · not on Wikidata"}</span></h2>
+<table>{kv_html}</table>{fixbox}</div>
+<div class="card"><h3 style="margin:0">In the news, last 60 days</h3>{_spark(x.get("line") or [0], 420, 70)}
+<p class="muted">{tot[0]:,} articles from {tot[1]:,} outlets in {tot[2]} language{"" if tot[2] == 1 else "s"} in all.
+{("First named " + e((x.get("first") or "")[:10]) + ".") if x.get("first") else ""}</p>
+<p class="muted">Who names them, last 60 days:</p><div style="display:flex;height:10px;border-radius:5px;overflow:hidden;width:100%">{bar}</div>
+<p class="muted">left · centre · right · unrated outlets. Good or bad tone by side (-3 to +3): {e(tone_txt)}</p></div></div>
+<div class="grid2"><div><h2>Top stories</h2><ul>{top or '<li class="muted">None in the last 60 days.</li>'}</ul></div>
+<div><h2>What they said</h2><ul>{said or '<li class="muted">No claims read yet.</li>'}</ul>
+{f"<h2>Said to be coming</h2><ul>{ahead}</ul>" if ahead else ""}</div></div>
+<h2>Often named with</h2><p>{withs or '<span class="muted">Nobody yet.</span>'}</p>"""
+    return ui.page(d["name"], "/people", body, sub="From the news, matched on Wikidata" if d["wikidata"] else "From the news")
+
+
+@app.post("/who/{eid}/fix")
+async def who_fix(eid: str, request: Request) -> RedirectResponse:
+    """Not this person, pick another Wikidata item, or merge another into this one. Saved for the worker to apply."""
+    form = parse_qs((await request.body()).decode())
+    act = (form.get("act") or [""])[0]
+    if act == "reject":
+        tidyups.add_request("person_reject", entity=eid)
+        return RedirectResponse("/people?fix=saved", status_code=303)
+    if act == "pick":
+        m = re.search(r"Q\d+", (form.get("qid") or [""])[0])
+        if m:
+            tidyups.add_request("person_pick", entity=eid, qid=m.group(0))
+    elif act == "merge":
+        m = re.search(r"((?:person|org|place|thing):[\w.-]+)\s*$", (form.get("other") or [""])[0])
+        if m and m.group(1) != eid:
+            tidyups.add_request("person_merge", keep=eid, other=m.group(1))
+    return RedirectResponse(f"/who/{eid}?fix=saved", status_code=303)
+
+
 # ------------------------------------------------------------------------------------------- worth a look (highlights)
 
 WORTH_COLOUR = {"signs": "#b7791f", "blind": "#b42318", "campaign": "#6b3fd1", "link": "#0b7a75", "under": "#1d2bd8",
-                "first": "#1a7f37"}
+                "first": "#1a7f37", "newface": "#c2255c"}
 
 
 def _worth_latest(con) -> dict:
@@ -2723,6 +2903,9 @@ def _worth_item(k: dict, it: dict, dated: bool = False) -> str:
     if kind == "under":
         return (f'<a href="/figures">{e(it["name"])}</a>: {it["harm"]:g}% of the harm, {it["news"]:g}% of the news'
                 f'<div class="muted">ratio {it["ratio"]:g}</div>')
+    if kind == "newface":
+        return (f'<a href="{href}">{e(it["name"])}</a>{" (" + e(it["who"]) + ")" if it.get("who") else ""}'
+                f'<div class="muted">new in the news, already {it["outlets"]} outlets</div>')
     return (f'<a href="{href}">{e(it["name"])}</a> was first on {it["first"]} stories that grew big'
             f'<div class="muted">{it["hours_ahead"]:g} h ahead of the 5th outlet (median)</div>')
 

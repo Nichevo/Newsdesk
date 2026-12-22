@@ -9,23 +9,26 @@ collect(), which only reads what the worker and the analysis pages already work 
 * link: two names together far more often this week than in their usual week
 * under: countries with the least news for their share of harm (conflict deaths, displacement)
 * first: the outlet that was first on the most stories that grew big
+* newface: a person or organisation first seen in the window, already in stories with NEWFACE_OUTLETS+ outlets
 
 Each kind gives its top items only; a kind with nothing worth showing is left out.
 """
 
 from __future__ import annotations
 
+import json
 from datetime import datetime, timedelta, timezone
 from urllib.parse import quote
 
 KINDS = {"signs": "Early signs", "blind": "Blind spot", "campaign": "Likely campaign", "link": "New link",
-         "under": "Under-covered", "first": "First to report"}
+         "under": "Under-covered", "first": "First to report", "newface": "New face"}
 PAGES = {"signs": "/signs", "blind": "/signs?tab=blind", "campaign": "/spread", "link": "/spread",
-         "under": "/figures", "first": "/spread"}
+         "under": "/figures", "first": "/spread", "newface": "/people?new=1"}
 LEAD_LEAST = 2          # days of warning before an early sign counts
 LINK_TIMES = 3          # a link this many times its usual week
 UNDER_RATIO = 0.5       # under-covered: news share at most half of the harm share
 FIRST_DAYS = 7
+NEWFACE_OUTLETS = 10    # a person or organisation first seen in the window and named in stories with this many outlets
 
 
 def _iso(t: datetime) -> str:
@@ -90,6 +93,22 @@ def _first(con, end: datetime, top: int) -> tuple[list[dict], int]:
     return rows[:top], len(rows)
 
 
+def _newface(con, a: str, b: str, top: int) -> tuple[list[dict], int]:
+    out = []
+    for r in con.execute("SELECT entity_id, kind, name, description, norms, first_seen FROM profiles "
+                         "WHERE first_seen>=? AND first_seen<?", (a, b)).fetchall():
+        norms = json.loads(r["norms"])
+        q = ",".join("?" * len(norms))
+        n = con.execute(f"SELECT COUNT(DISTINCT s.outlet_id) FROM names_seen ns JOIN story_articles sa ON sa.story_id=ns.story_id "
+                        f"JOIN articles x ON x.id=sa.article_id JOIN sources s ON s.id=x.source_id WHERE ns.norm IN ({q})",
+                        norms).fetchone()[0]
+        if n >= NEWFACE_OUTLETS:
+            out.append({"entity_id": r["entity_id"], "kind": r["kind"], "name": r["name"], "who": r["description"],
+                        "outlets": n, "first_seen": r["first_seen"]})
+    out.sort(key=lambda d: -d["outlets"])
+    return out[:top], len(out)
+
+
 def collect(con, start: datetime, end: datetime, s: dict | None = None, top: int = 2, fig: dict | None = None) -> dict:
     """The finds between start and end. Returns {"from", "to", "kinds": [{kind, name, page, count, items}], "counts"}."""
     from newsdesk import config
@@ -112,6 +131,8 @@ def collect(con, start: datetime, end: datetime, s: dict | None = None, top: int
                 items, n = _links(con, end, top)
             elif k == "under":
                 items, n = _under(con, top, fig)
+            elif k == "newface":
+                items, n = _newface(con, a, b, top)
             else:
                 items, n = _first(con, end, 1)
         except Exception:     # a part whose tables are missing or empty in an older database
@@ -145,6 +166,8 @@ def line(k: dict, it: dict) -> str:
         return f'{it["a_name"]} and {it["b_name"]}: {it["articles"]} articles together this week (usually {it["usual"]:g})'
     if kind == "under":
         return f'{it["name"]}: {it["harm"]:g}% of the harm, {it["news"]:g}% of the news (ratio {it["ratio"]:g})'
+    if kind == "newface":
+        return f'{it["name"]}{" (" + it["who"] + ")" if it.get("who") else ""}: new in the news, {it["outlets"]} outlets'
     return f'{it["name"]}: first on {it["first"]} stories, {it["hours_ahead"]:g} h ahead'
 
 
@@ -156,6 +179,8 @@ def link_of(k: dict, it: dict, base: str = "") -> str:
         return f'{base}/search?q={quote(it["a_name"] + " " + it["b_name"])}'
     if kind == "under":
         return f'{base}/figures'
+    if kind == "newface":
+        return f'{base}/who/{quote(it["entity_id"])}'
     return f'{base}/outlet/{it["outlet"]}'
 
 
@@ -168,6 +193,9 @@ def for_summary(con, base: str, s: dict | None = None) -> dict:
             c = []
             if k["kind"] == "under":
                 c = [it["country"]]
+            elif k["kind"] == "newface":
+                r = con.execute("SELECT countries FROM profiles WHERE entity_id=?", (it["entity_id"],)).fetchone()
+                c = [x for x in ((r[0] if r else "") or "").split(",") if x]
             elif k["kind"] in ("signs", "blind", "campaign"):
                 r = con.execute("SELECT countries FROM stories WHERE id=?", (it["story_id"],)).fetchone()
                 c = [x for x in ((r[0] if r else "") or "").split(",") if x]

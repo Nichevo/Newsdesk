@@ -579,10 +579,48 @@ CREATE TABLE alerts (
 CREATE INDEX alerts_at ON alerts(at);
 """
 
+# v20: people, organisations (and later places and named things) learned from the news (learn.py)
+SCHEMA_V20 = """
+CREATE TABLE names_seen (
+  norm TEXT NOT NULL,            -- the name folded: lower case, no "the", one space
+  story_id INTEGER NOT NULL,     -- no foreign key: kept when a story is made again
+  name TEXT NOT NULL,            -- as written
+  role TEXT,                     -- the title in front or after it: "defence minister"
+  how TEXT NOT NULL,             -- actor, target, said, ahead
+  at TEXT NOT NULL,              -- the story's first_seen
+  PRIMARY KEY (norm, story_id)
+);
+CREATE INDEX names_seen_at ON names_seen(at);
+CREATE TABLE name_lookups (
+  norm TEXT PRIMARY KEY,
+  looked_at TEXT NOT NULL,
+  result TEXT NOT NULL           -- matched:<entity id>, none, rejected (never again), fixed:<entity id>
+);
+CREATE TABLE profiles (
+  entity_id TEXT PRIMARY KEY,    -- person:Q123, org:Q456; person:n-jane-doe when not on Wikidata
+  kind TEXT NOT NULL,            -- person, org, place, thing
+  name TEXT NOT NULL,
+  norms TEXT NOT NULL,           -- JSON list of the folded names that point here
+  wikidata TEXT,
+  description TEXT,              -- Wikidata's short English description
+  born TEXT,
+  countries TEXT,                -- comma ISO3 (citizenship or country)
+  positions TEXT,                -- JSON [{what, start, end}]
+  party TEXT,
+  employer TEXT,
+  wiki_url TEXT,
+  lat REAL,
+  lon REAL,
+  status TEXT NOT NULL,          -- matched, unmatched, fixed
+  first_seen TEXT,
+  checked_at TEXT
+);
+"""
+
 
 MIGRATIONS: list[str] = [SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8, SCHEMA_V9,
                          SCHEMA_V10, SCHEMA_V11, SCHEMA_V12, SCHEMA_V13, SCHEMA_V14,
-                         SCHEMA_V15, SCHEMA_V16, SCHEMA_V17, SCHEMA_V18, SCHEMA_V19]
+                         SCHEMA_V15, SCHEMA_V16, SCHEMA_V17, SCHEMA_V18, SCHEMA_V19, SCHEMA_V20]
 
 
 def db_path() -> Path:

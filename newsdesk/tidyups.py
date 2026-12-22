@@ -126,6 +126,18 @@ def apply_requests(con, s: dict | None = None) -> int:
                     merge(con, int(r["keep"]), int(r["other"]))
                 elif r["kind"] == "split":
                     split(con, int(r["story"]), [int(x) for x in r["articles"]])
+                elif r["kind"] == "person_reject":
+                    from newsdesk import learn
+                    learn.reject(con, str(r["entity"]))
+                    learn.write_names(con)
+                elif r["kind"] == "person_merge":
+                    from newsdesk import learn
+                    learn.merge(con, str(r["keep"]), str(r["other"]))
+                    learn.write_names(con)
+                elif r["kind"] == "person_pick":
+                    from newsdesk import learn
+                    learn.repick(con, str(r["entity"]), str(r["qid"]))
+                    learn.write_names(con)
                 elif r["kind"] == "watch":
                     con.execute("UPDATE storylines SET watched=? WHERE id=?", (1 if r["on"] else 0, int(r["storyline"])))
             done += 1
