@@ -109,6 +109,10 @@ Every story that names a company gets one `company_news` entry per company (code
 | `GET /api/entity/{id}/stories?since=7d&min_outlets=1&limit=100` | Stories about it, most important first (via-stories last); `until=`, `order=time` (oldest first), limit up to 2000; companies by start time |
 | `GET /api/entity/by-symbol/{yahoo}/stories?since=7d` | The same, found by Yahoo symbol whatever the kind |
 | `GET /api/mood?days=30&country=&based=&theme=` | Good, neutral and bad articles a day with shares and average tone (all news or one country named / outlet country / topic, with the all-news line beside it), and countries whose news turned better or worse this week |
+| `GET /api/story/{id}/sides?by=region` | How each side tells one story (by `region`, `country`, `owner`, `lean` or `language`): articles, good/bad shares, share resting on one side's claim, its own words, words it never uses, two headlines |
+| `GET /api/storyline/{id}/lanes?by=region&days=30` | One lane per side over a storyline's days: articles, average tone and the day's most distinctive word |
+| `GET /api/signs?days=30` | Stories that broke (10+ outlets in 24 h, or a storyline turning point), earlier signs found for each in the 30 days before, and which kinds of source come first (with false alarms) |
+| `GET /api/blind-spots?country=NZL&days=30` | Big stories (15+ outlets from 4+ countries) a country's outlets did not carry or carried 2+ days late, and which regions each country's media skip |
 | `GET /api/company-news?since=1095d&type=&tone=&entity=&role=subject` | Every tagged company story for all companies, oldest first (past cases per type), up to 50,000 rows |
 | `GET /api/entity/{id}/articles?since=24h&limit=200` | Articles naming it, newest first |
 | `GET /api/search?entity={id}&q=...` | Full search, filtered to articles naming it |

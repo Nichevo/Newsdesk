@@ -15,6 +15,7 @@ GROUPS = [
               ("/updates", "War updates (Telegram)"), ("/articles", "Latest articles")]),
     ("Topics", []),
     ("Analysis", [("/week", "Week"), ("/forecasts", "Forecasts"), ("/leaning", "Leaning"), ("/mood", "Good or bad news"),
+                  ("/signs", "Early signs and blind spots"),
                   ("/attention", "Attention"),
                   ("/compare", "Compare terms")]),
     ("Explore", [("/search", "Search"), ("/map", "Map"), ("/history", "History (GDELT)"), ("/entities", "Companies and markets")]),
