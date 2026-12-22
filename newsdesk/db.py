@@ -550,10 +550,39 @@ CREATE TABLE sign_sources (      -- per kind of source: how often and how early 
 );
 """
 
+# v19: what is coming up (dates, deadlines, threats, predictions pulled in the events call), whether it happened, and alerts
+SCHEMA_V19 = """
+ALTER TABLE upcoming ADD COLUMN kind TEXT;          -- scheduled, deadline, expiry, threat, prediction
+ALTER TABLE upcoming ADD COLUMN approx INTEGER NOT NULL DEFAULT 0;  -- 1: worked out from "within N days"
+ALTER TABLE upcoming ADD COLUMN by_who TEXT;        -- who says it will happen
+ALTER TABLE upcoming ADD COLUMN articles TEXT;      -- JSON list of article ids that say it
+ALTER TABLE upcoming ADD COLUMN outlets TEXT;       -- JSON list of outlet ids that say it
+ALTER TABLE upcoming ADD COLUMN made_by TEXT;
+ALTER TABLE upcoming ADD COLUMN made_at TEXT;
+ALTER TABLE upcoming ADD COLUMN status TEXT NOT NULL DEFAULT 'open';  -- open, happened, did_not_happen, postponed, unclear, no_news
+ALTER TABLE upcoming ADD COLUMN outcome TEXT;       -- one line: what the news says after the date
+ALTER TABLE upcoming ADD COLUMN outcome_articles TEXT;
+ALTER TABLE upcoming ADD COLUMN checked_by TEXT;
+ALTER TABLE upcoming ADD COLUMN checked_at TEXT;
+CREATE INDEX IF NOT EXISTS upcoming_day ON upcoming(day);
+CREATE INDEX IF NOT EXISTS upcoming_story ON upcoming(story_id);
+CREATE TABLE alerts (
+  id INTEGER PRIMARY KEY,
+  storyline_id INTEGER NOT NULL,
+  kind TEXT NOT NULL,            -- jump, worse, due
+  day TEXT NOT NULL,             -- one alert of a kind per storyline per day
+  what TEXT NOT NULL,
+  at TEXT NOT NULL,
+  ref INTEGER,                   -- the upcoming item, for 'due'
+  UNIQUE (storyline_id, kind, day)
+);
+CREATE INDEX alerts_at ON alerts(at);
+"""
+
 
 MIGRATIONS: list[str] = [SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8, SCHEMA_V9,
                          SCHEMA_V10, SCHEMA_V11, SCHEMA_V12, SCHEMA_V13, SCHEMA_V14,
-                         SCHEMA_V15, SCHEMA_V16, SCHEMA_V17, SCHEMA_V18]
+                         SCHEMA_V15, SCHEMA_V16, SCHEMA_V17, SCHEMA_V18, SCHEMA_V19]
 
 
 def db_path() -> Path:

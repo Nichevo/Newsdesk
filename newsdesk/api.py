@@ -19,7 +19,7 @@ from datetime import datetime, timedelta, timezone
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
-from newsdesk import __version__, attention, company, desk, mood, perspectives, signs, forecast, snapshots, trim, updates, config, entities, events, reader, db, gdelt, geo, gpu, measure, pipeline, report, saved, search, slant, stats, stories, summary, themes, ui, worker
+from newsdesk import __version__, attention, company, desk, mood, perspectives, signs, upcoming, forecast, snapshots, trim, updates, config, entities, events, reader, db, gdelt, geo, gpu, measure, pipeline, report, saved, search, slant, stats, stories, summary, themes, ui, worker
 
 def _quiet_resets(loop, context) -> None:
     """On Windows, a client that hangs up (a browser tab, another app) makes asyncio print a long
@@ -303,7 +303,10 @@ def desk_page() -> str:
               f'{r["this_week"]} articles'), TONE["up"] if (r["times"] or 0) >= 1.5 else TONE["flat"]) for r in p["storylines"]]
     rq = [(r["title"], f'/storyline/{r["id"]}', f'rising {r["this_week"] / max(1, r["last_week"]):.0f}×', TONE["up"]) for r in p["rising"]] + \
          [(r["title"], f'/storyline/{r["id"]}', "gone quiet", TONE["flat"]) for r in p["quiet"]]
-    ahead = [(r["summary"], f'/story/{r["story_id"]}', r["day"][5:] if r.get("day") else "", "#121318") for r in p["ahead"]]
+    soon = _ro(upcoming.ahead, 14) or []
+    ahead = ([(r["what"], f'/story/{r["story_id"]}', _due_when(r), KIND_LABEL.get(r["kind"] or "", ("", "#121318"))[1]) for r in soon[:5]]
+             or [(r["summary"], f'/story/{r["story_id"]}', r["day"][5:] if r.get("day") else "", "#121318") for r in p["ahead"]])
+    alerts = _ro(upcoming.recent_alerts, 1) or []
     fc = [(f'{r["title"]}: {r["word"]}', f'/storyline/{r["id"]}', f'{r["chance"] * 100:.0f}%'
            + (f' (usual {r["base"] * 100:.0f}%)' if r.get("base") is not None else ""), TONE["up"] if r["word"] == "escalates" else TONE["down"])
           for r in p["forecasts"]]
@@ -313,7 +316,7 @@ def desk_page() -> str:
     panels = "".join([
         _panel("Storylines this week", "/storylines", "Storylines", "articles this week against last week", lines),
         _panel("Rising and gone quiet", "/week", "Week so far", "storylines growing fast, and ones that stopped", rq),
-        _panel("Coming up", "/events", "Events", "dates named in the news, next 14 days", ahead),
+        _panel("Coming up", "/coming", "Coming up", "dates, deadlines and threats named in the news, next 14 days", ahead),
         _panel("Chances ahead", "/forecasts", "Forecasts", "next 30 days, biggest change from the usual", fc),
         _panel("War updates", "/updates", "All updates", "Telegram channels: fast, not confirmed", up),
         _panel("Most read", "/attention", "Attention", "English Wikipedia pages matched to stories (extra data)", mr),
@@ -322,7 +325,7 @@ def desk_page() -> str:
     share = f'{b["state_share"] * 100:.1f}%' if b["state_share"] is not None else "–"
     under = " · ".join(f'<b>{e(u["name"])}</b> {u["times"]:g}×' for u in b["under"]) or \
         '<span class="muted">needs population figures from worldmodel</span>'
-    body = f"""{_gpu_line()}<div class="deskhead"><h1>Top stories now</h1><span class="muted">last 24 hours, by importance
+    body = f"""{_gpu_line()}{_alerts_box(alerts)}<div class="deskhead"><h1>Top stories now</h1><span class="muted">last 24 hours, by importance
 (outlets, countries, languages, sides){paused}</span><a href="/stories">All stories</a></div>
 <div class="cards5">{top}</div>
 <p class="muted" style="margin:4px 0 0">Bar = outlets carrying it: <span style="color:{ui.LEAN_COLOURS['left']}">left</span> ·
@@ -1682,7 +1685,7 @@ def storyline_page(lid: int, days: int = 90, by: str = "region") -> str:
 <p class="muted">{e(l.get("kind") or "")} {_tags(l["countries"])}</p>
 {ui.range_picker(f"/storyline/{lid}", days)}
 <div id="arts"></div><div id="outs"></div>{_lanes_box(lid, by, days)}<div id="sides"></div><div id="est"></div><div id="own"></div><div id="wiki"></div><div id="tgv"></div>
-{forecast_block(lid)}
+{_storyline_coming(lid, bool(l["watched"]), bool(l["pilot"]))}{forecast_block(lid)}
 {_days_block(lid)}
 {_timeline(_ro(events.storyline_timeline, lid, days) or [])}
 <h2>Stories</h2><table><tr><th>Story</th><th class="n">Outlets</th><th class="n">Articles</th><th>Started</th></tr>
@@ -2652,3 +2655,103 @@ storyline's Wikipedia pages. No model is used.</p>
 so a source that shouts every day does not look clever. Wikipedia jumps are per storyline and have no false-alarm count.</p>
 <h2>Big stories</h2><div style="display:flex;flex-direction:column;gap:10px">{"".join(story(b) for b in d["stories"]) or '<p class="muted">None yet.</p>'}</div>"""
     return ui.page("Early signs", "/signs", body, data={"days": d["days"]}, sub="Could we have seen it coming?")
+
+
+# ------------------------------------------------------------------------------------------- coming up, did it happen, alerts
+
+KIND_LABEL = {"scheduled": ("scheduled", "#1d2bd8"), "deadline": ("deadline", "#b25e00"), "expiry": ("expiry", "#b25e00"),
+              "threat": ("threat", "#b42318"), "prediction": ("prediction", "#575a66")}
+RESULT_LABEL = {"happened": ("happened", "#1a7f37"), "did_not_happen": ("did not happen", "#b42318"),
+                "postponed": ("put off", "#b25e00"), "unclear": ("unclear", "#575a66"), "no_news": ("no news since", "#575a66")}
+
+
+@app.get("/api/upcoming")
+def api_upcoming(days: int = 30, group: str = "", storyline: int = 0) -> dict:
+    """What the news says is coming (next N days), what was due and whether it happened, outlets' records, alerts."""
+    days = max(1, min(days, 365))
+
+    def go(con):
+        return {"ahead": upcoming.ahead(con, days, group, storyline=storyline), "settled": upcoming.settled(con, storyline=storyline),
+                "record": upcoming.track_record(con), "alerts": upcoming.recent_alerts(con), "days": days, "group": group}
+    return _ro(go) or {"ahead": [], "settled": [], "record": [], "alerts": [], "days": days, "group": group}
+
+
+def _kind_tag(k: str | None) -> str:
+    w, c = KIND_LABEL.get(k or "", (k or "", "#575a66"))
+    return f'<span class="tag" style="color:{c};border-color:{c}">{html.escape(w)}</span>'
+
+
+def _due_when(r: dict) -> str:
+    a, b = r["day_from"], r["day_to"]
+    s = a[5:] if a == b else f"{a[5:]} to {b[5:]}"
+    return ("~" if r.get("approx") else "") + s
+
+
+def _alerts_box(alerts: list[dict]) -> str:
+    e = html.escape
+    if not alerts:
+        return ""
+    items = "".join(f'<div><b><a href="/storyline/{a["storyline_id"]}">{e(a["title"])}</a></b> &middot; {e(a["what"])} '
+                    f'<span class="muted">&middot; {e(_ago(a["at"]))}</span></div>' for a in alerts[:12])
+    return (f'<section class="card" style="border-color:#e8a29c;background:#fdf3f2;margin:12px 0"><h3 style="color:#b42318">'
+            f'Alerts on watched storylines</h3>{items}<div class="muted" style="font-size:12px">A watched storyline (or a pilot) '
+            f'that jumps to {upcoming.JUMP_TIMES:.0f}x its usual day, turns much worse on good/bad news, or has an item due within '
+            f'{upcoming.DUE_HOURS} hours. Also sent to worldmodel in the summary.</div></section>')
+
+
+@app.get("/coming", response_class=HTMLResponse)
+def coming_page(days: int = 30, group: str = "") -> str:
+    e = html.escape
+    d = api_upcoming(days, group)
+    btns = "".join(f'<a class="btn{" on" if k == d["group"] else ""}" href="/coming?days={d["days"]}&group={k}">{n}</a> '
+                   for k, n in [("", "All"), ("scheduled", "Scheduled"), ("threats", "Threats and deadlines"),
+                                ("predictions", "Outlets' predictions")])
+    rows = "".join(
+        f'<tr><td>{e(_due_when(r))}</td><td>{e(r["what"])}{(" <span class=muted>&middot; says " + e(r["by_who"]) + "</span>") if r["by_who"] else ""}</td>'
+        f'<td>{_kind_tag(r["kind"])}</td><td>{("<a href=/storyline/" + str(r["storyline_id"]) + ">" + e(r["line_title"] or "") + "</a>") if r["storyline_id"] else ("<a href=/story/" + str(r["story_id"]) + ">story</a>")}</td>'
+        f'<td class="n">{len(r["outlets"])}</td></tr>' for r in d["ahead"])
+    done = "".join(
+        f'<tr><td class="muted">{e(_due_when(r))}</td><td>{e(r["what"])} {_kind_tag(r["kind"])}</td><td>{e(r["outcome"] or "")}</td>'
+        f'<td><b style="color:{RESULT_LABEL.get(r["status"], ("", "#575a66"))[1]}">{e(RESULT_LABEL.get(r["status"], (r["status"],))[0])}</b></td></tr>'
+        for r in d["settled"])
+    rec = "".join(f'<tr><td><a href="/outlet/{e(r["outlet"])}">{e(r["name"])}</a></td><td class="n">{r["checked"]}</td>'
+                  f'<td class="n">{r["happened"]}</td><td class="n">{r["share"]}%</td></tr>' for r in d["record"][:40])
+    body = f"""{_alerts_box(d["alerts"])}<div class="filters" style="margin:10px 0">{btns}</div>{ui.range_picker("/coming", d["days"], f"&group={e(group)}")}
+<h2>Coming up, next {d["days"]} days</h2><table><tr><th>When</th><th>What</th><th>Kind</th><th>Storyline</th><th class="n">Outlets saying it</th></tr>
+{rows or '<tr><td colspan=5 class="muted">Nothing yet. Items are pulled by the local model in the events step it already runs (stories 2+ outlets carry), so the list fills as stories are read.</td></tr>'}</table>
+<p class="muted">Only items with a date or a clear "within N days" (~ = worked out from that). The same item from several stories of a
+storyline shows once; when outlets give different days they show as a range. Sent to worldmodel in the summary.</p>
+<h2>After the date: did it happen?</h2><table><tr><th>Due</th><th>Said beforehand</th><th>What the news says now</th><th>Result</th></tr>
+{done or '<tr><td colspan=4 class="muted">Nothing checked yet: each item is checked by the model a day after its date, from the newest headlines of its storyline.</td></tr>'}</table>
+<h2>Outlets' record on threats and predictions</h2><p class="muted">Threats and predictions an outlet carried that have been checked
+(3 or more), and how many happened.</p><table><tr><th>Outlet</th><th class="n">Checked</th><th class="n">Happened</th><th class="n">Share</th></tr>
+{rec or '<tr><td colspan=4 class="muted">Not enough checked yet.</td></tr>'}</table>"""
+    return ui.page("Coming up", "/coming", body, sub="Dates, deadlines, threats and predictions in the news")
+
+
+@app.post("/storyline/{lid}/watch")
+async def storyline_watch(lid: int, request: Request) -> RedirectResponse:
+    form = parse_qs((await request.body()).decode())
+    on = (form.get("on") or ["1"])[0] == "1"
+    with db.opened() as con:
+        with con:
+            con.execute("UPDATE storylines SET watched=? WHERE id=?", (1 if on else 0, lid))
+    return RedirectResponse(f"/storyline/{lid}", status_code=303)
+
+
+def _storyline_coming(lid: int, watched: bool, pilot: bool) -> str:
+    e = html.escape
+    d = api_upcoming(60, "", lid)
+    form = ("" if pilot else
+            f'<form method="post" action="/storyline/{lid}/watch" class="filters" style="display:inline"><input type="hidden" name="on" '
+            f'value="{0 if watched else 1}"><button class="btn{" on" if watched else ""}">{"Watched: stop" if watched else "Watch this storyline"}</button></form>')
+    items = "".join(f'<tr><td>{e(_due_when(r))}</td><td>{e(r["what"])} {_kind_tag(r["kind"])}</td><td class="n">{len(r["outlets"])}</td></tr>'
+                    for r in d["ahead"])
+    done = "".join(f'<tr><td class="muted">{e(_due_when(r))}</td><td>{e(r["what"])}</td><td><b style="color:{RESULT_LABEL.get(r["status"], ("", "#575a66"))[1]}">'
+                   f'{e(RESULT_LABEL.get(r["status"], (r["status"],))[0])}</b> <span class="muted">{e(r["outcome"] or "")}</span></td></tr>'
+                   for r in d["settled"][:10])
+    al = [a for a in d["alerts"] if a["storyline_id"] == lid]
+    return (f'<p>{form} <span class="muted">{"Pilot storylines are always watched. " if pilot else ""}Watched storylines get alerts '
+            f'(jumps, turning much worse, items due) and are never trimmed.</span></p>{_alerts_box(al)}'
+            + (f'<h2>Coming up</h2><table><tr><th>When</th><th>What</th><th class="n">Outlets</th></tr>{items}</table>' if items else "")
+            + (f'<h2>Was due: did it happen?</h2><table><tr><th>Due</th><th>What</th><th>Result</th></tr>{done}</table>' if done else ""))

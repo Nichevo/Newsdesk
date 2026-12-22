@@ -12,7 +12,7 @@ import json
 # The menu: the Desk, then groups that open on hover or focus. Topic pages are added from themes.NAMES.
 GROUPS = [
     ("News", [("/stories", "Stories"), ("/storylines", "Storylines"), ("/events", "Events and claims"),
-              ("/updates", "War updates (Telegram)"), ("/articles", "Latest articles")]),
+              ("/coming", "Coming up"), ("/updates", "War updates (Telegram)"), ("/articles", "Latest articles")]),
     ("Topics", []),
     ("Analysis", [("/week", "Week"), ("/forecasts", "Forecasts"), ("/leaning", "Leaning"), ("/mood", "Good or bad news"),
                   ("/signs", "Early signs and blind spots"),
