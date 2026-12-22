@@ -19,7 +19,7 @@ from datetime import datetime, timedelta, timezone
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
-from newsdesk import __version__, attention, company, desk, mood, forecast, snapshots, trim, updates, config, entities, events, reader, db, gdelt, geo, gpu, measure, pipeline, report, saved, search, slant, stats, stories, summary, themes, ui, worker
+from newsdesk import __version__, attention, company, desk, mood, perspectives, signs, forecast, snapshots, trim, updates, config, entities, events, reader, db, gdelt, geo, gpu, measure, pipeline, report, saved, search, slant, stats, stories, summary, themes, ui, worker
 
 def _quiet_resets(loop, context) -> None:
     """On Windows, a client that hangs up (a browser tab, another app) makes asyncio print a long
@@ -1478,7 +1478,7 @@ def api_story(sid: int) -> dict:
 
 
 @app.get("/story/{sid}", response_class=HTMLResponse)
-def story_page(sid: int) -> HTMLResponse:
+def story_page(sid: int, by: str = "region") -> HTMLResponse:
     e = html.escape
     d = api_story(sid)
     if "merged_into" in d:
@@ -1505,7 +1505,7 @@ def story_page(sid: int) -> HTMLResponse:
 &middot; started {e(_ago(st.get("started_at") or st["first_seen"]))}, first seen {e(_ago(st["first_seen"]))}, latest {e(_ago(st["last_seen"]))}{line} {_tags(st["countries"])}{_themes(st.get("themes"))}{_ents(st.get("entity_names"))}{_moving(st)}</p>
 {_story_tone(d.get("tone"))}{_company_news(d.get("company_news"))}
 <form method="post" action="/story/{sid}/mark" class="filters">Is this one event? {marks}</form>
-{_score_box(d)}{_events_box(_ro(events.for_story, sid) or {})}{_carriers_box(d)}
+{_score_box(d)}{_sides_box(sid, by)}{_signs_box(sid)}{_events_box(_ro(events.for_story, sid) or {})}{_carriers_box(d)}
 <div id="hours"></div>
 <p class="muted">Languages: {facts(d["languages"])}<br>Owners: {facts(d["ownership"])}<br>Outlets based in: {facts(d["from"])}</p>
 {_attention_box(att)}<h2>Articles</h2>{arts}"""
@@ -1671,7 +1671,7 @@ chart('own',L.days,Object.entries(L.ownership).map(([k,v])=>({name:k,values:v,co
 
 
 @app.get("/storyline/{lid}", response_class=HTMLResponse)
-def storyline_page(lid: int, days: int = 90) -> str:
+def storyline_page(lid: int, days: int = 90, by: str = "region") -> str:
     e = html.escape
     d = api_storyline(lid, days)
     l = d["line"]
@@ -1681,7 +1681,7 @@ def storyline_page(lid: int, days: int = 90) -> str:
     body = f"""{TRIAL}{_tabs("/storylines")}<h2>{e(l["title"])}{" <span class=tag>pilot</span>" if l["pilot"] else ""}</h2>
 <p class="muted">{e(l.get("kind") or "")} {_tags(l["countries"])}</p>
 {ui.range_picker(f"/storyline/{lid}", days)}
-<div id="arts"></div><div id="outs"></div><div id="sides"></div><div id="est"></div><div id="own"></div><div id="wiki"></div><div id="tgv"></div>
+<div id="arts"></div><div id="outs"></div>{_lanes_box(lid, by, days)}<div id="sides"></div><div id="est"></div><div id="own"></div><div id="wiki"></div><div id="tgv"></div>
 {forecast_block(lid)}
 {_days_block(lid)}
 {_timeline(_ro(events.storyline_timeline, lid, days) or [])}
@@ -2305,8 +2305,20 @@ def outlet_page(oid: str, saved: int = 0) -> str:
 <details><summary>Set this outlet's numbers by hand</summary>{fix_form("outlet", oid, "")}
 <form method="post" action="/slant/fix" class="filters"><input type="hidden" name="kind" value="outlet"><input type="hidden" name="id" value="{e(oid)}">
 <input type="hidden" name="lean" value="clear"><input type="hidden" name="back" value="/outlet/{e(oid)}"><button>Go back to measured</button></form></details>
-<h2>Rated articles</h2>{items or '<p class="muted">None rated yet.</p>'}"""
+{_skipped_box(oid)}<h2>Rated articles</h2>{items or '<p class="muted">None rated yet.</p>'}"""
     return ui.page(o["name"], "/leaning", body, sub="One outlet's measured leaning")
+
+
+def _skipped_box(oid: str) -> str:
+    e = html.escape
+    rows = _ro(signs.outlet_skipped, oid) or []
+    if not rows:
+        return ""
+    items = "".join(f'<tr><td><a href="/story/{r["story_id"]}">{e(r["title"])}</a></td><td class="n">{r["outlets"]}</td>'
+                    f'<td class="n">{r["home_outlets"]}</td><td class="muted">{e(r["first_seen"][:10])}</td></tr>' for r in rows)
+    return ('<h2>Big stories this outlet skipped</h2><p class="muted">Last 30 days: stories 15+ outlets from 4+ countries carried, '
+            'that 2+ other outlets from its own country carried and this one did not (while it was sending news).</p>'
+            f'<table><tr><th>Story</th><th class="n">Outlets</th><th class="n">From its country</th><th>Started</th></tr>{items}</table>')
 
 
 @app.post("/slant/fix")
@@ -2418,3 +2430,225 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
+
+
+# ------------------------------------------------------------------------------------------- perspectives, early signs, blind spots
+
+@app.get("/api/story/{sid}/sides")
+def api_story_sides(sid: int, by: str = "region") -> dict:
+    """How each side tells one story: outlets grouped by region, country, owner, left/right or language."""
+    return _ro(perspectives.story_sides, sid, by) or {"by": by, "sides": [], "articles": 0}
+
+
+def _bar3(good, neutral, bad) -> str:
+    if good is None:
+        return '<div class="muted" style="font-size:12px">not read by the model yet</div>'
+    return (f'<div style="display:flex;height:7px;border-radius:3px;overflow:hidden;margin:4px 0">'
+            f'<span style="width:{good}%;background:#1a7f37"></span><span style="width:{neutral}%;background:#c9ccd6"></span>'
+            f'<span style="width:{bad}%;background:#b42318"></span></div>')
+
+
+def _sides_box(sid: int, by: str) -> str:
+    e = html.escape
+    d = api_story_sides(sid, by)
+    if len(d["sides"]) < 2:
+        return ""
+    btns = "".join(f'<a class="btn{" on" if k == d["by"] else ""}" href="/story/{sid}?by={k}#sides">{e(n)}</a> '
+                   for k, n in perspectives.BYS.items())
+
+    def col(x: dict) -> str:
+        ex = "".join(f'<div style="margin-top:4px">"{e(a["headline"])}" <span class="muted">&middot; {e(a["outlet"])}</span></div>'
+                     for a in x["examples"])
+        tone = (f'{x["good"]}% good &middot; {x["bad"]}% bad' if x["good"] is not None else "")
+        claim = (f'<div><b style="color:#b25e00">{x["claimed"]}%</b> rest on one side\'s claim</div>' if x["claimed"] is not None else "")
+        own = (f'<div>Its own words: <b>{e(", ".join(x["words"]))}</b></div>' if x["words"] else "")
+        miss = (f'<div class="muted">Doesn\'t say: {e(", ".join(x["missing"]))}</div>' if x["missing"] else "")
+        return (f'<div class="card" style="font-size:13px"><div class="top"><b>{e(x["side"])}</b>'
+                f'<span>{x["articles"]} articles, {x["outlets"]} outlets</span></div>{_bar3(x["good"], x["neutral"], x["bad"])}'
+                f'<div class="muted">{tone}</div>{claim}{own}{miss}{ex}</div>')
+    n = len(d["sides"])
+    left = f' ({d["left_out"]} articles)' if d.get("left_out") else ""
+    return (f'<h2 id="sides">How each side tells it</h2><div class="filters" style="margin:6px 0">Group by {btns}</div>'
+            f'<div style="display:grid;gap:10px;grid-template-columns:repeat({n},minmax(0,1fr))">{"".join(col(x) for x in d["sides"])}</div>'
+            f'<p class="muted">Bars: good / neutral / bad news by the model\'s reading. "Own words" are words this side\'s headlines use '
+            f'far more than the others (English headlines, translated where needed; no model). "Doesn\'t say": words most other '
+            f'headlines use that this side never does. Sides with fewer than 3 articles are left out'
+            f'{left}.</p>')
+
+
+def _signs_box(sid: int) -> str:
+    e = html.escape
+    b = _ro(signs.for_story, sid)
+    if not b:
+        return ""
+    if not b["checked_at"]:
+        return (f'<h2>Early signs</h2><p class="muted">This story broke {e(_ago(b["broke_at"]))}. The look-back for earlier signs '
+                f'runs within a few hours.</p>')
+    if not b["signs"]:
+        return (f'<h2>Early signs</h2><p class="muted">Broke {e((b["broke_at"] or "")[:16].replace("T", " "))} UTC. '
+                f'Nothing close was found in the {signs.LOOK_DAYS} days before it started.</p>')
+    rows = "".join(
+        f'<tr><td class="muted">{e(x["at"][:16].replace("T", " "))}</td><td class="n">{x["lead_hours"] / 24:.1f} d</td>'
+        f'<td><span class="tag">{e(signs.KINDS.get(x["kind"], x["kind"]))}</span></td>'
+        f'<td>{("<a href=/read/" + str(x["article_id"]) + ">" + e(x["what"]) + "</a>") if x["article_id"] else e(x["what"])}'
+        f'{(" <span class=muted>&middot; " + e(x["outlet"]) + "</span>") if x["outlet"] else ""}</td>'
+        f'<td class="n muted">{"" if x["sim"] is None else format(x["sim"], ".2f")}</td></tr>' for x in b["signs"])
+    return (f'<h2>Early signs</h2><p class="muted">Broke {e(b["broke_at"][:16].replace("T", " "))} UTC '
+            f'({"10+ outlets within 24 hours" if b["why"] == "outlets" else "storyline turning point"}). Earlier items that name '
+            f'the same people, places or groups and are close in meaning, plus GDELT and Wikipedia jumps. '
+            f'<a href="/signs">All big stories</a></p><table><tr><th>When</th><th class="n">Ahead</th><th>Source</th><th>What</th>'
+            f'<th class="n">Closeness</th></tr>{rows}</table>')
+
+
+@app.get("/api/storyline/{lid}/lanes")
+def api_storyline_lanes(lid: int, by: str = "region", days: int = 30) -> dict:
+    """Each side's telling of a storyline day by day: articles, average tone and the day's most distinctive word."""
+    return _ro(perspectives.storyline_lanes, lid, days, by) or {"by": by, "days": [], "lanes": []}
+
+
+def _tone_colour(t, n: int) -> str:
+    if not n:
+        return "#f1f2f5"
+    if t is None:
+        return "#e3e5ec"
+    if t <= -1:
+        return "#b42318" if t <= -2 else "#f0b4ad"
+    if t >= 1:
+        return "#1a7f37" if t >= 2 else "#b5dcbf"
+    return "#e8e9ee"
+
+
+def _lanes_box(lid: int, by: str, days: int) -> str:
+    e = html.escape
+    d = api_storyline_lanes(lid, by, min(days, 60))
+    if not d["lanes"]:
+        return ""
+    btns = "".join(f'<a class="btn{" on" if k == d["by"] else ""}" href="/storyline/{lid}?days={days}&by={k}#lanes">{e(n)}</a> '
+                   for k, n in perspectives.BYS.items())
+    cols = len(d["days"])
+
+    def cell(c: dict, day: str) -> str:
+        dark = c["tone"] is not None and abs(c["tone"]) >= 2
+        tip = f'{day}: {c["n"]} articles' + (f', average tone {c["tone"]:+.1f}' if c["tone"] is not None else "")
+        return (f'<td title="{e(tip)}" style="background:{_tone_colour(c["tone"], c["n"])};color:{"#fff" if dark else "#121318"};'
+                f'font-size:10.5px;text-align:center;padding:4px 1px;border:2px solid #fff;overflow:hidden;white-space:nowrap">'
+                f'{e(c["word"] or "")}</td>')
+    rows = "".join(f'<tr><td style="font-size:12.5px;white-space:nowrap;padding-right:8px"><b>{e(l["side"])}</b> '
+                   f'<span class="muted">{l["articles"]}</span></td>{"".join(cell(c, dd) for c, dd in zip(l["days"], d["days"]))}</tr>'
+                   for l in d["lanes"])
+    return (f'<h2 id="lanes">How each side\'s telling shifted</h2><div class="filters" style="margin:6px 0">Group by {btns}</div>'
+            f'<div style="overflow-x:auto"><table style="table-layout:fixed;min-width:{120 + cols * 22}px">'
+            f'<tr><th style="width:150px"></th>{"".join(f"<th style=font-size:10px;font-weight:400>{e(x[8:])}</th>" for x in d["days"])}</tr>'
+            f'{rows}</table></div><p class="muted">One lane per side, a cell per day (UTC, last {cols} days): colour is the average '
+            f'good or bad news (green good, red bad, grey neutral or not read yet, pale nothing that day); the word is that day\'s '
+            f'most distinctive word for the side, against everything said in the storyline in these days (days with 3+ articles).</p>')
+
+
+@app.get("/api/signs")
+def api_signs(days: int = 30) -> dict:
+    """Big stories that broke, the earlier signs found for each, and which kinds of source come first."""
+    return _ro(signs.overview, max(7, min(days, 365))) or {"days": days, "big": 0, "stories": [], "sources": []}
+
+
+@app.get("/api/blind-spots")
+def api_blind_spots(country: str = "NZL", days: int = 30) -> dict:
+    """Big stories (15+ outlets from 4+ countries) one country's outlets did not carry, or carried 2+ days late."""
+    return _ro(signs.blind_spots, country, max(7, min(days, 180))) or {"country": country, "stories": [], "countries": []}
+
+
+def _timeline_svg(b: dict) -> str:
+    """Signs placed on a line from 30 days before the story started to when it broke."""
+    e = html.escape
+    broke = datetime.fromisoformat(b["broke_at"])
+    start = broke - timedelta(days=signs.LOOK_DAYS + 1)
+    span = (broke - start).total_seconds()
+    col = {"telegram": "#7a3fc4", "local": "#1d2bd8", "state": "#c4361d", "outlet": "#575a66", "gdelt": "#b25e00",
+           "wikipedia": "#0a6b6b"}
+    dots = []
+    for i, x in enumerate(b["signs"]):
+        t = datetime.fromisoformat(x["at"])
+        if t.tzinfo is None:
+            t = t.replace(tzinfo=timezone.utc)
+        px = max(0.0, min(1.0, (t - start).total_seconds() / span)) * 92
+        dots.append(f'<circle cx="{px:.1f}%" cy="{26 + (i % 3) * 12}" r="5" fill="{col.get(x["kind"], "#575a66")}">'
+                    f'<title>{e(x["at"][:10])}: {e(x["what"])}{" (" + e(x["outlet"]) + ")" if x["outlet"] else ""}</title></circle>')
+    return (f'<svg width="100%" height="70" style="display:block"><line x1="0" x2="92%" y1="62" y2="62" stroke="#c9ccd6"/>'
+            f'<rect x="92%" y="8" width="8%" height="56" fill="#fbe3e0"/><text x="96%" y="40" text-anchor="middle" '
+            f'font-size="11" fill="#b42318">broke</text>{"".join(dots)}'
+            f'<text x="0" y="76" font-size="10" fill="#575a66"></text></svg>'
+            f'<div class="muted" style="display:flex;justify-content:space-between;font-size:11px"><span>{e(start.date().isoformat())}</span>'
+            f'<span>{e(broke.date().isoformat())}</span></div>')
+
+
+@app.get("/signs", response_class=HTMLResponse)
+def signs_page(tab: str = "signs", days: int = 30, country: str = "NZL") -> str:
+    e = html.escape
+    tabs = '<div class="filters" style="display:flex;gap:6px;margin:10px 0">' + "".join(
+        f'<a class="btn{" on" if k == tab else ""}" href="/signs?tab={k}">{n}</a>'
+        for k, n in [("signs", "Early signs"), ("blind", "Blind spots")]) + "</div>"
+    if tab == "blind":
+        d = api_blind_spots(country, days)
+        opts = "".join(f'<option value="{e(c["country"])}"{" selected" if c["country"] == d["country"] else ""}>'
+                       f'{e(c["country"])} ({c["outlets"]} outlets)</option>' for c in d["countries"])
+        st = {"none": '<b style="color:#b42318">none</b>', "late": '<b style="color:#b25e00">{n}, after {late} days</b>',
+              "on_time": '<b style="color:#1a7f37">{n}, same time</b>'}
+        rows = "".join(
+            f'<tr><td><a href="/story/{r["story_id"]}">{e(r["title"])}</a>{_tags(r["countries"])}</td><td class="n">{r["outlets"]}</td>'
+            f'<td>{st[r["status"]].format(n=r["mine"], late=r["late_days"])}</td><td class="muted">{e(", ".join(r["carried_by"]))}</td></tr>'
+            for r in d["stories"][:150])
+        bg = d.get("by_region") or {"regions": [], "rows": []}
+        heat = "".join(
+            f'<tr><td><a href="/signs?tab=blind&country={e(r["country"])}&days={d["days"]}">{e(r["country"])}</a></td>'
+            + "".join(f'<td class="n" style="background:rgba(180,35,24,{v / 140:.2f});color:{"#fff" if v > 70 else "inherit"}">{v}%</td>'
+                      for v in r["skipped"]) + "</tr>" for r in bg["rows"]) if bg["regions"] else ""
+
+        heads = "".join(f'<th class="n">{e(x)} <span class="muted">({n})</span></th>' for x, n in zip(bg["regions"], bg.get("stories", [])))
+        body = f"""{tabs}<form class="filters" method="get"><input type="hidden" name="tab" value="blind">Country's media
+<select name="country">{opts or f'<option>{e(d["country"])}</option>'}</select><select name="days">
+{"".join(f'<option value="{v}"{" selected" if v == d["days"] else ""}>Last {v} days</option>' for v in (7, 30, 90))}</select><button>Show</button></form>
+<p class="muted">Big stories: carried by {d["rules"]["outlets"]}+ outlets from {d["rules"]["countries"]}+ countries. For {e(d["country"])}'s
+outlets: <b>{d.get("missed", 0)}</b> not carried at all, <b>{d.get("late", 0)}</b> carried {d["rules"]["late_days"]}+ days after the story started.
+Each outlet's page also lists the big stories it skipped.</p>
+<table><tr><th>Story</th><th class="n">Outlets worldwide</th><th>{e(d["country"])} outlets</th><th>Who did carry it most</th></tr>
+{rows or '<tr><td colspan=4 class="muted">No big stories in these days yet.</td></tr>'}</table>
+<h2>Which countries' media skip which regions</h2><p class="muted">Share of big stories about each region (by the countries the story names)
+that no outlet based in the country carried. Countries with 3+ outlets sending news; regions with 3+ big stories.</p>
+<table><tr><th>Outlets in</th>{heads}</tr>{heat or '<tr><td class="muted">Not enough big stories yet.</td></tr>'}</table>"""
+        return ui.page("Blind spots", "/signs", body, data=d, sub="Big stories a country's media skipped or carried late")
+    d = api_signs(days)
+    r = d.get("rules") or {"outlets": signs.BIG_OUTLETS, "hours": signs.BIG_HOURS, "look_days": signs.LOOK_DAYS,
+                           "alarm_days": signs.ALARM_DAYS}
+
+    def story(b: dict) -> str:
+        if not b.get("checked_at"):
+            return (f'<div class="card"><div class="top"><a href="/story/{b["story_id"]}"><b>{e(b["title"])}</b></a>'
+                    f'<span>broke {e(b["broke_at"][:10])} &middot; looking back soon</span></div></div>')
+        first = (f'first sign {b["lead_days"]} days before' if b.get("lead_days") is not None else "no earlier signs found")
+        lst = "".join(f'<div style="font-size:12.5px"><span class="tag">{e(signs.KINDS.get(x["kind"], x["kind"]))}</span> '
+                      f'<span class="muted">{e(x["at"][:10])}</span> {e(x["what"])}'
+                      f'{(" <span class=muted>&middot; " + e(x["outlet"]) + "</span>") if x["outlet"] else ""}</div>' for x in b["signs"][:6])
+        return (f'<div class="card"><div class="top"><a href="/story/{b["story_id"]}"><b>{e(b["title"])}</b></a>'
+                f'<span>broke {e(b["broke_at"][:10])} &middot; {b["outlets"]} outlets &middot; {first}</span></div>'
+                f'{_timeline_svg(b) if b["signs"] else ""}{lst}</div>')
+    src = "".join(
+        f'<tr><td>{e(x["name"])}</td><td class="n">{x["signalled"]} of {x["stories"]}</td>'
+        f'<td class="n">{"" if x["median_days"] is None else x["median_days"]}</td>'
+        f'<td class="n">{"" if not x["jumps"] else str(round(100 * x["false_alarms"] / x["jumps"])) + "%"}'
+        f'{"" if not x["jumps"] else " <span class=muted>of " + str(x["jumps"]) + "</span>"}</td></tr>' for x in d.get("sources", []))
+    stat = lambda label, v: f'<div class="card"><div class="muted" style="font-size:12.5px">{label}</div><b style="font-size:22px">{v}</b></div>'  # noqa: E731
+    body = f"""{tabs}{ui.range_picker("/signs", d["days"])}
+<p class="muted">For each story that suddenly got big ({r["outlets"]}+ outlets within {r["hours"]} hours, or the biggest story on a storyline's
+turning-point day), Newsdesk looks back {r["look_days"]} days before its first article for faint earlier signs: articles naming the same
+people, places or groups that are close in meaning, GDELT conflict events far above usual for its countries, and jumps in readers of the
+storyline's Wikipedia pages. No model is used.</p>
+<div class="cards3" style="grid-template-columns:repeat(3,minmax(0,1fr))">{stat(f"Big stories, last {d['days']} days", d["big"])}
+{stat("Had signs 2+ days before", f'{d.get("with_signs", 0)}' + (f' ({d["share"]}%)' if d.get("share") is not None else ""))}
+{stat("Median lead when there were signs", f'{d["median_lead"]} days' if d.get("median_lead") is not None else "–")}</div>
+{f'<p class="muted">{d["waiting"]} still to be looked back at.</p>' if d.get("waiting") else ""}
+<h2>Which sources come first</h2><table><tr><th>Source</th><th class="n">Big stories it signalled a day+ ahead</th>
+<th class="n">Median days ahead</th><th class="n">False alarms</th></tr>{src or '<tr><td colspan=4 class="muted">Worked out after the first look-back.</td></tr>'}</table>
+<p class="muted">Last {signs.TABLE_DAYS} days. False alarms: days when that kind of source suddenly said far more than usual about a country
+({signs.JUMP_TIMES:.0f}x its usual day, GDELT {signs.GDELT_TIMES:.0f}x) and no big story about that country broke within {r["alarm_days"]} days,
+so a source that shouts every day does not look clever. Wikipedia jumps are per storyline and have no false-alarm count.</p>
+<h2>Big stories</h2><div style="display:flex;flex-direction:column;gap:10px">{"".join(story(b) for b in d["stories"]) or '<p class="muted">None yet.</p>'}</div>"""
+    return ui.page("Early signs", "/signs", body, data={"days": d["days"]}, sub="Could we have seen it coming?")

@@ -91,6 +91,7 @@ DEFAULTS: dict = {
     "report_think": False,           # thinking before writing it up: "model", True or False
     "forecast_on": True,             # chances that storylines escalate, calm or end in 30 and 90 days (GDELT, back-tested weekly)
     "snapshots_on": True,            # write each storyline's day (size, lanes, events, GDELT force share) once the day is over; kept for good
+    "signs_on": True,                # find stories that broke (10+ outlets in 24 h) and look back 30 days for earlier signs (no model)
     "company_news_on": True,         # tag company stories for MarketMonitor (main subject or passing, type, good/bad); off = no company_news, and companies count by the old naming rule
     "company_model_on": True,        # the local model judges type and good/bad (idle / quiet hours); off = keywords only
     "company_model": "",             # Ollama model; empty = the events model, else the translation model

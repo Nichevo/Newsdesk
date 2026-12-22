@@ -516,10 +516,44 @@ DELETE FROM scores WHERE rowid IN (
   WHERE total=prev AND next IS NOT NULL);
 """
 
+# v18: early signs before big stories broke, and which kinds of source come first (see signs.py)
+SCHEMA_V18 = """
+CREATE TABLE big_stories (
+  story_id INTEGER PRIMARY KEY,  -- no foreign key: stories made again are found again under their new ids
+  broke_at TEXT NOT NULL,        -- when it broke: the 10th outlet within 24 hours, or a storyline turning-point day
+  why TEXT NOT NULL,             -- outlets, turning
+  outlets_24h INTEGER,
+  storyline_id INTEGER,
+  countries TEXT,
+  checked_at TEXT,               -- when the look-back ran
+  signs INTEGER NOT NULL DEFAULT 0,
+  first_sign_at TEXT,
+  method INTEGER NOT NULL DEFAULT 1
+);
+CREATE INDEX big_stories_broke ON big_stories(broke_at);
+CREATE TABLE early_signs (
+  story_id INTEGER NOT NULL,
+  ref TEXT NOT NULL,             -- a:<article id>, g:<country>:<day> (GDELT), w:<page>:<day> (Wikipedia)
+  kind TEXT NOT NULL,            -- telegram, local, state, outlet, gdelt, wikipedia
+  at TEXT NOT NULL,
+  lead_hours REAL NOT NULL,      -- how long before the story broke
+  what TEXT NOT NULL,            -- English headline, or what jumped
+  article_id INTEGER,
+  outlet TEXT,
+  sim REAL,                      -- closeness in meaning to the story (0-1)
+  shared TEXT,                   -- names it shares with the story
+  PRIMARY KEY (story_id, ref)
+);
+CREATE TABLE sign_sources (      -- per kind of source: how often and how early it gives signs, and its false alarms
+  kind TEXT PRIMARY KEY,
+  stories INTEGER, signalled INTEGER, median_days REAL, jumps INTEGER, false_alarms INTEGER, made_at TEXT
+);
+"""
+
 
 MIGRATIONS: list[str] = [SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8, SCHEMA_V9,
                          SCHEMA_V10, SCHEMA_V11, SCHEMA_V12, SCHEMA_V13, SCHEMA_V14,
-                         SCHEMA_V15, SCHEMA_V16, SCHEMA_V17]
+                         SCHEMA_V15, SCHEMA_V16, SCHEMA_V17, SCHEMA_V18]
 
 
 def db_path() -> Path:
