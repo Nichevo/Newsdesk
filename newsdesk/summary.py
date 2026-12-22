@@ -107,11 +107,22 @@ def build(con: sqlite3.Connection) -> dict:
                                                  #       events (what, place, day, kind, countries, reports)
         "entities": {k: v for k, v in sorted(by_entity.items())},  # entity id -> story ids (last 7 days, by score)
         "countries": {k: v for k, v in sorted(by_country.items()) if v},  # ISO3 -> story ids (last 3 days, by score)
-        "alerts": [],          # watched storylines that jumped (to come)
+        "alerts": _alerts(con, base),  # watched/pilot storylines, last 3 days: jump (far above its usual day), worse (much more bad news), due (item due in 48 h)
+        "upcoming": _upcoming(con, base),  # next 30 days: dates, deadlines, expiries, threats, predictions named in the news
         "war_updates": _updates(con),  # Telegram posts of the last 24 h: countries, kind (escalation/calming/development/waiting); unchecked posts
         "forecasts": _forecasts(con, base),  # storyline id -> chances of escalating / calming / ending in 30 and 90 days
         "week": _week(con, base),  # the latest weekly report's short version (top, rising, quiet, AI write-up, link)
     }
+
+
+def _alerts(con, base: str) -> list[dict]:
+    from newsdesk import upcoming
+    return upcoming.recent_alerts(con, base=base)
+
+
+def _upcoming(con, base: str) -> list[dict]:
+    from newsdesk import upcoming
+    return upcoming.for_summary(con, base)
 
 
 def _updates(con) -> list[dict]:

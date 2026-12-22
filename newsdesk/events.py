@@ -30,6 +30,7 @@ PROMPT_VERSION = 2
 KINDS = ["attack", "fighting", "protest", "election", "vote", "decision", "agreement", "talks", "statement", "sanction",
          "disaster", "accident", "crime", "court", "economy", "other"]
 CLAIM_KINDS = ["number", "blame", "fact", "denial", "forecast"]
+AHEAD_KINDS = ["scheduled", "deadline", "expiry", "threat", "prediction"]
 
 SYSTEM = """You pull facts out of news reports about one story. Today is TODAY. You get numbered articles (outlet, its country, the date it was published, and headline and summary, mostly in English).
 
@@ -38,6 +39,9 @@ Return JSON only:
   "place": "<place name, or null>", "countries": ["<ISO3 codes>"], "day": "<YYYY-MM-DD or null>", "kind": "<one of: KINDS>",
   "numbers": [{"what": "<e.g. dead, injured, arrested, USD, votes for>", "value": <number>, "unit": "<people, USD, % ... or null>"}],
   "items": [<article numbers that report it>]}],
+ "ahead": [{"what": "<one line in English: what is due, set or threatened>", "kind": "<one of: AHEAD>",
+  "day": "<YYYY-MM-DD or null>", "within_days": <number of days from the article's date, or null>, "by": "<who says it will happen, or null>",
+  "items": [<article numbers that say it>]}],
  "claims": [{"topic": "<short name of what is claimed about, the same words for every version, e.g. 'death toll', 'who fired the missile'>",
   "kind": "<one of: CLAIMS>", "what": "<the claim in one line in English>", "value": <number or null>, "unit": "<see rules, or null>",
   "by": "<who says it: a named person, government, army, group, or 'the outlet' when the outlet says it itself>",
@@ -52,6 +56,11 @@ Rules:
 - Units: money as a currency code (USD, EUR, GBP, AUD ...); write "$?" when an outlet writes "$" or "dollars" without saying which dollars. Lengths of time (sentences, terms) in months, so "35 years 4 months" is 424 months. Use the same topic for every version of the same thing, whatever unit each outlet used.
 - Courts and accusations: do not state an accusation as proven. Say what someone was charged with, convicted of, or acquitted of, exactly as the articles say. If they were acquitted of part of it, say so and leave that part out of what they were convicted of.
 - Countries: ISO3 codes for countries involved. For the European Union use EUU.
+- Ahead: only things expected AFTER the article's own date that have a date or a clear time ("on 3 March", "next Tuesday",
+  "within two weeks"): scheduled = a vote, election, summit, trial or meeting set for a day; deadline = an ultimatum or a set
+  deadline; expiry = a deal, law, ceasefire or term that ends; threat = someone says they will do something; prediction = an
+  official, analyst or the outlet expects something. Leave "ahead" empty when nothing has a date or time. Give the day when
+  it can be worked out, else within_days.
 - Use the article numbers you were given."""
 
 
@@ -161,9 +170,9 @@ def parse(text: str, n: int, days: list[str] | None = None) -> dict:
     try:
         data = json.loads(text)
     except ValueError:
-        return {"events": [], "claims": []}
+        return {"events": [], "claims": [], "ahead": []}
     if not isinstance(data, dict):
-        return {"events": [], "claims": []}
+        return {"events": [], "claims": [], "ahead": []}
     events, claims = [], []
     for e in data.get("events") or []:
         if not isinstance(e, dict) or not _txt(e.get("summary") or e.get("action")):
@@ -187,14 +196,35 @@ def parse(text: str, n: int, days: list[str] | None = None) -> dict:
             "kind": c.get("kind") if c.get("kind") in CLAIM_KINDS else "fact",
             "what": _txt(c.get("what"), 240), "value": _num(c.get("value")), "unit": _txt(c.get("unit"), 30),
             "by": _txt(c.get("by"), 120), "items": _items(c.get("items"), n)})
-    return {"events": events, "claims": claims}
+    return {"events": events, "claims": claims, "ahead": parse_ahead(data.get("ahead"), n, days or [])}
+
+
+def parse_ahead(xs, n: int, days: list[str]) -> list[dict]:
+    """Things expected after the articles' dates: a day worked out (or a number of days after the newest article),
+    never before the oldest article or more than 400 days on; anything without a time is dropped."""
+    known = sorted(x for x in (_day(v) for v in days) if x)
+    out = []
+    for a in xs if isinstance(xs, list) else []:
+        if not isinstance(a, dict) or not _txt(a.get("what")) or not known:
+            continue
+        d, approx = _day(a.get("day")), False
+        if d is None:
+            w = _num(a.get("within_days"))
+            if w is None or w < 0:
+                continue
+            d, approx = known[-1] + timedelta(days=round(w)), True
+        if not (known[0] - timedelta(days=1) <= d <= known[-1] + timedelta(days=400)):
+            continue
+        out.append({"what": _txt(a.get("what"), 240), "kind": a.get("kind") if a.get("kind") in AHEAD_KINDS else "scheduled",
+                    "day": d.isoformat(), "approx": approx, "by": _txt(a.get("by"), 120), "items": _items(a.get("items"), n)})
+    return out
 
 
 def ask(client, url: str, model: str, arts: list[dict], today: date | None = None, think: bool | None = None) -> dict:
     items = [{"i": k, "outlet": a["outlet"] or "?", "country": a["country"] or "?", "date": a.get("day"),
               "h": a["en_h"] or a["headline"], "l": ((a["en_l"] if a["en_h"] else a["lead"]) or "")[:600]}
              for k, a in enumerate(arts)]
-    system = (SYSTEM.replace("KINDS", ", ".join(KINDS)).replace("CLAIMS", ", ".join(CLAIM_KINDS))
+    system = (SYSTEM.replace("AHEAD", ", ".join(AHEAD_KINDS)).replace("KINDS", ", ".join(KINDS)).replace("CLAIMS", ", ".join(CLAIM_KINDS))
               .replace("TODAY", (today or datetime.now(timezone.utc).date()).isoformat()))
     text = translate.chat_json(client, url, model, system, json.dumps({"articles": items}, ensure_ascii=False),
                                ctx=translate.CTX if think is False else 2 * translate.CTX, think=think)
@@ -222,6 +252,8 @@ def save(con, st, arts: list[dict], got: dict, by: str) -> None:
                 (st["id"], c["what"], c["value"], c["unit"], c["by"], first, ids(c["items"][:1])[0] if c["items"] else None,
                  c["kind"], c["topic"], json.dumps(ids(c["items"])), json.dumps(outs(c["items"])), by))
         con.execute("UPDATE stories SET events_at=?, events_articles=? WHERE id=?", (stamp, st["articles"], st["id"]))
+        from newsdesk import upcoming
+        upcoming.save(con, st["id"], arts, got.get("ahead") or [], by, stamp)
 
 
 def run(con, s: dict, client=None) -> int:

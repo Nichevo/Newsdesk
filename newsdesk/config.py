@@ -84,6 +84,9 @@ DEFAULTS: dict = {
     "events_articles": 14,           # articles read per story, spread across outlets, sides and languages
     "events_again_growth": 0.5,      # read a story again once it has grown by this share of articles
     "events_think": False,           # thinking before pulling out events: False (about 4 s a story, same main facts), "model" or True (about 20 s)
+    "upcoming_check_on": True,       # a day after something was due, the local model reads the newer headlines: did it happen?
+    "upcoming_checks_per_run": 20,
+    "alerts_on": True,               # alerts for watched and pilot storylines: jumps, turning much worse, items due in 48 h
     "model_keep_alive": "20m",       # how long Ollama keeps the chat model loaded after a call (steps run every 10 minutes)
     "report_on": True,               # write up each week (Monday to Monday, PC time) once it is over; kept as made
     "report_ai": True,               # add a short write-up of the week from the local model (marked AI (local))

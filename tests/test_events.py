@@ -49,7 +49,7 @@ def test_parse_checks_the_answer():
                        '"claims":[{"what":"B","kind":"blame","items":[1]}, {"what":""}]}', 2)
     assert got["events"][0]["kind"] == "other" and got["events"][0]["day"] is None and got["events"][0]["items"] == [0]
     assert len(got["claims"]) == 1 and got["claims"][0]["topic"] == "b"
-    assert events.parse("not json", 3) == {"events": [], "claims": []}
+    assert events.parse("not json", 3) == {"events": [], "claims": [], "ahead": []}
 
 
 def test_reads_stories_and_shows_versions():
