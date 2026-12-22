@@ -38,7 +38,7 @@ def test_rates_articles_and_averages_outlets():
         assert "outlet" in calls[0]["messages"][1]["content"] and calls[0]["stream"] is True
         ests = {r[0] for r in con.execute("SELECT establishment FROM article_slants")}
         assert ests == {3.0, 2.4}                                                  # 9 is cut to the scale
-        assert {r[0] for r in con.execute("SELECT by FROM article_slants")} == {"ollama:qwen3.6:35b:v2"}
+        assert {r[0] for r in con.execute("SELECT by FROM article_slants")} == {"ollama:qwen3.6:35b:v3"}
         codes = con.execute("SELECT tone, piece, certainty, sensational FROM article_slants x JOIN articles a ON a.id=x.article_id "
                             "WHERE a.headline LIKE '%earthquake%'").fetchone()
         assert (codes["tone"], codes["certainty"], codes["sensational"]) == (-2.0, "claimed", 3)   # 7 cut to the scale
@@ -116,10 +116,21 @@ def test_v1_ratings_are_not_done_again_and_codes_reach_lists():
         con.execute("INSERT INTO article_slants(article_id, lean, by, made_at) VALUES (?,1,'ollama:qwen3.6:35b:v1','2026-01-01')", (aid,))
         con.commit()
         n = slant.rate(con, s, c)
-        assert n == 17 and not con.execute("SELECT 1 FROM article_slants WHERE article_id=? AND by LIKE '%:v2'", (aid,)).fetchone()
-        other = con.execute("SELECT article_id FROM article_slants WHERE by LIKE '%:v2' LIMIT 1").fetchone()[0]
+        assert n == 17 and not con.execute("SELECT 1 FROM article_slants WHERE article_id=? AND by LIKE '%:v3'", (aid,)).fetchone()
+        other = con.execute("SELECT article_id FROM article_slants WHERE by LIKE '%:v3' LIMIT 1").fetchone()[0]
         d = slant.leanings(con, [other])[other]
         assert d["tone_label"] == "neutral" and d["certainty"] == "claimed" and d["sensational"] == 3
         assert d["home"] in (True, False, None)
         sid = con.execute("SELECT story_id FROM story_articles WHERE article_id=?", (other,)).fetchone()
     assert "sensational headline" in TestClient(app).get("/articles").text
+
+
+def test_v2_ratings_are_read_again():
+    """Prompt v2 left the lean empty where v1 and v3 say centre, so its ratings are not counted as done."""
+    setup_news()
+    with db.opened() as con:
+        aid = con.execute("SELECT id FROM articles WHERE language='en' LIMIT 1").fetchone()[0]
+        con.execute("INSERT INTO article_slants(article_id, lean, by, made_at) VALUES (?,NULL,'ollama:qwen3.6:35b:v2','2026-01-01')", (aid,))
+        con.commit()
+        ids = {r["id"] for r in slant.waiting(con, slant.by_tag("qwen3.6:35b"), 100)}
+        assert aid in ids

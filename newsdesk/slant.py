@@ -38,25 +38,25 @@ from datetime import datetime, timedelta, timezone
 from newsdesk import config, gpu, translate
 
 log = logging.getLogger("newsdesk.slant")
-PROMPT_VERSION = 2
+PROMPT_VERSION = 3
 
-SYSTEM = """You code news articles. For each item you get the outlet, the country it is based in, and the headline and summary in English. Give three numbers and three labels.
+SYSTEM = """You rate news articles for political slant. For each item you get the outlet, the country it is based in, and the headline and summary in English. Give two numbers for the slant, then code four more things.
 
 lean: the political leaning of how the piece is written and framed, judged by the conventions of the outlet's own country.
  -3 far left (revolutionary, strongly anti-capitalist), -2 clearly left, -1 leans left, 0 centre, balanced or mixed,
  +1 leans right, +2 clearly right, +3 far right (strongly nationalist, anti-immigrant, authoritarian).
  A plain, balanced or factual report on a political subject (government, parties, elections, policy, law, courts, war,
- diplomacy, migration, protests, the economy) is 0, not null: most such pieces are 0.
+ diplomacy, migration, protests, the economy) is 0, not null.
  Use null only when the piece has no political angle at all (weather, sport, accidents, plain prices, science, products).
 
 establishment: how the piece treats the people in power and the official line in the outlet's own country.
  -3 hostile to them (opposition, dissident or protest voice), -1 critical, 0 neutral or not about them,
  +1 friendly, +3 repeats the official line without question (as state media often does).
- A neutral report that involves the government or an official position is 0, not null.
- Use null only when no government, ruling party or official position is involved.
+ Use null when no government, ruling party or official position is involved.
 
 Judge the wording, the choice of facts, who is quoted and what is left out, not the topic itself. Reporting on a left-wing or right-wing party is not itself left or right. When unsure, use a number closer to 0.
-lean and establishment are judged on their own; the labels below do not change them.
+
+Then, separately from the slant (these never change lean or establishment):
 
 tone: how good or bad the news itself is for the people, places or groups it is about (the events, not the wording).
  -3 very bad (many deaths, disaster, war widens, collapse), -2 bad (attack, crash, big job losses, crisis deepens), -1 somewhat bad (prices up, setback, warning),
@@ -69,7 +69,7 @@ certainty: what the main point rests on: confirmed (stated as fact, or confirmed
 
 sensational: 0 plain, 1 a bit dramatic, 2 overstated, 3 the headline promises far more than the summary supports (clickbait).
 
-Reply with JSON only: {"items": [{"i": <number>, "lean": <number or null>, "est": <number or null>, "tone": <number or null>, "piece": "<label>", "certainty": "<label>", "sensational": <0-3>, "why": "<at most 12 words: the cues you used>"}]} with one entry per item."""
+Reply with JSON only: {"items": [{"i": <number>, "lean": <number or null>, "est": <number or null>, "why": "<at most 12 words: the cues you used>", "tone": <number or null>, "piece": "<label>", "certainty": "<label>", "sensational": <0-3>}]} with one entry per item."""
 
 PIECES = ("report", "analysis", "opinion", "interview", "explainer", "live", "press_release", "other")
 CERTAINTY = ("confirmed", "claimed", "unverified")
@@ -123,7 +123,8 @@ def ask(client, url: str, model: str, items: list[dict], think: bool | None = No
 
 def waiting(con, by: str, limit: int, days: int = 14) -> list:
     """Articles not rated by this model yet. A rating by the same model with prompt v1 (no tone) counts as done, so
-    the new prompt does not send two weeks of articles through the model again."""
+    the new prompt does not send two weeks of articles through the model again. Prompt v2 ratings are read again:
+    v2 left the lean empty where v1 and v3 say centre (lean on 22% of 192 test articles; v1 45%, v3 53%)."""
     v1 = by.rsplit(":v", 1)[0] + ":v1"
     since = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat(timespec="seconds")
     return con.execute(
