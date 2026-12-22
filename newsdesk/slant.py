@@ -45,14 +45,18 @@ SYSTEM = """You code news articles. For each item you get the outlet, the countr
 lean: the political leaning of how the piece is written and framed, judged by the conventions of the outlet's own country.
  -3 far left (revolutionary, strongly anti-capitalist), -2 clearly left, -1 leans left, 0 centre, balanced or mixed,
  +1 leans right, +2 clearly right, +3 far right (strongly nationalist, anti-immigrant, authoritarian).
- Use null when the piece has no political angle at all (weather, sport, accidents, plain prices, science).
+ A plain, balanced or factual report on a political subject (government, parties, elections, policy, law, courts, war,
+ diplomacy, migration, protests, the economy) is 0, not null: most such pieces are 0.
+ Use null only when the piece has no political angle at all (weather, sport, accidents, plain prices, science, products).
 
 establishment: how the piece treats the people in power and the official line in the outlet's own country.
  -3 hostile to them (opposition, dissident or protest voice), -1 critical, 0 neutral or not about them,
  +1 friendly, +3 repeats the official line without question (as state media often does).
- Use null when no government, ruling party or official position is involved.
+ A neutral report that involves the government or an official position is 0, not null.
+ Use null only when no government, ruling party or official position is involved.
 
 Judge the wording, the choice of facts, who is quoted and what is left out, not the topic itself. Reporting on a left-wing or right-wing party is not itself left or right. When unsure, use a number closer to 0.
+lean and establishment are judged on their own; the labels below do not change them.
 
 tone: how good or bad the news itself is for the people, places or groups it is about (the events, not the wording).
  -3 very bad (many deaths, disaster, war widens, collapse), -2 bad (attack, crash, big job losses, crisis deepens), -1 somewhat bad (prices up, setback, warning),
