@@ -173,6 +173,8 @@ when only other countries are, null when it names none).
 - `week` also carries `found`: the week's finds by kind (`kind`, `name`, `count`, `lines`).
 - `people`: ISO3 -> up to 5 people or organisations of that country most named in the last 7 days, learned from the
   news and matched on Wikidata (`id` like `person:Q123`, `kind` person/org, `name`, `who` = Wikidata's short
-  description, `articles`, `link` to the page in Newsdesk). Every one: `GET /api/people?kind=&country=&days=7`;
+  description, `articles`, `link` to the page in Newsdesk). Places and named things (laws, treaties, operations, storms,
+  weapons) are learned too but left out of `people`; every one, any kind (person/org/place/thing, places with `lat`/`lon`):
+  `GET /api/people?kind=&country=&days=7`;
   one: `GET /api/who/{id}` (description, born, countries, positions with years, party, employer, Wikipedia link, what
   the news calls them). `highlights` items may also be `newface` (first seen this week, already in 10+ outlets).

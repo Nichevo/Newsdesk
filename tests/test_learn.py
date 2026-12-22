@@ -129,3 +129,45 @@ def test_pages_new_face_summary_and_fixes():
         tidyups.apply_requests(con)
         assert learn.profile(con, "person:Q2") is None
     assert json.loads(config.path("state", "learned_entities.json").read_text())["entities"] == []
+
+
+def test_places_and_named_things():
+    con = setup()
+    with con:
+        for k in range(3):
+            sid = story(con, f"Fighting near Kidal {k}", NOW - timedelta(days=3 - k), 10, "MLI")
+            for i, (oid, *_r) in enumerate(OUTLETS[:10]):
+                art(con, oid, NOW - timedelta(days=3 - k, hours=-i), f"Kidal fighting {k}", (), sid)
+            con.execute("INSERT INTO events(story_id, actor, action, target) VALUES (?,?,?,?)",
+                        (sid, "Operation Desert Example", "struck", "Kidal"))
+    learn.collect(con, NOW)
+
+    def handler(req):
+        q = dict(httpx.QueryParams(req.content.decode()))["query"]
+        if "wikibase:sitelinks" not in q:
+            return httpx.Response(200, json={"results": {"bindings": []}})
+        row = lambda name, qid, desc, typ, coord=None: {  # noqa: E731
+            "name": {"value": name}, "item": {"value": QID + qid}, "label": {"value": name}, "desc": {"value": desc},
+            "links": {"value": "20"}, "type": {"value": QID + typ}, "iso3": {"value": "MLI"},
+            **({"coord": {"value": coord}} if coord else {})}
+        return httpx.Response(200, json={"results": {"bindings": [
+            row("Kidal", "Q7", "town in northern Mali", "Q3957", "Point(1.41 18.44)"),
+            row("Operation Desert Example", "Q8", "military operation in Mali", "Q645883")]}})
+    wd = httpx.Client(transport=httpx.MockTransport(handler))
+    assert learn.lookup(con, {"learn_kinds": ["person", "org"]}, wd, NOW) == 0      # switched off: neither is kept
+    con.execute("DELETE FROM name_lookups")
+    assert learn.lookup(con, {}, wd, NOW, force=True) == 2                              # on by default now
+    p = learn.profile(con, "place:Q7")
+    assert p["kind"] == "place" and (p["lat"], p["lon"]) == (18.44, 1.41)
+    assert learn.profile(con, "thing:Q8")["kind"] == "thing"
+    with con:
+        con.execute("INSERT INTO entities(id, kind, name, source) VALUES ('place:Q7','place','Kidal','learned')")
+        for (aid,) in con.execute("SELECT id FROM articles").fetchall():
+            con.execute("INSERT INTO mentions(article_id, entity_id) VALUES (?,?)", (aid, "place:Q7"))
+    assert "MLI" not in summary.build(con)["people"]        # places stay out of the people part
+    con.close()
+    web = TestClient(app)
+    r = web.get("/people")
+    assert r.status_code == 200 and "Places in the news" in r.text and "<circle" in r.text and "Kidal: 30 articles" in r.text
+    r = web.get("/who/place:Q7")
+    assert r.status_code == 200 and "openstreetmap.org/?mlat=18.4400" in r.text and "<circle" in r.text

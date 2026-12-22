@@ -2693,6 +2693,29 @@ so a source that shouts every day does not look clever. Wikipedia jumps are per 
 # ------------------------------------------------------------------------------------------- people and organisations
 
 KIND_NAME = {"person": "Person", "org": "Organisation", "place": "Place", "thing": "Named thing"}
+KIND_COLOUR = {"person": "#1f5fa8", "org": "#7048a8", "place": "#1d7a35", "thing": "#b25e00"}
+
+
+def _dot_map(points: list[dict], width: int = 760, height: int = 380) -> str:
+    """A plain world map (country outlines) with a dot per place, sized by its articles: points [{lat, lon, n, name, href}]."""
+    import json as _json
+    e = html.escape
+    sx, sy = width / 360, height / 180
+    xy = lambda lon, lat: (f"{(lon + 180) * sx:.1f}", f"{(90 - lat) * sy:.1f}")  # noqa: E731
+    paths = []
+    for c in _json.loads(geo.world()):
+        for poly in c["p"]:
+            for ring in poly:
+                if len(ring) > 2:
+                    paths.append("M" + "L".join(",".join(xy(lon, lat)) for lon, lat in ring) + "Z")
+    top = max([p.get("n") or 0 for p in points] + [1])
+    dots = "".join(
+        f'<a href="{e(p["href"])}"><circle cx="{xy(p["lon"], p["lat"])[0]}" cy="{xy(p["lon"], p["lat"])[1]}" '
+        f'r="{3 + 9 * ((p.get("n") or 0) / top) ** 0.5:.1f}" fill="#1d7a35" fill-opacity="0.75" stroke="#fff" stroke-width="0.8">'
+        f'<title>{e(p["name"])}: {p.get("n") or 0} articles</title></circle></a>'
+        for p in sorted(points, key=lambda p: -(p.get("n") or 0)) if p.get("lat") is not None)
+    return (f'<svg viewBox="0 0 {width} {height}" style="width:100%;max-width:{width}px;background:#f4f6f8;border-radius:6px">'
+            f'<path d="{" ".join(paths)}" fill="#dfe3e8" stroke="#fff" stroke-width="0.4"/>{dots}</svg>')
 
 
 def _people_box(sid: int) -> str:
@@ -2702,7 +2725,7 @@ def _people_box(sid: int) -> str:
         return ""
     items = " &middot; ".join(f'<a href="/who/{e(r["entity_id"])}">{e(r["name"])}</a>'
                               + (f' <span class="muted">({e(r["description"])})</span>' if r.get("description") else "") for r in rows)
-    return f'<p><b>People and organisations in this story:</b> {items}</p>'
+    return f'<p><b>People, organisations and places in this story:</b> {items}</p>'
 
 
 def _vs_usual(r: dict) -> str:
@@ -2713,7 +2736,7 @@ def _vs_usual(r: dict) -> str:
 
 @app.get("/api/people")
 def api_people(kind: str = "", country: str = "", days: int = 7) -> dict:
-    """People and organisations learned from the news, with articles in the last `days` against their usual."""
+    """People, organisations, places and named things learned from the news, with articles in the last `days` against their usual."""
     days = max(1, min(90, days))
     return {"days": days, "rows": _ro(learn.listing, kind[:10], country[:3], days) or []}
 
@@ -2732,23 +2755,28 @@ def people_page(kind: str = "", country: str = "", days: int = 7, new: int = 0) 
     d = api_people(kind, country, days)
     rows = [r for r in d["rows"] if r["new"]] if new else [r for r in d["rows"] if r["now_n"]]
     sel = lambda v, cur: " selected" if str(v) == str(cur) else ""
-    form = (f'<form class="filters" method="get"><select name="kind"><option value="">People and organisations</option>'
+    form = (f'<form class="filters" method="get"><select name="kind"><option value="">Everything</option>'
             + "".join(f'<option value="{k}"{sel(k, kind)}>{n}</option>' for k, n in KIND_NAME.items())
             + f'</select><input name="country" size="5" placeholder="ISO3" value="{e(country)}"><select name="days">'
             + "".join(f'<option value="{v}"{sel(v, days)}>{n}</option>' for v, n in [(1, "Last day"), (7, "Last week"), (30, "Last 30 days")])
             + f'</select><label><input type="checkbox" name="new" value="1"{" checked" if new else ""}> only new</label><button>Show</button></form>')
     body_rows = "".join(
-        f'<tr><td><a href="/who/{e(r["entity_id"])}">{e(r["name"])}</a></td><td>{e(KIND_NAME.get(r["kind"], r["kind"]))}</td>'
+        f'<tr><td><a href="/who/{e(r["entity_id"])}">{e(r["name"])}</a></td><td style="color:{KIND_COLOUR.get(r["kind"], "inherit")}">{e(KIND_NAME.get(r["kind"], r["kind"]))}</td>'
         f'<td>{e(r["who"] or "")}</td><td>{e(r["countries"] or "")}</td><td class="n">{r["now_n"]:,}</td>'
         f'<td class="n">{_vs_usual(r)}</td>'
         f'<td>{"Wikidata" if r["status"] != "unmatched" else "<span style=color:#b7791f>not matched</span>"}</td></tr>'
         for r in rows[:300])
+    places = [{"lat": r["lat"], "lon": r["lon"], "n": r["now_n"], "name": r["name"], "href": f'/who/{r["entity_id"]}'}
+              for r in rows if r["kind"] == "place" and r.get("lat") is not None and kind in ("", "place")]
+    pmap = (f'<h2>Places in the news</h2>{_dot_map(places)}<p class="muted">Each dot is a place named in the stories, '
+            f'bigger with more articles in this range. Click one for its page.</p>' if places else "")
     body = f"""{form}<p class="muted">Names the events step pulled out of the stories (who acted, who was acted on, who said
-what), matched once a week to one person or organisation on Wikidata. A name Wikidata does not know is kept once 5 or more
-outlets used it over 2+ weeks. Click one for its page; a wrong match can be fixed there.</p>
+what, where), matched once a week to one person, organisation, place or named thing (a law, treaty, operation, storm or
+weapon) on Wikidata. A name Wikidata does not know is kept once 5 or more outlets used it over 2+ weeks. Click one for its
+page; a wrong match can be fixed there.</p>{pmap}
 <table><tr><th>Name</th><th>Kind</th><th>Who</th><th>Country</th><th class="n">Articles</th><th class="n">Against usual</th><th>Match</th></tr>
 {body_rows or '<tr><td colspan=7 class="muted">Nobody learned yet. The first names are matched a day or so after the events step has read stories.</td></tr>'}</table>"""
-    return ui.page("People and organisations", "/people", body, sub="Learned from the news")
+    return ui.page("People, organisations and places", "/people", body, sub="Learned from the news")
 
 
 @app.get("/who/{eid}", response_class=HTMLResponse)
@@ -2809,7 +2837,7 @@ def who_page(eid: str, fix: str = "") -> str:
     if d["roles"]:
         kv.append(("The news calls them", " ".join(f'<span class="tag">{e(r)} ({n})</span>' for r, n in d["roles"])))
     if d.get("lat") is not None:
-        kv.append(("Where", f'{d["lat"]:.3f}, {d["lon"]:.3f}'))
+        kv.append(("Where", f'{d["lat"]:.3f}, {d["lon"]:.3f} &middot; <a href="https://www.openstreetmap.org/?mlat={d["lat"]:.4f}&mlon={d["lon"]:.4f}#map=8/{d["lat"]:.4f}/{d["lon"]:.4f}">OpenStreetMap</a>'))
     links = [f'<a href="{e(d["wiki_url"])}">Wikipedia</a>' if d.get("wiki_url") else "",
              f'<a href="https://www.wikidata.org/wiki/{e(d["wikidata"])}">Wikidata</a>' if d.get("wikidata") else "",
              f'<a href="/stories?entity={e(d["entity_id"])}&days=30&min_outlets=1">All stories</a>']
@@ -2843,7 +2871,8 @@ def who_page(eid: str, fix: str = "") -> str:
 <p class="muted">{tot[0]:,} articles from {tot[1]:,} outlets in {tot[2]} language{"" if tot[2] == 1 else "s"} in all.
 {("First named " + e((x.get("first") or "")[:10]) + ".") if x.get("first") else ""}</p>
 <p class="muted">Who names them, last 60 days:</p><div style="display:flex;height:10px;border-radius:5px;overflow:hidden;width:100%">{bar}</div>
-<p class="muted">left · centre · right · unrated outlets. Good or bad tone by side (-3 to +3): {e(tone_txt)}</p></div></div>
+<p class="muted">left · centre · right · unrated outlets. Good or bad tone by side (-3 to +3): {e(tone_txt)}</p>
+{_dot_map([{"lat": d["lat"], "lon": d["lon"], "n": 1, "name": d["name"], "href": "#"}], 420, 210) if d.get("lat") is not None and d["kind"] == "place" else ""}</div></div>
 <div class="grid2"><div><h2>Top stories</h2><ul>{top or '<li class="muted">None in the last 60 days.</li>'}</ul></div>
 <div><h2>What they said</h2><ul>{said or '<li class="muted">No claims read yet.</li>'}</ul>
 {f"<h2>Said to be coming</h2><ul>{ahead}</ul>" if ahead else ""}</div></div>

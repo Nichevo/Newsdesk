@@ -1,4 +1,4 @@
-"""People and organisations learned from the news, each matched to one real person or body with details.
+"""People, organisations, places and named things learned from the news, each matched to one real item with details.
 
 1. collect: the events step already pulls out who acted, who was acted on, who said each claim and who says
    something will happen. Those names (with any title in front or after: "Defence Minister Jane Example") are
@@ -8,7 +8,8 @@
 3. lookup (weekly, one batched Wikidata query per LOOKUP_BATCH names, polite, stops at the first refusal): items
    whose label or alias is the name. When several share it, the one whose country fits the stories' countries
    wins, then the best known (most Wikipedia pages). Its kind comes from Wikidata: a human is a person, something
-   with a description like party, army or company is an organisation (places and named things when switched on).
+   with a description like party, army or company is an organisation, a law, treaty, operation, storm or weapon is
+   a named thing, and anything else with a spot on the map is a place (setting learn_kinds).
    Details: short description, born, countries, positions held (with years), party, employer, Wikipedia page.
 4. unmatched names stay out unless KEEP_OUTLETS+ outlets named them over KEEP_DAYS+ days (public figures only:
    a victim named once never gets a page). Those keep what the news calls them.
@@ -357,7 +358,7 @@ def lookup(con, s: dict, http=None, now: datetime | None = None, force: bool = F
     st = _state()
     if not force and st.get("looked_at") and (now - datetime.fromisoformat(st["looked_at"])).days < s.get("learn_lookup_days", LOOKUP_EVERY_DAYS):
         return 0
-    want = tuple(k for k in (s.get("learn_kinds") or ["person", "org"]) if k in KINDS)
+    want = tuple(k for k in (s.get("learn_kinds") or list(KINDS)) if k in KINDS)
     again = _iso(now - timedelta(days=LOOKUP_AGAIN_DAYS))
     done = {r[0]: r[1] for r in con.execute("SELECT norm, result FROM name_lookups WHERE result<>'none' OR looked_at>=?", (again,))}
     todo = [c for c in candidates(con, now) if c["norm"] not in done][:LOOKUP_MAX]
@@ -563,7 +564,7 @@ def listing(con, kind: str = "", country: str = "", days: int = 7, now: datetime
         where.append("(','||COALESCE(p.countries,'')||',') LIKE ?")
         args.append(f"%,{country.upper()[:3]},%")
     rows = []
-    for r in con.execute("SELECT p.entity_id, p.kind, p.name, p.description, p.countries, p.status, p.first_seen, "
+    for r in con.execute("SELECT p.entity_id, p.kind, p.name, p.description, p.countries, p.status, p.first_seen, p.lat, p.lon, "
                          "(SELECT COUNT(*) FROM mentions m JOIN articles x ON x.id=m.article_id WHERE m.entity_id=p.entity_id AND x.seen_at>=?) now_n, "
                          "(SELECT COUNT(*) FROM mentions m JOIN articles x ON x.id=m.article_id WHERE m.entity_id=p.entity_id AND x.seen_at>=? AND x.seen_at<?) before_n "
                          f"FROM profiles p {'WHERE ' + ' AND '.join(where) if where else ''}", (a, b, a, *args)):
@@ -585,13 +586,14 @@ def in_story(con, sid: int) -> list[dict]:
 
 
 def by_country(con, days: int = 7, per: int = 5, now: datetime | None = None) -> dict[str, list[dict]]:
-    """Each country's most-named people (their own country, from Wikidata or their stories), for summary.json."""
+    """Each country's most-named people and organisations (their own country, from Wikidata or their stories), for
+    summary.json. Places and named things are left out here: they are on the People page and its map."""
     now = now or datetime.now(timezone.utc)
     since = _iso(now - timedelta(days=days))
     out: dict[str, list[dict]] = {}
     for r in con.execute("SELECT p.entity_id, p.kind, p.name, p.description, p.countries, COUNT(*) n FROM profiles p "
                          "JOIN mentions m ON m.entity_id=p.entity_id JOIN articles a ON a.id=m.article_id "
-                         "WHERE a.seen_at>=? AND p.countries IS NOT NULL GROUP BY p.entity_id ORDER BY n DESC", (since,)):
+                         "WHERE a.seen_at>=? AND p.countries IS NOT NULL AND p.kind IN ('person','org') GROUP BY p.entity_id ORDER BY n DESC", (since,)):
         for c in r["countries"].split(","):
             lst = out.setdefault(c, [])
             if len(lst) < per:

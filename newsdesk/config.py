@@ -97,7 +97,7 @@ DEFAULTS: dict = {
     "forecast_on": True,             # chances that storylines escalate, calm or end in 30 and 90 days (GDELT, back-tested weekly)
     "snapshots_on": True,            # write each storyline's day (size, lanes, events, GDELT force share) once the day is over; kept for good
     "learn_on": True,                # learn people and organisations from the news and match them on Wikidata (weekly, batched)
-    "learn_kinds": ["person", "org"],   # also "place" and "thing" (laws, treaties, operations, storms, weapons)
+    "learn_kinds": ["person", "org", "place", "thing"],   # place: towns, regions, sites; thing: laws, treaties, operations, storms, weapons
     "learn_lookup_days": 7,
     "highlights_on": True,           # "Worth a look": the best finds of the analysis pages on the Desk, in the weekly report and in summary.json
     "highlights_kinds": ["signs", "blind", "campaign", "link", "under", "first", "newface"],   # which kinds to show

@@ -21,7 +21,7 @@ GROUPS = [
                   ("", "What's coming and what we missed"), ("/forecasts", "Forecasts"),
                   ("/signs", "Early signs and blind spots"), ("/figures", "Against the figures"), ("/attention", "Attention")]),
     ("Explore", [("/search", "Search"), ("/map", "Map"), ("/history", "History (GDELT)"), ("/entities", "Companies and markets"),
-                 ("/people", "People and organisations")]),
+                 ("/people", "People, organisations and places")]),
     ("System", [("/sources", "Sources and worker"), ("/pipeline", "Pipeline"), ("/translations", "Translation check"), ("/stats", "Stats")]),
 ]
 PAGES = [("/", "Desk")] + [p for _, items in GROUPS for p in items if p[0]]   # every page in the menu, flat
