@@ -6,4 +6,4 @@ country tagging, full text for stories worth keeping, source health on the Desk.
 Grouping, scoring, the overnight path and the weekly report come next.
 """
 
-__version__ = "0.20.0"
+__version__ = "0.21.0"

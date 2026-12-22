@@ -49,7 +49,7 @@ def in_files() -> list[Path]:
 def files_stamp() -> tuple:
     """Changes when any name file in in/ is added, changed or removed (and with the Newsdesk folder)."""
     out = [str(config.home())]
-    for p in in_files():
+    for p in in_files() + [config.path("state", "wikidata_names.json")]:
         try:
             st = p.stat()
             out.append((p.name, st.st_mtime_ns, st.st_size))
@@ -161,7 +161,23 @@ def load_entities(problems: list | None = None) -> list[dict]:
                     problems.append(f"{f.name}: an entry was skipped ({exc})")
     for e in out.values():
         add_built_in(e)
+    add_wikidata(out)
     return list(out.values())
+
+
+def add_wikidata(out: dict) -> None:
+    """Names in other languages found on Wikidata (tidyups.wikidata), for entities the files already list."""
+    try:
+        got = json.loads(config.path("state", "wikidata_names.json").read_text(encoding="utf-8")).get("names") or {}
+    except (OSError, ValueError, AttributeError):
+        return
+    for eid, by_lang in got.items():
+        cur = out.get(eid)
+        if cur is None or not isinstance(by_lang, dict):
+            continue
+        for l, v in by_lang.items():
+            if l != "en" and isinstance(v, list):
+                cur["names"][l] = sorted(set(cur["names"].get(l, [])) | {str(x) for x in v})
 
 
 def add_built_in(e: dict) -> None:
