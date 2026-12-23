@@ -63,6 +63,15 @@ readers of each pilot storyline's Wikipedia pages, the NYT and Guardian most-rea
 (free keys in `.env`), and Hacker News and Bluesky shares of links in stories 5+ outlets
 covered (Bluesky needs `BSKY_HANDLE` and an app password in `.env`). See the Attention page.
 
+## Weekly copy on a NAS
+
+Set `NAS_BACKUP_FOLDER` in `.env` (or `nas_backup_folder` in `var\settings.json`) to a network folder such as
+`\\server\Backups`. Once a week, in idle time or quiet hours, the worker copies the database (through SQLite's own
+backup, so it is whole while the worker runs), your settings and edited lists, what it learned, and the key names
+(not their values) into a `Newsdesk` folder there as one zip; the newest 8 are kept. If the NAS is off it tries again
+an hour later. `newsdesk-backup` makes a copy now, `newsdesk-backup --list` lists them. To restore, stop Newsdesk and
+unzip a copy into `var\`.
+
 ## Sharing the GPU
 
 Another program (such as Forge) can pause Newsdesk's model use by writing

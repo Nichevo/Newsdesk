@@ -8,6 +8,7 @@ Data lives under NEWSDESK_HOME (setup.bat sets it to this folder's var\\), else 
     in/              what worldmodel sends: names to look for, figure moves
     raw/             what each source sent, by source and day (deleted after raw_keep_days)
     state/           worker heartbeat and pause flag
+    (a weekly copy goes to a NAS when one is set: see backup.py)
 """
 
 from __future__ import annotations
@@ -110,7 +111,11 @@ DEFAULTS: dict = {
     "company_think": False,
     "trim_on": True,                 # slim articles older than trim_after_days: stories keep 50 samples (5 when small), the rest keep only headlines
     "trim_after_days": 90,
-    "reader_think": False,           # let a thinking model think before translating reader paragraphs (slower, slightly better wording)
+    "reader_think": False,
+    "nas_backup_folder": "",         # a weekly copy of the database and settings on a network drive, such as \\server\Backups (a Newsdesk folder is made in it); blank: NAS_BACKUP_FOLDER in .env, else off
+    "nas_backup_days": 7,            # a copy once this many days have passed since the last one that worked (idle time or quiet hours)
+    "nas_backup_keep": 8,            # copies kept on the NAS; older newsdesk-backup-*.zip files there are removed
+    "nas_backup_vectors": False,     # also copy vectors.sqlite (about as big as the database; off: made again from the articles after a restore)           # let a thinking model think before translating reader paragraphs (slower, slightly better wording)
 }
 
 
