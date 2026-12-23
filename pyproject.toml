@@ -26,6 +26,7 @@ newsdesk-api = "newsdesk.api:main"
 newsdesk-worker = "newsdesk.worker:main"
 newsdesk-check = "newsdesk.check:main"
 newsdesk-group = "newsdesk.group:main"
+newsdesk-backup = "newsdesk.backup:main"
 
 [tool.setuptools]
 packages = ["newsdesk", "newsdesk.data"]

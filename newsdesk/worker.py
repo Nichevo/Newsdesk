@@ -21,7 +21,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Callable
 
-from newsdesk import attention, collect, company, entities, events, config, figures, forecast, db, fastpath, fulltext, gdelt, learn, gpu, group, measure, score, slant, pipeline, report, signs, snapshots, sources, summary, themes, translate, tidyups, trim, upcoming, wikipedia
+from newsdesk import attention, backup, collect, company, entities, events, config, figures, forecast, db, fastpath, fulltext, gdelt, learn, gpu, group, measure, score, slant, pipeline, report, signs, snapshots, sources, summary, themes, translate, tidyups, trim, upcoming, wikipedia
 
 log = logging.getLogger("newsdesk.worker")
 
@@ -69,6 +69,7 @@ STEPS: list[Step] = [
     Step("tidy", lambda con, s: collect.clean_raw(s), lambda s: 1440, heavy=True),
     Step("optimize", lambda con, s: (con.execute("PRAGMA optimize"), 1)[1], lambda s: 360),
     Step("summary", lambda con, s: (summary.write(con), 1)[1], lambda s: s["summary_every_minutes"]),
+    Step("backup", lambda con, s: backup.run(con, s), lambda s: 60, heavy=True),  # weekly NAS copy, when one is set and due
 ]
 
 
