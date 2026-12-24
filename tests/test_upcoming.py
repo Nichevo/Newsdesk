@@ -115,6 +115,27 @@ def test_unclear_waits_for_newer_news():
     con.close()
 
 
+def test_alert_title_is_put_into_english():
+    con = setup()
+    with con:
+        lid = _line(con, "Grève au port")
+        sid = story(con, "Grève au port", NOW - timedelta(days=1), 3, "FRA")
+        con.execute("INSERT INTO storyline_stories(storyline_id, story_id) VALUES (?,?)", (lid, sid))
+        a = art(con, "us1", NOW - timedelta(hours=5), "Grève au port", (), sid)
+        con.execute("UPDATE articles SET language='fr' WHERE headline='Grève au port'")
+        con.execute("INSERT INTO alerts(storyline_id, kind, day, what, at) VALUES (?,?,?,?,?)",
+                    (lid, "jump", NOW.date().isoformat(), "x", NOW.isoformat()))
+    assert upcoming.recent_alerts(con)[0]["title"] == "Grève au port"      # not translated yet
+    with con:
+        art(con, "uk1", NOW - timedelta(hours=4), "Port strike", (), sid)
+    assert upcoming.recent_alerts(con)[0]["title"] == "Port strike"        # an English headline in the same story
+    with con:
+        con.execute("INSERT INTO translations(article_id, field, by, text, made_at) VALUES (?,'headline','test','Strike at the port',?)", (a, NOW.isoformat()))
+    assert upcoming.recent_alerts(con)[0]["title"] == "Strike at the port"
+    assert upcoming.recent_alerts(con)[0]["link"].endswith(f"/storyline/{lid}")
+    con.close()
+
+
 def test_alerts_jump_worse_and_due():
     con = setup()
     with con:
@@ -135,7 +156,9 @@ def test_alerts_jump_worse_and_due():
                     (lid, sid, (NOW + timedelta(days=1)).date().isoformat(), "Ceasefire deadline", "deadline", "m"))
     kinds = {a["kind"]: a for a in upcoming.find_alerts(con, NOW)}
     assert set(kinds) == {"jump", "worse", "due"} and all(a["storyline_id"] == lid for a in kinds.values())
-    assert "5.0x" in kinds["jump"]["what"] and "Ceasefire deadline" in kinds["due"]["what"]
+    assert kinds["jump"]["what"] == "about 5 times as many articles as on a usual day (15 in the last 24 hours)"
+    assert "up from 3% before" in kinds["worse"]["what"] and "->" not in kinds["worse"]["what"]
+    assert "Ceasefire deadline" in kinds["due"]["what"]
     assert upcoming.run_alerts(con, {}, NOW) == 3 and upcoming.run_alerts(con, {}, NOW) == 0
     con.close()
     s = summary.build(db.connect())

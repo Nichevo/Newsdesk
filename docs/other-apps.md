@@ -157,7 +157,7 @@ when only other countries are, null when it names none).
 - `forecasts`: storyline id -> the newest chances (`escalate_30`, `calm_30`, `end_30`, and the same for 90 days; each
   `{chance, base, cases}`), the countries, the trend/level cell, `as_of`, `method` and `link`. Back-test and record: `GET /api/forecasts`. Each scored forecast (for a predictions record): `GET /api/forecasts/settled?since=2026-01-01`
   (`storyline`, `title`, `countries`, `made_at`, `horizon_days`, `kind`, `chance`, `base`, `outcome` 1/0, `scored_at`).
-- `alerts`: last 3 days, for watched and pilot storylines: `storyline_id`, `title`, `kind` (`jump` = far above its usual day,
+- `alerts`: last 3 days, for watched and pilot storylines: `storyline_id`, `title` (in English where a translation is kept), `kind` (`jump` = far above its usual day,
   `worse` = much more bad news this week, `due` = an item due within 48 hours), `what`, `at`, `link`.
 - `upcoming`: next 30 days (for a calendar): `day`, `day_to` (a range when outlets give different days), `what`, `kind`
   (`scheduled`, `deadline`, `expiry`, `threat`, `prediction`), `approx` (worked out from "within N days"), `by`, `outlets`
