@@ -264,6 +264,20 @@ def run(con, s: dict, client=None) -> int:
     return done
 
 
+def english_title(con, title: str, story_id: int | None = None, storyline_id: int | None = None) -> str:
+    """A story's or storyline's title in English. A title is the headline of one of its articles: that article's translation
+    where it is in another language, else the first headline there in English, else the title as it is."""
+    where, arg = ("sa.story_id=?", story_id) if story_id else (
+        "sa.story_id IN (SELECT story_id FROM storyline_stories WHERE storyline_id=?)", storyline_id)
+    rows = con.execute(
+        "SELECT a.headline h, COALESCE(a.language,'en') l, (SELECT t.text FROM translations t WHERE t.article_id=a.id AND "
+        f"t.field='headline' ORDER BY t.made_at DESC LIMIT 1) en FROM story_articles sa JOIN articles a ON a.id=sa.article_id WHERE {where} "
+        "ORDER BY a.headline=? DESC, a.seen_at LIMIT 200", (arg, title)).fetchall()
+    if not rows or rows[0]["h"] != title or rows[0]["l"] == "en":      # typed in by hand, or English already
+        return title
+    return rows[0]["en"] or next((r["en"] or r["h"] for r in rows if r["en"] or r["l"] == "en"), title)
+
+
 def english(con, article_id: int) -> dict:
     """Latest English headline and lead for one article."""
     out = {}

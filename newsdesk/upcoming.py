@@ -242,6 +242,12 @@ def check(con, s: dict, client=None, now: datetime | None = None) -> int:
 
 # ------------------------------------------------------------------------------------------- alerts
 
+def _day(d: str) -> str:
+    """2026-12-26 as 26 Dec 2026."""
+    x = date.fromisoformat(d[:10])
+    return f"{x.day} {x:%b %Y}"
+
+
 def find_alerts(con, now: datetime | None = None) -> list[dict]:
     """Alerts due now for watched and pilot storylines (not saved)."""
     now = now or _now()
@@ -257,7 +263,7 @@ def find_alerts(con, now: datetime | None = None) -> list[dict]:
         usual = statistics.median([per.get(k, 0) for k in range(1, 15)])
         if today >= JUMP_LEAST and today >= JUMP_TIMES * max(usual, 1):
             out.append({"storyline_id": l["id"], "title": l["title"], "kind": "jump", "day": day,
-                        "what": f"jumped to {today / max(usual, 1):.1f}x its usual day ({today} articles in 24 h)"})
+                        "what": f"about {today / max(usual, 1):.0f} times as many articles as on a usual day ({today} in the last 24 hours)"})
         tones = con.execute(
             "SELECT a.seen_at>=? recent, (SELECT x.tone FROM article_slants x WHERE x.article_id=a.id AND x.tone IS NOT NULL "
             "ORDER BY x.made_at DESC LIMIT 1) t FROM storyline_stories ls JOIN story_articles sa ON sa.story_id=ls.story_id "
@@ -269,11 +275,11 @@ def find_alerts(con, now: datetime | None = None) -> list[dict]:
             a, b = 100 * sum(v <= -1 for v in old) / len(old), 100 * sum(v <= -1 for v in new) / len(new)
             if b - a >= WORSE_POINTS:
                 out.append({"storyline_id": l["id"], "title": l["title"], "kind": "worse", "day": day,
-                            "what": f"turned much worse: share of bad news {a:.0f}% -> {b:.0f}% this week"})
+                            "what": f"the news has turned worse: {b:.0f}% of this week's articles are bad news, up from {a:.0f}% before"})
         for u in con.execute("SELECT id, day, what FROM upcoming WHERE storyline_id=? AND status='open' AND day>=? AND day<=?",
                              (l["id"], day, (now + timedelta(hours=DUE_HOURS)).date().isoformat())):
             out.append({"storyline_id": l["id"], "title": l["title"], "kind": "due", "day": day, "ref": u["id"],
-                        "what": f"{u['what']} (due {u['day']})"})
+                        "what": f"{u['what']}, expected {_day(u['day'])}"})
     return out
 
 
@@ -293,7 +299,8 @@ def run_alerts(con, s: dict, now: datetime | None = None) -> int:
 
 def recent_alerts(con, days: int = ALERT_DAYS, base: str = "") -> list[dict]:
     since = _iso(_now() - timedelta(days=days))
-    return [{**dict(r), "link": f"{base}/storyline/{r['storyline_id']}"} for r in con.execute(
+    return [{**dict(r), "title": translate.english_title(con, r["title"], storyline_id=r["storyline_id"]),
+             "link": f"{base}/storyline/{r['storyline_id']}"} for r in con.execute(
         "SELECT a.id, a.storyline_id, l.title, a.kind, a.what, a.at FROM alerts a JOIN storylines l ON l.id=a.storyline_id "
         "WHERE a.at>=? ORDER BY a.at DESC LIMIT 50", (since,))]
 

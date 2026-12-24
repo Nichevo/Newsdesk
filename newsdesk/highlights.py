@@ -111,7 +111,7 @@ def _newface(con, a: str, b: str, top: int) -> tuple[list[dict], int]:
 
 def collect(con, start: datetime, end: datetime, s: dict | None = None, top: int = 2, fig: dict | None = None) -> dict:
     """The finds between start and end. Returns {"from", "to", "kinds": [{kind, name, page, count, items}], "counts"}."""
-    from newsdesk import config
+    from newsdesk import config, translate
     s = s or config.load_settings()
     want = [k for k in (s.get("highlights_kinds") or list(KINDS)) if k in KINDS]
     home = (s.get("highlights_home") or "NZL").upper()[:3]
@@ -138,6 +138,9 @@ def collect(con, start: datetime, end: datetime, s: dict | None = None, top: int
         except Exception:     # a part whose tables are missing or empty in an older database
             items, n = [], 0
         counts[k] = n
+        for it in items:
+            if it.get("story_id") and it.get("title"):      # a story named after a foreign headline
+                it["title"] = translate.english_title(con, it["title"], story_id=it["story_id"])
         if items:
             out.append({"kind": k, "name": KINDS[k], "page": PAGES[k], "count": n, "items": items})
     return {"from": a, "to": b, "home": home, "kinds": out, "counts": counts}
@@ -157,18 +160,24 @@ def line(k: dict, it: dict) -> str:
     """One plain-text line for an item (the weekly write-up prompt, summary.json and worldmodel)."""
     kind = k["kind"]
     if kind == "signs":
-        return f'{it["title"]}: early signs {it["lead_days"]:g} days before it broke ({it["signs"]} signs)'
+        return f'{it["title"]}: the first signs came {_n(it["lead_days"], "day")} before it was big news'
     if kind == "blind":
-        return f'{it["title"]}: {it["outlets"]} outlets, none from the home country'
+        return f'{it["title"]}: in {_n(it["outlets"], "outlet")}, but none in your own country'
     if kind == "campaign":
-        return f'{it["what"] or it["title"]}: {it["state_outlets"]} state or party outlets in {it["hours"]:g} h, no independent outlet'
+        return (f'{it["what"] or it["title"]}: said by {_n(it["state_outlets"], "state or party outlet")} within {_n(max(1, it["hours"]), "hour")}, '
+                "and no independent outlet confirms it")
     if kind == "link":
-        return f'{it["a_name"]} and {it["b_name"]}: {it["articles"]} articles together this week (usually {it["usual"]:g})'
+        return f'{it["a_name"]} and {it["b_name"]} are in the news together far more than usual: {_n(it["articles"], "article")} this week, usually {it["usual"]:.0f}'
     if kind == "under":
-        return f'{it["name"]}: {it["harm"]:g}% of the harm, {it["news"]:g}% of the news (ratio {it["ratio"]:g})'
+        return f'{it["name"]} has {it["harm"]:.0f}% of the world\'s conflict deaths and displaced people, but {it["news"]:.1f}% of the news'
     if kind == "newface":
-        return f'{it["name"]}{" (" + it["who"] + ")" if it.get("who") else ""}: new in the news, {it["outlets"]} outlets'
-    return f'{it["name"]}: first on {it["first"]} stories, {it["hours_ahead"]:g} h ahead'
+        return f'{it["name"]}{" (" + it["who"] + ")" if it.get("who") else ""} is new in the news, named by {_n(it["outlets"], "outlet")}'
+    return f'{it["name"]} was first on {_n(it["first"], "big story", "big stories")} this week, usually {_n(max(1, it["hours_ahead"]), "hour")} ahead'
+
+
+def _n(n: float, one: str, many: str = "") -> str:
+    """1 day, 6 days."""
+    return f"{n:.0f} {one if round(n) == 1 else many or one + 's'}"
 
 
 def link_of(k: dict, it: dict, base: str = "") -> str:
