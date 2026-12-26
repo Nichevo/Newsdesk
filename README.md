@@ -53,9 +53,10 @@ power in the outlet's country, to repeating the official line), with the cues it
 a 90-day average with its spread (Leaning page, needs 10 rated articles). Fixes on an outlet page
 (article or outlet) win over the model and are kept as test cases. Runs in idle time and overnight;
 stories several outlets covered go first. Storyline pages show coverage by side over time.
-Leaning > Hand-scored check keeps a fixed set of about 40 articles you score yourself; the worker rates
-that set with every model and prompt version, and the page shows how each does against your scores
-(exact, one step off, further off, a different side, "no angle" on one side only).
+Leaning > Prompt check keeps one fixed set of about 40 articles (picked by the worker once) and rates it
+with every model and prompt version, so the page shows how much each new prompt moves the ratings against
+the one before (same, one step off, further off, a different side, "no angle" on one side only). Scoring
+some of them by hand is optional and adds a second table.
 
 ## Attention (extra data)
 
@@ -113,7 +114,7 @@ vectors wait; everything else carries on. See [docs/gpu-pause.md](docs/gpu-pause
 | `newsdesk/group.py`, `data/storylines.toml` | Vectors, stories, storylines, Wikipedia check |
 | `newsdesk/stories.py` | Reading stories for the pages, good/mixed marks |
 | `newsdesk/slant.py` | Left-right and establishment per article and outlet, hand fixes |
-| `newsdesk/slantcheck.py` | Hand-scored set that each slant prompt is checked against |
+| `newsdesk/slantcheck.py` | Fixed article set each slant prompt is compared on (optional hand scores) |
 | `newsdesk/attention.py` | Telegram views, Wikipedia readers, most-read lists, HN and Bluesky shares |
 | `newsdesk/gpu.py` | GPU pause file and state file for other programs |
 | `newsdesk/api.py` | Local API and the Desk page |

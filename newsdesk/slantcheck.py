@@ -3,17 +3,19 @@
 The model's slant numbers are only as good as the prompt, and a prompt change can move them a lot (prompt v2 left
 the lean empty on half the articles v1 had rated). So Newsdesk keeps one frozen set of about SET_SIZE articles:
 
-1. The Desk picks them once (Leaning > Hand-scored check): a spread of outlets, countries, languages and the
+1. The worker picks them once, at its first slant step (or Leaning > Prompt check > Pick): a spread of outlets, countries, languages and the
    model's own numbers, at most PER_OUTLET from one outlet. Their text is copied into the set file, so trimming
    old articles never changes the set.
-2. You score each one by hand: lean and stance to power, -3 to +3, or "no angle".
+2. Optionally, you score some by hand: lean and stance to power, -3 to +3, or "no angle".
 3. The worker rates the set with every model and prompt version it uses (a few seconds of the slant step), and
    keeps those numbers apart from the live ratings.
-4. The report compares each model and prompt with your scores: exact (within half a point), one step off,
+4. The report compares each model and prompt with the one before it on the same articles (so a prompt change
+   that moves the ratings shows at once, with no hand scoring needed), and with your scores where there are
+   any: exact (within half a point), one step off,
    further off, a different side (left / centre / right as the side bars count them, SIDE_AT 0.75), and
    "no angle" on one side only.
 
-Files (the Desk writes the set and your scores; only the worker writes the runs):
+Files (the set: whichever picks it first; your scores: the Desk; the runs: only the worker):
   state/slant_check.json       {"made_at", "items": [{id, outlet, country, h, l}], "scores": {id: {lean, est, at}}}
   state/slant_check_runs.json  {"<model and prompt>": {"at", "got": {id: [lean, est]}}}
 """
@@ -137,8 +139,10 @@ def save_scores(form: dict) -> int:
 
 def run(con, s: dict, client=None, model: str | None = None, url: str | None = None) -> int:
     """Rate the set with the current model and prompt once (only the articles that model and prompt have not rated)."""
-    d = load()
-    if not d.get("items") or not s.get("slant_on", True) or gpu.paused():
+    if not s.get("slant_on", True) or gpu.paused():
+        return 0
+    d = load() if load().get("items") else pick(con)
+    if not d.get("items"):
         return 0
     import httpx
     url = (url or s.get("ollama_url", "http://127.0.0.1:11434")).rstrip("/")
@@ -211,15 +215,23 @@ def compare(mine: dict, theirs: dict) -> dict:
 
 
 def report() -> dict:
-    """Each model and prompt against the hand scores, newest first."""
+    """Each model and prompt, newest first, against the run before it and against the hand scores (if any)."""
     d = load()
     scores = d.get("scores", {})
     lean = {k: v["lean"] for k, v in scores.items()}
     est = {k: v["est"] for k, v in scores.items()}
+    order = sorted(runs().items(), key=lambda kv: kv[1].get("at") or "")
     rows = []
-    for by, r in runs().items():
+    for i, (by, r) in enumerate(order):
         got = r.get("got", {})
-        rows.append({"by": by, "at": r.get("at"), "lean": compare(lean, {k: v[0] for k, v in got.items()}),
-                     "est": compare(est, {k: v[1] for k, v in got.items()})})
-    rows.sort(key=lambda x: x["at"] or "", reverse=True)
+        ml, me = {k: v[0] for k, v in got.items()}, {k: v[1] for k, v in got.items()}
+        row = {"by": by, "at": r.get("at"), "n": len(got), "lean": compare(lean, ml), "est": compare(est, me),
+               "before": None}
+        if i:
+            pb, pr = order[i - 1]
+            pg = pr.get("got", {})
+            row["before"] = {"by": pb, "lean": compare({k: v[0] for k, v in pg.items()}, ml),
+                             "est": compare({k: v[1] for k, v in pg.items()}, me)}
+        rows.append(row)
+    rows.reverse()
     return {"made_at": d.get("made_at"), "items": d.get("items", []), "scores": scores, "rows": rows}
