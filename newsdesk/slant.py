@@ -143,6 +143,8 @@ def run(con, s: dict, client=None) -> int:
     n = import_fixes(con)
     if s.get("slant_on", True) and not gpu.paused():
         n += rate(con, s, client)
+        from newsdesk import slantcheck
+        slantcheck.run(con, s, client)           # the hand-scored set, with this model and prompt (once)
     outlet_averages(con, s)
     return n
 

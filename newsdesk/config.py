@@ -63,6 +63,7 @@ DEFAULTS: dict = {
     "group_merge_same_country": 0.05,  # two stories about the same country merge this much more easily
     "storyline_new_outlets": 4,      # a story covered by this many outlets that fits no storyline starts a new one
     "score_on": True,                # importance score 0-100 for stories (see score.py)
+    "desk_pictures": True,           # Desk top stories show a picture from an article's feed (loaded from the outlet's site)
     "score_days": 4,                 # stories seen within this many days are scored again each run
     "wiki_match": 0.70,              # a Wikipedia Current events item counts as found when a story is this close
     "vector_keep_days": 90,

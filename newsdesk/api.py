@@ -255,16 +255,82 @@ def _spark(values: list[int], w: int = 110, h: int = 28) -> str:
             f'<polyline points="{pts}" fill="none" stroke="#1d2bd8" stroke-width="1.8"/></svg>')
 
 
-def _story_card(s: dict) -> str:
+def _count_line(counts: dict, colours: dict, words: dict) -> str:
+    """"left 9 · centre 25 · right 7 · not rated 2", each in its side's colour."""
+    out = [f'<span style="color:{"#575a66" if k in ("centre", "middle") else colours[k]}">{words[k]} {counts[k]}</span>'
+           for k in colours if k != "unrated" and counts.get(k)]
+    if counts.get("unrated"):
+        out.append(f'<span class="muted">not rated {counts["unrated"]}</span>')
+    return " · ".join(out)
+
+
+PIECES = {"report": ("report", "reports"), "analysis": ("analysis", "analysis"), "opinion": ("opinion", "opinion"),
+          "interview": ("interview", "interviews"), "explainer": ("explainer", "explainers"),
+          "live": ("live blog", "live blogs"), "press_release": ("press release", "press releases"), "other": ("other", "other")}
+
+
+def _avg_badge(v, kind: str) -> str:
+    """The story's average lean or stance, coloured by side, from its articles' own ratings (else outlet averages)."""
+    if v is None:
+        return ""
+    if kind == "lean":
+        side = "left" if v <= -0.75 else "right" if v >= 0.75 else "centre"
+    else:
+        side = "against" if v <= -0.75 else "official" if v >= 0.75 else "middle"
+    word = {"official": "establishment"}.get(side, side)
+    return (f'<span class="ln {side}" title="Average of its articles (an article\'s own rating, else its outlet\'s average)">'
+            f'avg {word} {v:+.1f}</span>')
+
+
+LEAN_WORDS = {"left": "left", "centre": "centre", "right": "right"}
+EST_WORDS = {"against": "against", "middle": "middle", "official": "establishment"}
+
+
+def _story_card(s: dict, lead: bool = False, pictures: bool = True) -> str:
     e = html.escape
     cs = [c for c in (s.get("countries") or "").split(",") if c]
     th = [ui_theme for ui_theme in (s.get("themes") or "").split(",") if ui_theme]
     tags = " · ".join([themes.NAMES.get(k, k).split(" and ")[0] for k in th[:2]] +
                       ([s["line_title"]] if s.get("line_title") else []))
-    return (f'<a class="card story" href="/story/{s["id"]}"><span class="top"><b class="score">{(s.get("score") or 0):.0f}</b>'
-            f'<span>{s["outlets"]} outlets · {len(cs)} countries</span></span><b class="t">{e(s["title"] or "")}</b>'
-            f'{ui.sides_bar((s.get("sides") or {}).get("lean"), ui.LEAN_COLOURS, "Outlets left/centre/right")}'
-            f'<span class="muted">{e(tags)}</span></a>')
+    f = s.get("facts") or {}
+    sides = s.get("sides") or {}
+    lean, est = sides.get("lean") or {}, sides.get("est") or {}
+    pic = (f'<img class="ph" src="{e(f["image"])}" alt="" loading="lazy" referrerpolicy="no-referrer">'
+           if pictures and f.get("image") else "")
+    langs = s.get("languages") or 1
+
+    def axis(name, counts, colours, words, avg_html, tip):
+        if not sum(counts.values()):
+            return ""
+        return (f'<span class="ax"><span class="al">{name}</span>{ui.sides_bar(counts, colours, tip)}'
+                f'<span class="av">{avg_html}</span><span class="bw">{_count_line(counts, colours, words)}</span></span>')
+    axes = (axis("Lean", lean, ui.LEAN_COLOURS, LEAN_WORDS,
+                 _avg_badge(f.get("lean"), "lean"),
+                 "Outlets left/centre/right") +
+            axis("Stance to power", est, ui.EST_COLOURS, EST_WORDS,
+                 _avg_badge(f.get("est"), "est"),
+                 "Outlets non-establishment/middle/establishment"))
+    facts = []
+    if f.get("tone") is not None:
+        facts.append(ui.tone_badge(f["tone"], "average of its articles"))
+    if f.get("pieces"):
+        facts.append(e(" · ".join(f'{n} {PIECES[k][n > 1] if k in PIECES else k}' for k, n in f["pieces"].items())))
+    if f.get("claimed"):
+        facts.append(f'<span class="tag" style="color:#b7791f" title="Pieces whose main point rests on one side\'s '
+                     f'claims or unverified material (model)">{f["claimed"]} rest on claims</span>')
+    if f.get("sensational"):
+        facts.append(f'<span class="tag" style="color:#b42318" title="Headlines that oversell the story (model)">'
+                     f'{f["sensational"]} sensational headline{"s" if f["sensational"] > 1 else ""}</span>')
+    home = ""
+    if f.get("home") or f.get("foreign"):
+        home = (f'<span class="muted small" title="Whether each outlet\'s own country is in the article">'
+                f'home news {f["home"]} · foreign news {f["foreign"]}</span>')
+    return (f'<a class="card story2{" lead" if lead else ""}{"" if pic else " nopic"}" href="/story/{s["id"]}">{pic}'
+            f'<span class="body"><span class="top"><b class="score">{(s.get("score") or 0):.0f}</b>'
+            f'<span>{s["outlets"]} outlets · {len(cs)} countries · {langs} language{"s" if langs != 1 else ""}</span></span>'
+            f'<b class="t">{e(s["title"] or "")}</b><span class="muted">{e(tags)}</span>'
+            f'<span class="axes">{axes}</span>'
+            + (f'<span class="facts">{" · ".join(facts)}</span>' if facts else "") + f'{home}</span></a>')
 
 
 def _panel(title: str, href: str, more: str, sub: str, rows: list[tuple]) -> str:
@@ -288,7 +354,8 @@ def desk_page() -> str:
         return ui.page("Desk", "/", '<p class="muted">Nothing collected yet: start the worker '
                        '(see <a href="/sources">Sources and worker</a>).</p>' + _gpu_line())
     paused = ' <span class="s-quiet">The worker is paused.</span>' if worker.paused() else ""
-    top = "".join(_story_card(s) for s in d["top"]) or '<p class="muted">No story two or more outlets carry yet today.</p>'
+    pics = config.load_settings().get("desk_pictures", True)
+    top = "".join(_story_card(s, i == 0, pics) for i, s in enumerate(d["top"])) or '<p class="muted">No story two or more outlets carry yet today.</p>'
     tiles = []
     for t in d["topics"]:
         heads = "".join(f'<span class="h">{e(x["title"] or "")}</span>' for x in t["top"]) or '<span class="muted">Nothing today yet.</span>'
@@ -328,9 +395,12 @@ def desk_page() -> str:
         '<span class="muted">needs population figures from worldmodel</span>'
     body = f"""{_gpu_line()}{_alerts_box(alerts)}{worth}<div class="deskhead"><h1>Top stories now</h1><span class="muted">last 24 hours, by importance
 (outlets, countries, languages, sides){paused}</span><a href="/stories">All stories</a></div>
-<div class="cards5">{top}</div>
-<p class="muted" style="margin:4px 0 0">Bar = outlets carrying it: <span style="color:{ui.LEAN_COLOURS['left']}">left</span> ·
-centre · <span style="color:{ui.LEAN_COLOURS['right']}">right</span></p>
+<div class="cards2">{top}</div>
+<p class="muted" style="margin:6px 0 0">Bars = outlets carrying it, by each outlet's average: lean
+<span style="color:{ui.LEAN_COLOURS['left']}">left</span> · centre · <span style="color:{ui.LEAN_COLOURS['right']}">right</span>;
+stance to power <span style="color:{ui.EST_COLOURS['against']}">against</span> · middle ·
+<span style="color:{ui.EST_COLOURS['official']}">establishment</span>. The average beside each bar, tone, kinds of piece and claims
+come from the articles' own ratings (an article not rated yet counts as its outlet's average).</p>
 <div class="deskhead"><h2>Topics today</h2><span class="muted">new stories in the last 24 h against a normal day (median of 14);
 line = last 15 days</span></div>
 <div class="cards4">{"".join(tiles)}</div>
@@ -1669,7 +1739,7 @@ const L=DATA, f=d=>d.slice(5);
 chart('arts',L.days,[{name:'Articles',values:L.articles,color:'#1d2bd8'}],{bars:true,height:170,xfmt:f,note:'Articles a day in this storyline.'});
 chart('outs',L.days,[{name:'Outlets',values:L.outlets,color:'#1d7a35'}],{height:140,xfmt:f,note:'How many different outlets wrote about it each day: a sign of how widely it is followed.'});
 const C={independent:'#1d7a35',public:'#1d2bd8',state:'#c4361d',party:'#7a0f0f',unknown:'#8a8d99'};
-if(L.sides){const S=L.sides.sides;chart('sides',L.days,[{name:'Left',values:S.left,color:'#c4361d'},{name:'Centre',values:S.centre,color:'#8a8d99'},{name:'Right',values:S.right,color:'#1d2bd8'},{name:'No political angle / not rated',values:S.none,color:'#dcdee6'}],{stacked:true,bars:true,height:170,xfmt:f,note:'Articles a day by lean (the article\'s own score, else its outlet\'s average).'});
+if(L.sides){const S=L.sides.sides;chart('sides',L.days,[{name:'Left',values:S.left,color:'#1d2bd8'},{name:'Centre',values:S.centre,color:'#9aa0ad'},{name:'Right',values:S.right,color:'#c4361d'},{name:'No political angle / not rated',values:S.none,color:'#dcdee6'}],{stacked:true,bars:true,height:170,xfmt:f,note:'Articles a day by lean (the article\'s own score, else its outlet\'s average).'});
  if(L.sides.establishment.some(v=>v!=null))chart('est',L.days,[{name:'Average stance to those in power',values:L.sides.establishment,color:'#7a3fc4'}],{height:140,xfmt:f,note:'-3 against the people in power in the outlet\'s country, +3 repeats the official line.'});}
 const A=L.attention||{};const WC=['#1d2bd8','#c4361d','#1d7a35','#7a3fc4','#b25e00'];
 if(A.wiki&&Object.keys(A.wiki).length)chart('wiki',L.days,Object.entries(A.wiki).map(([k,v],i)=>({name:k,values:v,color:WC[i%5]})),{height:170,xfmt:f,note:'Attention (extra data): readers a day of these English Wikipedia pages.'});
@@ -2238,7 +2308,8 @@ def leaning_page(country: str = "") -> str:
 <p class="muted">Each article with a political angle gets two numbers from the local model: <b>lean</b> (-3 far left .. +3 far right, judged by its own
 country's conventions) and <b>establishment</b> (-3 against the people in power in the outlet's country .. +3 repeats the official line).
 An outlet's numbers are the average of its last 90 days (±: how much its articles vary). These are a model's reading with its own blind spots:
-fix anything that looks wrong on the outlet page, and fixes become test cases. Dot colour: owner.</p>
+fix anything that looks wrong on the outlet page, and fixes become test cases. Dot colour: owner.
+<a href="/leaning/check">Hand-scored check</a>: how each prompt does against articles you scored yourself.</p>
 <div id="plotctl"></div><div id="plot"></div>
 <table><tr><th>Outlet</th><th>Country</th><th class="n">Lean</th><th class="n">Establishment</th><th class="n">Rated (90 days)</th>
 <th class="n">With a political angle</th></tr>{rows or '<tr><td colspan=6 class="muted">Nothing rated yet.</td></tr>'}</table>
@@ -2355,6 +2426,88 @@ def _skipped_box(oid: str) -> str:
     return ('<h2>Big stories this outlet skipped</h2><p class="muted">Last 30 days: stories 15+ outlets from 4+ countries carried, '
             'that 2+ other outlets from its own country carried and this one did not (while it was sending news).</p>'
             f'<table><tr><th>Story</th><th class="n">Outlets</th><th class="n">From its country</th><th>Started</th></tr>{items}</table>')
+
+
+CHECK_CHOICES = [("", "–"), ("none", "no angle")] + [(str(v), f"{v:+d}") for v in range(-3, 4)]
+
+
+def _check_select(name: str, cur) -> str:
+    want = "none" if cur == "none" else "" if cur is None else str(int(round(cur)))
+    return f'<select name="{name}">' + "".join(
+        f'<option value="{v}"{" selected" if v == want else ""}>{w}</option>' for v, w in CHECK_CHOICES) + "</select>"
+
+
+@app.get("/leaning/check", response_class=HTMLResponse)
+def slant_check_page(saved: int = 0) -> str:
+    from newsdesk import slantcheck
+    e = html.escape
+    d = slantcheck.report()
+    intro = (f'<p class="muted">A fixed set of about {slantcheck.SET_SIZE} articles you score by hand. The worker rates the same set with '
+             'every model and prompt it uses, apart from the live ratings, so a prompt change shows here as a new row. '
+             '"One step" is off by about 1 point; "other side" means the side bars would count it differently '
+             '(left / centre / right, or against / middle / establishment).</p>')
+    if not d["items"]:
+        body = intro + ('<form method="post" action="/leaning/check/pick"><button>Pick the articles</button></form>'
+                        '<p class="muted">Picks rated articles from the last 30 days with a spread of outlets, countries, languages and '
+                        'ratings, at most 2 per outlet. The set is kept from then on.</p>')
+        return ui.page("Hand-scored check", "/leaning", body, sub="Slant prompts against your own scores")
+    scored = len(d["scores"])
+
+    def pct(c, k):
+        return f'{c[k]} <span class="muted">({100 * c[k] / c["n"]:.0f}%)</span>' if c["n"] else "–"
+    rows = "".join(
+        f'<tr><td>{e(r["by"])}</td><td>{e((r["at"] or "")[:16].replace("T", " "))}</td>'
+        + "".join(f'<td class="n">{r[ax]["n"]}</td><td class="n">{pct(r[ax], "exact")}</td><td class="n">{pct(r[ax], "one_step")}</td>'
+                  f'<td class="n">{pct(r[ax], "further")}</td><td class="n">{pct(r[ax], "other_side")}</td>'
+                  f'<td class="n">{pct(r[ax], "angle_differs")}</td>' for ax in ("lean", "est")) + "</tr>"
+        for r in d["rows"])
+    head = "".join(f'<th class="n">{w}</th>' for w in ("Compared", "Exact", "One step", "Further", "Other side", "Angle differs"))
+    table = (f'<table><tr><th rowspan=2>Model and prompt</th><th rowspan=2>Rated</th><th colspan=6>Lean</th>'
+             f'<th colspan=6>Stance to power</th></tr><tr>{head}{head}</tr>{rows}</table>' if rows and scored else
+             '<p class="muted">The report appears once you have scored some articles and the worker has rated the set '
+             '(next slant step, in idle time).</p>')
+    model = {}
+    if d["rows"]:
+        got = slantcheck.runs().get(d["rows"][0]["by"], {}).get("got", {})
+        model = {k: v for k, v in got.items()}
+    num = lambda v: "no angle" if v is None else f"{v:+.1f}"
+
+    def mine(it, ax):
+        sc = d["scores"].get(str(it["id"]))
+        return None if sc is None else ("none" if sc[ax] is None else sc[ax])
+    items = "".join(
+        f'<tr><td><b>{e(it["h"])}</b><br><span class="muted">{e(it["outlet"])} · {e(it["country"])} · {e(it["language"] or "")}'
+        f'</span><br><span style="font-size:12.5px">{e(it["l"][:300])}</span></td>'
+        f'<td>{_check_select("lean_" + str(it["id"]), mine(it, "lean"))}</td>'
+        f'<td>{_check_select("est_" + str(it["id"]), mine(it, "est"))}</td>'
+        f'<td class="muted" style="font-size:12px">{"" if str(it["id"]) not in model else "lean " + num(model[str(it["id"])][0]) + "<br>stance " + num(model[str(it["id"])][1])}</td></tr>'
+        for it in d["items"])
+    note = '<p class="s-ok">Saved.</p>' if saved else ""
+    body = f"""{intro}{note}<h2>How each prompt does</h2>{table}
+<h2>Your scores <span class="muted" style="font-size:14px;font-weight:400">{scored} of {len(d["items"])} scored · set picked {e((d["made_at"] or "")[:10])}</span></h2>
+<p class="muted">Lean: -3 far left .. 0 centre or balanced .. +3 far right, by the outlet's own country's conventions. Stance to power: -3 hostile to
+the people in power in the outlet's country .. +3 repeats the official line. "No angle": nothing political, or no official line in play.
+Score from the headline and summary shown, as the model sees only those. The model's numbers (newest prompt) are on the right; look at them
+after you score, not before.</p>
+<form method="post" action="/leaning/check"><table><tr><th>Article</th><th>Lean</th><th>Stance</th><th>Model</th></tr>{items}</table>
+<p><button>Save scores</button></p></form>"""
+    return ui.page("Hand-scored check", "/leaning", body, sub="Slant prompts against your own scores")
+
+
+@app.post("/leaning/check/pick")
+def slant_check_pick() -> RedirectResponse:
+    from newsdesk import slantcheck
+    with db.opened(readonly=True) as con:
+        slantcheck.pick(con)
+    return RedirectResponse("/leaning/check", status_code=303)
+
+
+@app.post("/leaning/check")
+async def slant_check_save(request: Request) -> RedirectResponse:
+    from newsdesk import slantcheck
+    form = {k: v[0] for k, v in parse_qs((await request.body()).decode(), keep_blank_values=True).items()}
+    slantcheck.save_scores(form)
+    return RedirectResponse("/leaning/check?saved=1", status_code=303)
 
 
 @app.post("/slant/fix")
