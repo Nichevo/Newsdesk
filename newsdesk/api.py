@@ -255,16 +255,82 @@ def _spark(values: list[int], w: int = 110, h: int = 28) -> str:
             f'<polyline points="{pts}" fill="none" stroke="#1d2bd8" stroke-width="1.8"/></svg>')
 
 
-def _story_card(s: dict) -> str:
+def _count_line(counts: dict, colours: dict, words: dict) -> str:
+    """"left 9 · centre 25 · right 7 · not rated 2", each in its side's colour."""
+    out = [f'<span style="color:{"#575a66" if k in ("centre", "middle") else colours[k]}">{words[k]} {counts[k]}</span>'
+           for k in colours if k != "unrated" and counts.get(k)]
+    if counts.get("unrated"):
+        out.append(f'<span class="muted">not rated {counts["unrated"]}</span>')
+    return " · ".join(out)
+
+
+PIECES = {"report": ("report", "reports"), "analysis": ("analysis", "analysis"), "opinion": ("opinion", "opinion"),
+          "interview": ("interview", "interviews"), "explainer": ("explainer", "explainers"),
+          "live": ("live blog", "live blogs"), "press_release": ("press release", "press releases"), "other": ("other", "other")}
+
+
+def _avg_badge(v, kind: str) -> str:
+    """The story's average lean or stance, coloured by side, from its articles' own ratings (else outlet averages)."""
+    if v is None:
+        return ""
+    if kind == "lean":
+        side = "left" if v <= -0.75 else "right" if v >= 0.75 else "centre"
+    else:
+        side = "against" if v <= -0.75 else "official" if v >= 0.75 else "middle"
+    word = {"official": "establishment"}.get(side, side)
+    return (f'<span class="ln {side}" title="Average of its articles (an article\'s own rating, else its outlet\'s average)">'
+            f'avg {word} {v:+.1f}</span>')
+
+
+LEAN_WORDS = {"left": "left", "centre": "centre", "right": "right"}
+EST_WORDS = {"against": "against", "middle": "middle", "official": "establishment"}
+
+
+def _story_card(s: dict, lead: bool = False, pictures: bool = True) -> str:
     e = html.escape
     cs = [c for c in (s.get("countries") or "").split(",") if c]
     th = [ui_theme for ui_theme in (s.get("themes") or "").split(",") if ui_theme]
     tags = " · ".join([themes.NAMES.get(k, k).split(" and ")[0] for k in th[:2]] +
                       ([s["line_title"]] if s.get("line_title") else []))
-    return (f'<a class="card story" href="/story/{s["id"]}"><span class="top"><b class="score">{(s.get("score") or 0):.0f}</b>'
-            f'<span>{s["outlets"]} outlets · {len(cs)} countries</span></span><b class="t">{e(s["title"] or "")}</b>'
-            f'{ui.sides_bar((s.get("sides") or {}).get("lean"), ui.LEAN_COLOURS, "Outlets left/centre/right")}'
-            f'<span class="muted">{e(tags)}</span></a>')
+    f = s.get("facts") or {}
+    sides = s.get("sides") or {}
+    lean, est = sides.get("lean") or {}, sides.get("est") or {}
+    pic = (f'<img class="ph" src="{e(f["image"])}" alt="" loading="lazy" referrerpolicy="no-referrer">'
+           if pictures and f.get("image") else "")
+    langs = s.get("languages") or 1
+
+    def axis(name, counts, colours, words, avg_html, tip):
+        if not sum(counts.values()):
+            return ""
+        return (f'<span class="ax"><span class="al">{name}</span>{ui.sides_bar(counts, colours, tip)}'
+                f'<span class="av">{avg_html}</span><span class="bw">{_count_line(counts, colours, words)}</span></span>')
+    axes = (axis("Lean", lean, ui.LEAN_COLOURS, LEAN_WORDS,
+                 _avg_badge(f.get("lean"), "lean"),
+                 "Outlets left/centre/right") +
+            axis("Stance to power", est, ui.EST_COLOURS, EST_WORDS,
+                 _avg_badge(f.get("est"), "est"),
+                 "Outlets non-establishment/middle/establishment"))
+    facts = []
+    if f.get("tone") is not None:
+        facts.append(ui.tone_badge(f["tone"], "average of its articles"))
+    if f.get("pieces"):
+        facts.append(e(" · ".join(f'{n} {PIECES[k][n > 1] if k in PIECES else k}' for k, n in f["pieces"].items())))
+    if f.get("claimed"):
+        facts.append(f'<span class="tag" style="color:#b7791f" title="Pieces whose main point rests on one side\'s '
+                     f'claims or unverified material (model)">{f["claimed"]} rest on claims</span>')
+    if f.get("sensational"):
+        facts.append(f'<span class="tag" style="color:#b42318" title="Headlines that oversell the story (model)">'
+                     f'{f["sensational"]} sensational headline{"s" if f["sensational"] > 1 else ""}</span>')
+    home = ""
+    if f.get("home") or f.get("foreign"):
+        home = (f'<span class="muted small" title="Whether each outlet\'s own country is in the article">'
+                f'home news {f["home"]} · foreign news {f["foreign"]}</span>')
+    return (f'<a class="card story2{" lead" if lead else ""}{"" if pic else " nopic"}" href="/story/{s["id"]}">{pic}'
+            f'<span class="body"><span class="top"><b class="score">{(s.get("score") or 0):.0f}</b>'
+            f'<span>{s["outlets"]} outlets · {len(cs)} countries · {langs} language{"s" if langs != 1 else ""}</span></span>'
+            f'<b class="t">{e(s["title"] or "")}</b><span class="muted">{e(tags)}</span>'
+            f'<span class="axes">{axes}</span>'
+            + (f'<span class="facts">{" · ".join(facts)}</span>' if facts else "") + f'{home}</span></a>')
 
 
 def _panel(title: str, href: str, more: str, sub: str, rows: list[tuple]) -> str:
@@ -288,7 +354,8 @@ def desk_page() -> str:
         return ui.page("Desk", "/", '<p class="muted">Nothing collected yet: start the worker '
                        '(see <a href="/sources">Sources and worker</a>).</p>' + _gpu_line())
     paused = ' <span class="s-quiet">The worker is paused.</span>' if worker.paused() else ""
-    top = "".join(_story_card(s) for s in d["top"]) or '<p class="muted">No story two or more outlets carry yet today.</p>'
+    pics = config.load_settings().get("desk_pictures", True)
+    top = "".join(_story_card(s, i == 0, pics) for i, s in enumerate(d["top"])) or '<p class="muted">No story two or more outlets carry yet today.</p>'
     tiles = []
     for t in d["topics"]:
         heads = "".join(f'<span class="h">{e(x["title"] or "")}</span>' for x in t["top"]) or '<span class="muted">Nothing today yet.</span>'
@@ -328,9 +395,12 @@ def desk_page() -> str:
         '<span class="muted">needs population figures from worldmodel</span>'
     body = f"""{_gpu_line()}{_alerts_box(alerts)}{worth}<div class="deskhead"><h1>Top stories now</h1><span class="muted">last 24 hours, by importance
 (outlets, countries, languages, sides){paused}</span><a href="/stories">All stories</a></div>
-<div class="cards5">{top}</div>
-<p class="muted" style="margin:4px 0 0">Bar = outlets carrying it: <span style="color:{ui.LEAN_COLOURS['left']}">left</span> ·
-centre · <span style="color:{ui.LEAN_COLOURS['right']}">right</span></p>
+<div class="cards2">{top}</div>
+<p class="muted" style="margin:6px 0 0">Bars = outlets carrying it, by each outlet's average: lean
+<span style="color:{ui.LEAN_COLOURS['left']}">left</span> · centre · <span style="color:{ui.LEAN_COLOURS['right']}">right</span>;
+stance to power <span style="color:{ui.EST_COLOURS['against']}">against</span> · middle ·
+<span style="color:{ui.EST_COLOURS['official']}">establishment</span>. The average beside each bar, tone, kinds of piece and claims
+come from the articles' own ratings (an article not rated yet counts as its outlet's average).</p>
 <div class="deskhead"><h2>Topics today</h2><span class="muted">new stories in the last 24 h against a normal day (median of 14);
 line = last 15 days</span></div>
 <div class="cards4">{"".join(tiles)}</div>
@@ -1669,7 +1739,7 @@ const L=DATA, f=d=>d.slice(5);
 chart('arts',L.days,[{name:'Articles',values:L.articles,color:'#1d2bd8'}],{bars:true,height:170,xfmt:f,note:'Articles a day in this storyline.'});
 chart('outs',L.days,[{name:'Outlets',values:L.outlets,color:'#1d7a35'}],{height:140,xfmt:f,note:'How many different outlets wrote about it each day: a sign of how widely it is followed.'});
 const C={independent:'#1d7a35',public:'#1d2bd8',state:'#c4361d',party:'#7a0f0f',unknown:'#8a8d99'};
-if(L.sides){const S=L.sides.sides;chart('sides',L.days,[{name:'Left',values:S.left,color:'#c4361d'},{name:'Centre',values:S.centre,color:'#8a8d99'},{name:'Right',values:S.right,color:'#1d2bd8'},{name:'No political angle / not rated',values:S.none,color:'#dcdee6'}],{stacked:true,bars:true,height:170,xfmt:f,note:'Articles a day by lean (the article\'s own score, else its outlet\'s average).'});
+if(L.sides){const S=L.sides.sides;chart('sides',L.days,[{name:'Left',values:S.left,color:'#1d2bd8'},{name:'Centre',values:S.centre,color:'#9aa0ad'},{name:'Right',values:S.right,color:'#c4361d'},{name:'No political angle / not rated',values:S.none,color:'#dcdee6'}],{stacked:true,bars:true,height:170,xfmt:f,note:'Articles a day by lean (the article\'s own score, else its outlet\'s average).'});
  if(L.sides.establishment.some(v=>v!=null))chart('est',L.days,[{name:'Average stance to those in power',values:L.sides.establishment,color:'#7a3fc4'}],{height:140,xfmt:f,note:'-3 against the people in power in the outlet\'s country, +3 repeats the official line.'});}
 const A=L.attention||{};const WC=['#1d2bd8','#c4361d','#1d7a35','#7a3fc4','#b25e00'];
 if(A.wiki&&Object.keys(A.wiki).length)chart('wiki',L.days,Object.entries(A.wiki).map(([k,v],i)=>({name:k,values:v,color:WC[i%5]})),{height:170,xfmt:f,note:'Attention (extra data): readers a day of these English Wikipedia pages.'});

@@ -109,7 +109,40 @@ def topics(con) -> list[dict]:
 
 
 def top_stories(con, n: int = 5) -> list[dict]:
-    return stories.list_stories(con, days=1, min_outlets=MIN_OUTLETS, limit=n)["rows"]
+    rows = stories.list_stories(con, days=1, min_outlets=MIN_OUTLETS, limit=n)["rows"]
+    for r in rows:
+        r["facts"] = story_facts(con, r["id"])
+    return rows
+
+
+def story_facts(con, sid: int) -> dict:
+    """What the slant ratings say about one story's articles, for its Desk card: average lean and stance
+    (the article's own rating, else its outlet's average), tone, kinds of piece, claims and sensational
+    headlines, home or foreign news, and a picture from one of its articles."""
+    from newsdesk import slant
+    ids = [r[0] for r in con.execute("SELECT article_id FROM story_articles WHERE story_id=? LIMIT 500", (sid,))]
+    got = slant.leanings(con, ids) if ids else {}
+    vals = list(got.values())
+
+    def avg(k):
+        xs = [v[k] for v in vals if v.get(k) is not None]
+        return round(sum(xs) / len(xs), 2) if xs else None
+    pieces: dict[str, int] = {}
+    for v in vals:
+        if v.get("piece"):
+            pieces[v["piece"]] = pieces.get(v["piece"], 0) + 1
+    img = con.execute(
+        "SELECT a.image FROM story_articles sa JOIN articles a ON a.id=sa.article_id "
+        "WHERE sa.story_id=? AND a.image LIKE 'http%' ORDER BY a.wire_of IS NOT NULL, a.seen_at DESC LIMIT 1", (sid,)).fetchone()
+    tone = avg("tone")
+    return {
+        "lean": avg("lean"), "est": avg("est"), "tone": tone, "tone_label": slant.tone_label(tone),
+        "pieces": dict(sorted(pieces.items(), key=lambda kv: -kv[1])),
+        "claimed": sum(v.get("certainty") in ("claimed", "unverified") for v in vals),
+        "sensational": sum((v.get("sensational") or 0) >= 2 for v in vals),
+        "home": sum(v.get("home") is True for v in vals), "foreign": sum(v.get("home") is False for v in vals),
+        "image": img[0] if img else None,
+    }
 
 
 def balance(con) -> dict:

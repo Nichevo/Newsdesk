@@ -63,3 +63,24 @@ def test_story_in_two_storylines_is_listed_once():
     with db.opened() as con:
         rows = [r for r in stories.list_stories(con, days=2, min_outlets=2)["rows"] if r["id"] == sid]
     assert len(rows) == 1 and rows[0]["line_title"] == "Cyberattack disrupts a retailer"
+
+
+def test_top_story_cards_show_ratings_and_a_picture():
+    build()
+    with db.opened() as con, con:
+        sid = desk.top_stories(con)[0]["id"]
+        aids = [r[0] for r in con.execute("SELECT article_id FROM story_articles WHERE story_id=?", (sid,))]
+        con.execute("UPDATE articles SET image='https://example.org/p.jpg' WHERE id=?", (aids[0],))
+        con.execute("UPDATE article_slants SET tone=-2, piece='analysis', certainty='claimed', sensational=3 "
+                    "WHERE article_id=?", (aids[0],))
+        f = desk.story_facts(con, sid)
+    assert f["image"] == "https://example.org/p.jpg" and f["tone"] is not None and f["tone_label"] == "bad"
+    assert f["pieces"].get("analysis") == 1 and f["claimed"] >= 1 and f["sensational"] >= 1
+    assert f["lean"] is not None
+    web = TestClient(app)
+    r = web.get("/")
+    assert 'class="card story2 lead' in r.text and 'src="https://example.org/p.jpg"' in r.text
+    assert "Stance to power" in r.text and "rest on claims" in r.text and "sensational headline" in r.text
+    from newsdesk import config
+    config.save_setting("desk_pictures", False)
+    assert "example.org/p.jpg" not in web.get("/").text          # pictures can be switched off
