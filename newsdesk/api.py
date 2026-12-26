@@ -2309,7 +2309,7 @@ def leaning_page(country: str = "") -> str:
 country's conventions) and <b>establishment</b> (-3 against the people in power in the outlet's country .. +3 repeats the official line).
 An outlet's numbers are the average of its last 90 days (±: how much its articles vary). These are a model's reading with its own blind spots:
 fix anything that looks wrong on the outlet page, and fixes become test cases. Dot colour: owner.
-<a href="/leaning/check">Hand-scored check</a>: how each prompt does against articles you scored yourself.</p>
+<a href="/leaning/check">Prompt check</a>: how much each new prompt moves the ratings on one fixed set of articles.</p>
 <div id="plotctl"></div><div id="plot"></div>
 <table><tr><th>Outlet</th><th>Country</th><th class="n">Lean</th><th class="n">Establishment</th><th class="n">Rated (90 days)</th>
 <th class="n">With a political angle</th></tr>{rows or '<tr><td colspan=6 class="muted">Nothing rated yet.</td></tr>'}</table>
@@ -2442,30 +2442,39 @@ def slant_check_page(saved: int = 0) -> str:
     from newsdesk import slantcheck
     e = html.escape
     d = slantcheck.report()
-    intro = (f'<p class="muted">A fixed set of about {slantcheck.SET_SIZE} articles you score by hand. The worker rates the same set with '
-             'every model and prompt it uses, apart from the live ratings, so a prompt change shows here as a new row. '
+    intro = (f'<p class="muted">A fixed set of about {slantcheck.SET_SIZE} articles. The worker rates the same set with every model and '
+             'prompt it uses, apart from the live ratings, so each prompt change adds a row, compared with the prompt before it. '
              '"One step" is off by about 1 point; "other side" means the side bars would count it differently '
-             '(left / centre / right, or against / middle / establishment).</p>')
+             '(left / centre / right, or against / middle / establishment). Scoring some articles yourself is optional: '
+             'it adds a second table against your own scores.</p>')
     if not d["items"]:
         body = intro + ('<form method="post" action="/leaning/check/pick"><button>Pick the articles</button></form>'
                         '<p class="muted">Picks rated articles from the last 30 days with a spread of outlets, countries, languages and '
                         'ratings, at most 2 per outlet. The set is kept from then on.</p>')
-        return ui.page("Hand-scored check", "/leaning", body, sub="Slant prompts against your own scores")
+        return ui.page("Prompt check", "/leaning", body, sub="Slant prompts compared on one fixed set of articles")
     scored = len(d["scores"])
 
     def pct(c, k):
         return f'{c[k]} <span class="muted">({100 * c[k] / c["n"]:.0f}%)</span>' if c["n"] else "–"
-    rows = "".join(
-        f'<tr><td>{e(r["by"])}</td><td>{e((r["at"] or "")[:16].replace("T", " "))}</td>'
-        + "".join(f'<td class="n">{r[ax]["n"]}</td><td class="n">{pct(r[ax], "exact")}</td><td class="n">{pct(r[ax], "one_step")}</td>'
-                  f'<td class="n">{pct(r[ax], "further")}</td><td class="n">{pct(r[ax], "other_side")}</td>'
-                  f'<td class="n">{pct(r[ax], "angle_differs")}</td>' for ax in ("lean", "est")) + "</tr>"
-        for r in d["rows"])
-    head = "".join(f'<th class="n">{w}</th>' for w in ("Compared", "Exact", "One step", "Further", "Other side", "Angle differs"))
-    table = (f'<table><tr><th rowspan=2>Model and prompt</th><th rowspan=2>Rated</th><th colspan=6>Lean</th>'
-             f'<th colspan=6>Stance to power</th></tr><tr>{head}{head}</tr>{rows}</table>' if rows and scored else
-             '<p class="muted">The report appears once you have scored some articles and the worker has rated the set '
-             '(next slant step, in idle time).</p>')
+
+    def cells(c):
+        return (f'<td class="n">{c["n"]}</td><td class="n">{pct(c, "exact")}</td><td class="n">{pct(c, "one_step")}</td>'
+                f'<td class="n">{pct(c, "further")}</td><td class="n">{pct(c, "other_side")}</td><td class="n">{pct(c, "angle_differs")}</td>')
+    head = "".join(f'<th class="n">{w}</th>' for w in ("Compared", "Same", "One step", "Further", "Other side", "Angle differs"))
+
+    def tbl(first, rows_html):
+        return (f'<table><tr><th rowspan=2>{first}</th><th rowspan=2>Rated</th><th colspan=6>Lean</th>'
+                f'<th colspan=6>Stance to power</th></tr><tr>{head}{head}</tr>{rows_html}</table>')
+    when = lambda r: e((r["at"] or "")[:16].replace("T", " "))
+    vs_before = "".join(f'<tr><td>{e(r["by"])}<br><span class="muted">against {e(r["before"]["by"])}</span></td><td>{when(r)}</td>'
+                        f'{cells(r["before"]["lean"])}{cells(r["before"]["est"])}</tr>' for r in d["rows"] if r["before"])
+    vs_mine = "".join(f'<tr><td>{e(r["by"])}</td><td>{when(r)}</td>{cells(r["lean"])}{cells(r["est"])}</tr>' for r in d["rows"])
+    first = (f'<p class="muted">Rated so far with: {", ".join(e(r["by"]) for r in d["rows"])}.</p>' if d["rows"] else
+             '<p class="muted">Not rated yet: the worker rates the set in its next slant step (idle time).</p>')
+    table = (tbl("Model and prompt", vs_before) if vs_before else
+             first + '<p class="muted">The comparison appears when a second model or prompt has rated the set.</p>')
+    if scored and d["rows"]:
+        table += "<h2>Against your own scores</h2>" + tbl("Model and prompt", vs_mine)
     model = {}
     if d["rows"]:
         got = slantcheck.runs().get(d["rows"][0]["by"], {}).get("got", {})
@@ -2483,15 +2492,15 @@ def slant_check_page(saved: int = 0) -> str:
         f'<td class="muted" style="font-size:12px">{"" if str(it["id"]) not in model else "lean " + num(model[str(it["id"])][0]) + "<br>stance " + num(model[str(it["id"])][1])}</td></tr>'
         for it in d["items"])
     note = '<p class="s-ok">Saved.</p>' if saved else ""
-    body = f"""{intro}{note}<h2>How each prompt does</h2>{table}
-<h2>Your scores <span class="muted" style="font-size:14px;font-weight:400">{scored} of {len(d["items"])} scored · set picked {e((d["made_at"] or "")[:10])}</span></h2>
+    body = f"""{intro}{note}<h2>Each prompt against the one before</h2>{table}
+<details{" open" if scored else ""}><summary>Score some articles yourself (optional)</summary><h2>Your scores <span class="muted" style="font-size:14px;font-weight:400">{scored} of {len(d["items"])} scored · set picked {e((d["made_at"] or "")[:10])}</span></h2>
 <p class="muted">Lean: -3 far left .. 0 centre or balanced .. +3 far right, by the outlet's own country's conventions. Stance to power: -3 hostile to
 the people in power in the outlet's country .. +3 repeats the official line. "No angle": nothing political, or no official line in play.
 Score from the headline and summary shown, as the model sees only those. The model's numbers (newest prompt) are on the right; look at them
 after you score, not before.</p>
 <form method="post" action="/leaning/check"><table><tr><th>Article</th><th>Lean</th><th>Stance</th><th>Model</th></tr>{items}</table>
-<p><button>Save scores</button></p></form>"""
-    return ui.page("Hand-scored check", "/leaning", body, sub="Slant prompts against your own scores")
+<p><button>Save scores</button></p></form></details>"""
+    return ui.page("Prompt check", "/leaning", body, sub="Slant prompts compared on one fixed set of articles")
 
 
 @app.post("/leaning/check/pick")
