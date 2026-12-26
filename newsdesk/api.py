@@ -2308,7 +2308,8 @@ def leaning_page(country: str = "") -> str:
 <p class="muted">Each article with a political angle gets two numbers from the local model: <b>lean</b> (-3 far left .. +3 far right, judged by its own
 country's conventions) and <b>establishment</b> (-3 against the people in power in the outlet's country .. +3 repeats the official line).
 An outlet's numbers are the average of its last 90 days (±: how much its articles vary). These are a model's reading with its own blind spots:
-fix anything that looks wrong on the outlet page, and fixes become test cases. Dot colour: owner.</p>
+fix anything that looks wrong on the outlet page, and fixes become test cases. Dot colour: owner.
+<a href="/leaning/check">Hand-scored check</a>: how each prompt does against articles you scored yourself.</p>
 <div id="plotctl"></div><div id="plot"></div>
 <table><tr><th>Outlet</th><th>Country</th><th class="n">Lean</th><th class="n">Establishment</th><th class="n">Rated (90 days)</th>
 <th class="n">With a political angle</th></tr>{rows or '<tr><td colspan=6 class="muted">Nothing rated yet.</td></tr>'}</table>
@@ -2425,6 +2426,88 @@ def _skipped_box(oid: str) -> str:
     return ('<h2>Big stories this outlet skipped</h2><p class="muted">Last 30 days: stories 15+ outlets from 4+ countries carried, '
             'that 2+ other outlets from its own country carried and this one did not (while it was sending news).</p>'
             f'<table><tr><th>Story</th><th class="n">Outlets</th><th class="n">From its country</th><th>Started</th></tr>{items}</table>')
+
+
+CHECK_CHOICES = [("", "–"), ("none", "no angle")] + [(str(v), f"{v:+d}") for v in range(-3, 4)]
+
+
+def _check_select(name: str, cur) -> str:
+    want = "none" if cur == "none" else "" if cur is None else str(int(round(cur)))
+    return f'<select name="{name}">' + "".join(
+        f'<option value="{v}"{" selected" if v == want else ""}>{w}</option>' for v, w in CHECK_CHOICES) + "</select>"
+
+
+@app.get("/leaning/check", response_class=HTMLResponse)
+def slant_check_page(saved: int = 0) -> str:
+    from newsdesk import slantcheck
+    e = html.escape
+    d = slantcheck.report()
+    intro = (f'<p class="muted">A fixed set of about {slantcheck.SET_SIZE} articles you score by hand. The worker rates the same set with '
+             'every model and prompt it uses, apart from the live ratings, so a prompt change shows here as a new row. '
+             '"One step" is off by about 1 point; "other side" means the side bars would count it differently '
+             '(left / centre / right, or against / middle / establishment).</p>')
+    if not d["items"]:
+        body = intro + ('<form method="post" action="/leaning/check/pick"><button>Pick the articles</button></form>'
+                        '<p class="muted">Picks rated articles from the last 30 days with a spread of outlets, countries, languages and '
+                        'ratings, at most 2 per outlet. The set is kept from then on.</p>')
+        return ui.page("Hand-scored check", "/leaning", body, sub="Slant prompts against your own scores")
+    scored = len(d["scores"])
+
+    def pct(c, k):
+        return f'{c[k]} <span class="muted">({100 * c[k] / c["n"]:.0f}%)</span>' if c["n"] else "–"
+    rows = "".join(
+        f'<tr><td>{e(r["by"])}</td><td>{e((r["at"] or "")[:16].replace("T", " "))}</td>'
+        + "".join(f'<td class="n">{r[ax]["n"]}</td><td class="n">{pct(r[ax], "exact")}</td><td class="n">{pct(r[ax], "one_step")}</td>'
+                  f'<td class="n">{pct(r[ax], "further")}</td><td class="n">{pct(r[ax], "other_side")}</td>'
+                  f'<td class="n">{pct(r[ax], "angle_differs")}</td>' for ax in ("lean", "est")) + "</tr>"
+        for r in d["rows"])
+    head = "".join(f'<th class="n">{w}</th>' for w in ("Compared", "Exact", "One step", "Further", "Other side", "Angle differs"))
+    table = (f'<table><tr><th rowspan=2>Model and prompt</th><th rowspan=2>Rated</th><th colspan=6>Lean</th>'
+             f'<th colspan=6>Stance to power</th></tr><tr>{head}{head}</tr>{rows}</table>' if rows and scored else
+             '<p class="muted">The report appears once you have scored some articles and the worker has rated the set '
+             '(next slant step, in idle time).</p>')
+    model = {}
+    if d["rows"]:
+        got = slantcheck.runs().get(d["rows"][0]["by"], {}).get("got", {})
+        model = {k: v for k, v in got.items()}
+    num = lambda v: "no angle" if v is None else f"{v:+.1f}"
+
+    def mine(it, ax):
+        sc = d["scores"].get(str(it["id"]))
+        return None if sc is None else ("none" if sc[ax] is None else sc[ax])
+    items = "".join(
+        f'<tr><td><b>{e(it["h"])}</b><br><span class="muted">{e(it["outlet"])} · {e(it["country"])} · {e(it["language"] or "")}'
+        f'</span><br><span style="font-size:12.5px">{e(it["l"][:300])}</span></td>'
+        f'<td>{_check_select("lean_" + str(it["id"]), mine(it, "lean"))}</td>'
+        f'<td>{_check_select("est_" + str(it["id"]), mine(it, "est"))}</td>'
+        f'<td class="muted" style="font-size:12px">{"" if str(it["id"]) not in model else "lean " + num(model[str(it["id"])][0]) + "<br>stance " + num(model[str(it["id"])][1])}</td></tr>'
+        for it in d["items"])
+    note = '<p class="s-ok">Saved.</p>' if saved else ""
+    body = f"""{intro}{note}<h2>How each prompt does</h2>{table}
+<h2>Your scores <span class="muted" style="font-size:14px;font-weight:400">{scored} of {len(d["items"])} scored · set picked {e((d["made_at"] or "")[:10])}</span></h2>
+<p class="muted">Lean: -3 far left .. 0 centre or balanced .. +3 far right, by the outlet's own country's conventions. Stance to power: -3 hostile to
+the people in power in the outlet's country .. +3 repeats the official line. "No angle": nothing political, or no official line in play.
+Score from the headline and summary shown, as the model sees only those. The model's numbers (newest prompt) are on the right; look at them
+after you score, not before.</p>
+<form method="post" action="/leaning/check"><table><tr><th>Article</th><th>Lean</th><th>Stance</th><th>Model</th></tr>{items}</table>
+<p><button>Save scores</button></p></form>"""
+    return ui.page("Hand-scored check", "/leaning", body, sub="Slant prompts against your own scores")
+
+
+@app.post("/leaning/check/pick")
+def slant_check_pick() -> RedirectResponse:
+    from newsdesk import slantcheck
+    with db.opened(readonly=True) as con:
+        slantcheck.pick(con)
+    return RedirectResponse("/leaning/check", status_code=303)
+
+
+@app.post("/leaning/check")
+async def slant_check_save(request: Request) -> RedirectResponse:
+    from newsdesk import slantcheck
+    form = {k: v[0] for k, v in parse_qs((await request.body()).decode(), keep_blank_values=True).items()}
+    slantcheck.save_scores(form)
+    return RedirectResponse("/leaning/check?saved=1", status_code=303)
 
 
 @app.post("/slant/fix")
