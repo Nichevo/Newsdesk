@@ -38,6 +38,10 @@ def cached(key: str, seconds: float, fn):
     return val
 
 
+def forget() -> None:
+    _cache.clear()
+
+
 def daily_by_theme(con, days: int) -> tuple[list[str], dict[str, list[int]]]:
     """New stories a day per theme, the last `days` days (today last), from stories.first_seen."""
     today = datetime.now(timezone.utc).date()

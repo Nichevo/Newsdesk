@@ -617,10 +617,90 @@ CREATE TABLE profiles (
 );
 """
 
+# v21: what people search for in each country (trending.py), web searches for what our outlets miss (websearch.py),
+# and phone messages sent (push.py)
+SCHEMA_V21 = """
+CREATE TABLE trends (            -- one row for each spell an item spent on a list
+  id INTEGER PRIMARY KEY,
+  place TEXT NOT NULL,           -- ISO3
+  list TEXT NOT NULL,            -- google, weibo, baidu, zhihu, douyin, toutiao, thepaper
+  term TEXT NOT NULL,
+  en TEXT,                       -- in English, from the local model; NULL = it has not read it yet
+  about TEXT,                    -- the first news headline beside it, in English
+  traffic INTEGER,               -- about how many searches (Google), the most seen
+  url TEXT,
+  links TEXT,                    -- JSON [{title, url, source}]: news Google ties to it
+  first_at TEXT NOT NULL,
+  last_at TEXT NOT NULL,
+  on_now INTEGER NOT NULL DEFAULT 1,
+  rank INTEGER NOT NULL,
+  best_rank INTEGER NOT NULL,
+  path TEXT NOT NULL,            -- JSON [[time, place on the list]], a pair for each change
+  kind TEXT,                     -- news, sport, show, daily (weather, jobs, shopping), from the model; NULL = not read yet
+  fun INTEGER NOT NULL DEFAULT 0,    -- 1 = sport or show business (by its words until the model has read it)
+  story_id INTEGER,              -- no foreign key: stories are made again and merged
+  how TEXT,                      -- link (Google's news link is an article of ours), meaning; NULL = not tried yet
+  sim REAL
+);
+CREATE INDEX trends_list ON trends(place, list, last_at);
+CREATE INDEX trends_last ON trends(last_at);
+CREATE INDEX trends_first ON trends(first_at);
+CREATE INDEX trends_story ON trends(story_id);
+CREATE TABLE trend_lists (       -- how each list's last reading went
+  place TEXT NOT NULL,
+  list TEXT NOT NULL,
+  tried_at TEXT NOT NULL,
+  ok_at TEXT,
+  items INTEGER,
+  error TEXT,
+  refused_at TEXT,
+  PRIMARY KEY (place, list)
+);
+CREATE TABLE web_searches (      -- every Brave search made: the daily and monthly caps count these
+  id INTEGER PRIMARY KEY,
+  at TEXT NOT NULL,
+  day TEXT NOT NULL,             -- PC date
+  kind TEXT NOT NULL,            -- storyline, trend, story
+  target TEXT NOT NULL,
+  query TEXT NOT NULL,
+  status INTEGER,                -- HTTP status; NULL = no answer
+  results INTEGER,
+  new INTEGER                    -- links from outside our outlets not seen before
+);
+CREATE INDEX web_searches_day ON web_searches(day);
+CREATE TABLE web_finds (
+  id INTEGER PRIMARY KEY,
+  url TEXT NOT NULL,
+  url_key TEXT NOT NULL UNIQUE,
+  site TEXT NOT NULL,
+  title TEXT NOT NULL,
+  published_at TEXT,
+  found_at TEXT NOT NULL,
+  search_id INTEGER NOT NULL REFERENCES web_searches(id),
+  kind TEXT NOT NULL,
+  target TEXT NOT NULL
+);
+CREATE INDEX web_finds_target ON web_finds(kind, target);
+CREATE INDEX web_finds_site ON web_finds(site);
+CREATE TABLE pushes (            -- phone messages
+  id INTEGER PRIMARY KEY,
+  at TEXT NOT NULL,
+  day TEXT NOT NULL,             -- PC date
+  kind TEXT NOT NULL,            -- big (a very big story), jump (a watched storyline far above its usual day)
+  story_id INTEGER,
+  storyline_id INTEGER,
+  title TEXT NOT NULL,
+  why TEXT NOT NULL,
+  ok INTEGER NOT NULL,           -- 1 = ntfy took it
+  error TEXT
+);
+CREATE INDEX pushes_at ON pushes(at);
+"""
+
 
 MIGRATIONS: list[str] = [SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8, SCHEMA_V9,
                          SCHEMA_V10, SCHEMA_V11, SCHEMA_V12, SCHEMA_V13, SCHEMA_V14,
-                         SCHEMA_V15, SCHEMA_V16, SCHEMA_V17, SCHEMA_V18, SCHEMA_V19, SCHEMA_V20]
+                         SCHEMA_V15, SCHEMA_V16, SCHEMA_V17, SCHEMA_V18, SCHEMA_V19, SCHEMA_V20, SCHEMA_V21]
 
 
 def db_path() -> Path:

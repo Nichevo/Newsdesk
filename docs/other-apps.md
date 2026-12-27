@@ -116,6 +116,7 @@ Every story that names a company gets one `company_news` entry per company (code
 | `GET /api/spread` | How news moves: `first` (outlets first on stories later carried by 5+, median hours ahead, share held up), `campaigns` (a claim version from 3+ state/party outlets within 12 h, no independent/public outlet within 48 h: "likely campaign"), `links` (pairs of names together this week far more than usual) |
 | `GET /api/figures-news?days=90&based=` | `under`: each country's share of news against its share of the harm (deaths in fighting + displaced people, from worldmodel), ratio below 1 = under-covered; `before`: does news on a topic rise before a monthly figure moves |
 | `GET /api/translation-check?days=7` | Headlines where GDELT's English and ours differ a lot |
+| `GET /api/trending?place=NZL&list=&hours=24&cover=` | What people search for: Google Trends for 25 countries and China's hot lists (`place=CHN`, `list=weibo` ...). Each: `term`, `english`, `kind` (news, sport, show, daily; null until the model has read it), `traffic` (about how many searches), `path` (place on the list over time), `hours`, `on_now`, `story_id`, `cover` (`story`, `one` outlet only, `none`, `waiting`). Sport and show business only with `sport=true` |
 | `GET /api/company-news?since=1095d&type=&tone=&entity=&role=subject` | Every tagged company story for all companies, oldest first (past cases per type), up to 50,000 rows |
 | `GET /api/entity/{id}/articles?since=24h&limit=200` | Articles naming it, newest first |
 | `GET /api/search?entity={id}&q=...` | Full search, filtered to articles naming it |
@@ -177,4 +178,5 @@ when only other countries are, null when it names none).
   weapons) are learned too but left out of `people`; every one, any kind (person/org/place/thing, places with `lat`/`lon`):
   `GET /api/people?kind=&country=&days=7`;
   one: `GET /api/who/{id}` (description, born, countries, positions with years, party, employer, Wikipedia link, what
-  the news calls them). `highlights` items may also be `newface` (first seen this week, already in 10+ outlets).
+  the news calls them). `highlights` items may also be `newface` (first seen this week, already in 10+ outlets) or
+  `searched` (a big search in a country that no story two or more outlets carry is about; `countries` is where people search).

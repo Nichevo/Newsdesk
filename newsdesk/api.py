@@ -13,13 +13,13 @@ import html
 import json
 import re
 from contextlib import asynccontextmanager
-from urllib.parse import parse_qs, urlencode
+from urllib.parse import parse_qs, urlencode, urlsplit
 from datetime import datetime, timedelta, timezone
 
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
-from newsdesk import __version__, against, highlights, learn, tidyups, attention, company, desk, mood, perspectives, signs, spread, upcoming, forecast, snapshots, trim, updates, config, entities, events, reader, db, gdelt, geo, gpu, measure, pipeline, report, saved, search, slant, stats, stories, summary, themes, ui, worker
+from newsdesk import __version__, against, highlights, learn, tidyups, attention, company, desk, mood, perspectives, signs, spread, upcoming, forecast, snapshots, trim, updates, config, entities, events, group, interests, push, reader, db, gdelt, geo, gpu, measure, pipeline, report, saved, search, slant, stats, stories, summary, themes, trending, ui, websearch, worker
 
 def _quiet_resets(loop, context) -> None:
     """On Windows, a client that hangs up (a browser tab, another app) makes asyncio print a long
@@ -37,6 +37,21 @@ async def _lifespan(_app):
 
 
 app = FastAPI(title="Newsdesk", version=__version__, lifespan=_lifespan)
+
+
+@app.middleware("http")
+async def _note_opened(request: Request, call_next):
+    """Which story, storyline, topic, name or country page was opened, for Your interests (interests.py)."""
+    r = await call_next(request)
+    if request.method == "GET" and r.status_code == 200:
+        what = interests.page_of(request.url.path, dict(request.query_params))
+        if what:
+            try:
+                if config.load_settings().get("interests_on", True):
+                    interests.opened(*what)
+            except OSError:          # the page matters more than the note
+                pass
+    return r
 
 
 def _heartbeat() -> dict:
@@ -395,6 +410,7 @@ def desk_page() -> str:
         _panel("Chances ahead", "/forecasts", "Forecasts", "next 30 days, biggest change from the usual", fc),
         _panel("War updates", "/updates", "All updates", "Telegram channels: fast, not confirmed", up),
         _panel("Most read", "/attention", "Attention", "English Wikipedia pages matched to stories (extra data)", mr),
+        _searches_panel(),
     ])
     b = d["balance"]
     share = f'{b["state_share"] * 100:.1f}%' if b["state_share"] is not None else "–"
@@ -408,6 +424,7 @@ def desk_page() -> str:
 stance to power <span style="color:{ui.EST_COLOURS['against']}">against</span> · middle ·
 <span style="color:{ui.EST_COLOURS['official']}">establishment</span>. The average beside each bar, tone, kinds of piece and claims
 come from the articles' own ratings (an article not rated yet counts as its outlet's average).</p>
+{_for_you_box([s["id"] for s in d["top"]])}
 <div class="deskhead"><h2>Topics today</h2><span class="muted">new stories in the last 24 h against a normal day (median of 14);
 line = last 15 days</span></div>
 <div class="cards4">{"".join(tiles)}</div>
@@ -543,6 +560,7 @@ def sources_page() -> str:
 <span class="muted">&nbsp; Summary for worldmodel: <a href="/summary">/summary</a></span></p>
 <div class="tiles">{tiles_html}</div>
 <h2>New articles by language</h2><table>{lang_table}</table>
+{_web_section()}
 <h2>Sources</h2><p class="muted">Normal a day = the median of the last 14 days. Quiet = under a quarter of normal in the last 24 hours.
 Refused = the site said no; it is left alone until you run check.bat for it.</p>
 <table><tr><th>Outlet and feed</th><th>Lang</th><th>Based</th><th>State</th><th>Last worked</th><th class="n">New, 24 h</th><th class="n">Normal a day</th></tr>{src_html}</table>
@@ -1592,7 +1610,7 @@ def story_page(sid: int, by: str = "region", fix: str = "") -> HTMLResponse:
 {_people_box(sid)}{_score_box(d)}{_sides_box(sid, by)}{_signs_box(sid)}{_events_box(_ro(events.for_story, sid) or {})}{_carriers_box(d)}
 <div id="hours"></div>
 <p class="muted">Languages: {facts(d["languages"])}<br>Owners: {facts(d["ownership"])}<br>Outlets based in: {facts(d["from"])}</p>
-{_attention_box(att)}<h2>Articles</h2><form method="post" action="/story/{sid}/fix" id="splitform" class="filters">
+{_attention_box(att)}{_searched_box(sid)}{_outside_box(_ro(websearch.for_story, sid))}<h2>Articles</h2><form method="post" action="/story/{sid}/fix" id="splitform" class="filters">
 <input type="hidden" name="act" value="split"><button>Split ticked articles out</button></form>{arts}"""
     script = ("const SH=DATA.score_history||[];if(SH.length>1)chart('scorehist',SH.map(r=>r[0]),[{name:'Score',values:SH.map(r=>r[1])}],"
               "{height:120,xfmt:d=>d.slice(5,10)+' '+d.slice(11,13)+'h'});"
@@ -1769,7 +1787,7 @@ def storyline_page(lid: int, days: int = 90, by: str = "region") -> str:
 <div id="arts"></div><div id="outs"></div>{_lanes_box(lid, by, days)}<div id="sides"></div><div id="est"></div><div id="own"></div><div id="wiki"></div><div id="tgv"></div>
 {_storyline_coming(lid, bool(l["watched"]), bool(l["pilot"]))}{forecast_block(lid)}
 {_days_block(lid)}
-{_timeline(_ro(events.storyline_timeline, lid, days) or [])}
+{_timeline(_ro(events.storyline_timeline, lid, days) or [])}{_outside_box(_ro(websearch.finds, "storyline", lid))}
 <h2>Stories</h2><table><tr><th>Story</th><th class="n">Outlets</th><th class="n">Articles</th><th>Started</th></tr>
 {rows or '<tr><td colspan=4 class="muted">No stories yet.</td></tr>'}</table>"""
     return ui.page(l["title"][:60], "/stories", body, data=d, script=STORYLINE_JS, sub="One storyline over time")
@@ -3071,7 +3089,7 @@ async def who_fix(eid: str, request: Request) -> RedirectResponse:
 # ------------------------------------------------------------------------------------------- worth a look (highlights)
 
 WORTH_COLOUR = {"signs": "#b7791f", "blind": "#b42318", "campaign": "#6b3fd1", "link": "#0b7a75", "under": "#1d2bd8",
-                "first": "#1a7f37", "newface": "#c2255c"}
+                "first": "#1a7f37", "newface": "#c2255c", "searched": "#0a6b8f"}
 
 
 def _worth_latest(con) -> dict:
@@ -3104,6 +3122,11 @@ def _worth_item(k: dict, it: dict, dated: bool = False) -> str:
     if kind == "newface":
         return (f'<a href="{href}">{e(it["name"])}</a>{" (" + e(it["who"]) + ")" if it.get("who") else ""}'
                 f'<div class="muted">new in the news, already {it["outlets"]} outlets</div>')
+    if kind == "searched":
+        size = f'{it["traffic"]:,}+ searches' if it["traffic"] else f'number {it["best_rank"]} on {it["list_name"]}'
+        about = it.get("about") or next((x["title"] for x in it["links"]), "")
+        return (f'<a href="{href}">{e(it["english"])}</a> in {e(it["place_name"])}: {e(size)}'
+                + (f'<div class="muted">{e(about)}</div>' if about else ""))
     return (f'<a href="{href}">{e(it["name"])}</a> was first on {it["first"]} stories that grew big'
             f'<div class="muted">{it["hours_ahead"]:g} h ahead of the 5th outlet (median)</div>')
 
@@ -3153,8 +3176,8 @@ def worth_page(days: int = 1) -> str:
         f'<a class="btn{" on" if d == days else ""}" href="/worth?days={d}">{lbl}</a>'
         for d, lbl in ((1, "Day"), (3, "3 days"), (7, "Week"), (30, "30 days"))) + "</div>"
     body = (f'{WORTH_STYLE}{picker}<p class="muted">The best finds of the analysis pages: early signs, blind spots in '
-            f'{html.escape(got.get("home") or "home")} media, likely campaigns, new links between names, under-covered countries '
-            f'and the quickest outlet. Each kind links to its own page. Switch kinds off in Settings (highlights_kinds).</p>'
+            f'{html.escape(got.get("home") or "home")} media, likely campaigns, new links between names, under-covered countries, '
+            f'the quickest outlet and big searches our outlets do not cover. Each kind links to its own page. Switch kinds off in Settings (highlights_kinds).</p>'
             + (_worth_grid(got, per=8) if got.get("kinds") else '<p class="muted">Nothing found yet in this time. The checks need a few days of news first.</p>'))
     return ui.page("Worth a look", "/worth", body, sub="What the analysis found")
 
@@ -3414,3 +3437,318 @@ def _figures_moved(sid: int) -> str:
     items = " &middot; ".join(f'{e(r["name"])} in {e(r["country"])} moved {r["change"]:+.1f} in {e(r["month"])} (now {r["value"]:.1f})'
                               for r in rows)
     return f'<p class="muted"><b>Figures that moved here</b> (worldmodel): {items}</p>'
+
+
+# ------------------------------------------------------------------------------------------- switches on the pages
+
+SWITCHES = {"trending_on", "trending_china_on", "trending_show_sport", "interests_on", "interests_from_worldmodel", "for_you_on_desk",
+            "brave_on", "ntfy_on"}
+
+
+def _back(request: Request, fallback: str) -> str:
+    """The page a button was pressed on, only when it is one of ours."""
+    p = urlsplit(request.headers.get("referer") or "")
+    return (p.path + (f"?{p.query}" if p.query else "")) if p.netloc == request.url.netloc and p.path.startswith("/") else fallback
+
+
+def _switch(key: str, label: str, note: str = "") -> str:
+    """One on/off setting as a button."""
+    on = bool(config.load_settings().get(key))
+    return (f'<form method="post" action="/switch" class="filters" style="margin:4px 0"><input type="hidden" name="key" value="{key}">'
+            f'<input type="hidden" name="on" value="{0 if on else 1}"><button class="btn{" on" if on else ""}" style="min-width:52px">{"On" if on else "Off"}</button>'
+            f'<span><b>{html.escape(label)}</b>{f" <span class=muted>{html.escape(note)}</span>" if note else ""}</span></form>')
+
+
+@app.post("/switch")
+async def switch(request: Request) -> RedirectResponse:
+    form = parse_qs((await request.body()).decode())
+    key, on = (form.get("key") or [""])[0], (form.get("on") or ["0"])[0] == "1"
+    if key in SWITCHES:
+        config.save_setting(key, on)
+        if key == "ntfy_on" and on:
+            push.switched_on()
+    return RedirectResponse(_back(request, "/"), status_code=303)
+
+
+# ------------------------------------------------------------------------------------------- trending searches
+
+COVER_TAG = {"story": ("in our stories", "#1a7f37"), "one": ("1 outlet only", "#b25e00"), "none": ("Searched, not covered", "#b42318"),
+             "waiting": ("not matched yet", "#8a8d99")}
+
+
+def _rank_line(r: dict) -> str:
+    """The place on the list over time, first place at the top."""
+    path = r["path"]
+    a, b = group.ts(r["first_at"]), max(group.ts(r["last_at"]), group.ts(r["first_at"]) + 1)
+    low = max(10, max(p for _, p in path))
+    w, h = 130, 26
+    x = lambda t: 2 + (w - 6) * (group.ts(t) - a) / (b - a)  # noqa: E731
+    y = lambda p: 3 + (h - 6) * (p - 1) / (low - 1)  # noqa: E731
+    d = f"M{x(path[0][0]):.1f} {y(path[0][1]):.1f}" + "".join(f"H{x(t):.1f}V{y(p):.1f}" for t, p in path[1:]) + f"H{x(r['last_at']) if len(path) > 1 or r['hours'] else w - 4:.1f}"
+    tip = f"in at {path[0][1]}, best {r['best_rank']}, " + (f"now {r['rank']}" if r["on_now"] else "off the list")
+    c = "#1d2bd8" if r["on_now"] else "#9aa0ad"
+    return (f'<svg width="{w}" height="{h}" role="img" aria-label="{html.escape(tip)}"><title>{html.escape(tip)}</title>'
+            f'<path d="{d}" fill="none" stroke="{c}" stroke-width="1.8"/></svg><div class="muted" style="white-space:nowrap">{html.escape(tip)}</div>')
+
+
+@app.get("/api/trending")
+def api_trending(place: str = "", list: str = "", hours: int = 24, sport: bool = False, cover: str = "", limit: int = Query(100, ge=1, le=500)) -> dict:
+    """What people search for: Google Trends by country, and China's hot lists. `cover`: story, one, none, waiting."""
+    place = place.upper()[:3]
+    hours = max(1, min(hours, 24 * 90))
+    rows = _ro(trending.latest, place, list if list in trending.CHINA or list == "google" else "", hours, sport,
+               cover if cover in COVER_TAG else "", limit) or []
+    return {"place": place, "list": list, "hours": hours, "rows": rows}
+
+
+@app.get("/trending", response_class=HTMLResponse)
+def trending_page(place: str = "", list: str = "", hours: int = 24, sport: int = -1, cover: str = "") -> str:
+    e = html.escape
+    s = config.load_settings()
+    show = bool(s.get("trending_show_sport")) if sport < 0 else bool(sport)
+    d = api_trending(place, list, hours, show, cover, 150)
+    place, hours = d["place"], d["hours"]
+    q = lambda **kw: "/trending?" + urlencode({k: v for k, v in {"place": place, "list": list, "hours": hours, "sport": int(show), "cover": cover, **kw}.items() if v != ""})  # noqa: E731
+    btn = lambda on, href, label: f'<a class="btn{" on" if on else ""}" href="{e(href)}">{e(label)}</a>'  # noqa: E731
+    places = "".join(btn(place == p, q(place=p, list=""), trending.NAMES[p]) for p in s.get("trending_countries") or [] if p in trending.PLACES)
+    if s.get("trending_china_on", True):
+        places += btn(place == "CHN" and not list, q(place="CHN", list=""), "China, all lists") + \
+            "".join(btn(list == k, q(place="CHN", list=k), n) for k, n in trending.CHINA.items())
+    finds = {}
+    if d["rows"]:
+        ids = [str(r["id"]) for r in d["rows"]]
+        for f in _q(f"SELECT target, site, title, url FROM web_finds WHERE kind='trend' AND target IN ({','.join('?' * len(ids))}) ORDER BY id DESC", ids):
+            finds.setdefault(int(f["target"]), []).append(f)
+
+    def row(r: dict) -> str:
+        term = e(r["term"]) if not r["url"] else f'<a href="{e(r["url"])}" target="_blank" rel="noopener noreferrer">{e(r["term"])}</a>'
+        en = r["english"] if r["english"] and r["english"] != r["term"] else ("" if r["english"] else "waiting for its English")
+        links = [f'<a href="{e(x["url"])}" target="_blank" rel="noopener noreferrer">{e(x["title"] or x["source"])}</a> <span class="muted">{e(x["source"])}</span>'
+                 for x in r["links"][:1]]
+        word, colour = COVER_TAG[r["cover"]]
+        if r["cover"] in ("story", "one"):
+            word = f'Story, {r["outlets"]} outlets' if r["cover"] == "story" else word
+            how = "Google's news link is one of our articles" if r["how"] == "link" else f"matched by meaning, closeness {r['sim']:.2f}"
+            story = (f'<a href="/story/{r["story_id"]}">{e(r["story"] or "")}</a> <span class="tag" style="color:{colour};border-color:{colour}" title="{e(how)}">{e(word)}</span>')
+        else:
+            story = f'<span class="tag" style="color:{colour};border-color:{colour}">{e(word)}</span>'
+        found = "".join(f'<div class="muted">Found outside our outlets: <a href="{e(f["url"])}" target="_blank" rel="noopener noreferrer">{e(f["title"])}</a> ({e(f["site"])})</div>'
+                        for f in finds.get(r["id"], [])[:2])
+        where = "" if place and (list or place != "CHN") else f'<td>{e(r["place_name"])}{f"<div class=muted>{e(r["list_name"])}</div>" if r["list"] != "google" else ""}</td>'
+        return (f'<tr>{where}<td><b>{term}</b>{f"<div class=en>{e(en)}</div>" if en else ""}{"".join(f"<div>{x}</div>" for x in links)}</td>'
+                f'<td class="n">{f"{r["traffic"]:,}+" if r["traffic"] else ""}</td><td>{_rank_line(r)}</td><td class="n">{r["hours"]:g}</td><td>{story}{found}</td></tr>')
+    rows = "".join(row(r) for r in d["rows"])
+    state = _ro(trending.state) or []
+    ok = [r["ok_at"] for r in state if r["ok_at"]]
+    trouble = [r for r in state if r["error"]]
+    head = "" if place and (list or place != "CHN") else "<th>Where</th>"
+    empty = ("Trending searches are switched off." if not s.get("trending_on", True) else
+             "Nothing here in this time." if ok else "Nothing read yet: the worker reads the lists within half an hour of starting.")
+    body = f"""<style>.pick{{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}}.pick .btn{{padding:4px 9px;font-weight:500}}</style><div class="pick">{btn(not place, q(place="", list=""), "All countries")}{places}</div>
+<div class="pick">{"".join(btn(hours == h, q(hours=h), n) for h, n in ((24, "Last 24 hours"), (72, "3 days"), (168, "Week")))}
+<span style="width:12px"></span>{"".join(btn(cover == c, q(cover=c), n) for c, n in (("", "All"), ("story", "In our stories"), ("one", "1 outlet only"), ("none", "Not covered")))}
+<span style="width:12px"></span>{btn(show, q(sport=0 if show else 1), "Sport and show business shown" if show else "Show sport and show business")}</div>
+<p class="muted">What people search for, never part of a story's score. Google gives a round number of searches; the place on its list is worked out from that.
+China's lists give the place only. Latest reading: {e(_ago(max(ok))) if ok else "none yet"}.</p>
+<table><tr>{head}<th style="width:34%">Search</th><th class="n">Searches</th><th style="width:170px">Place over time</th><th class="n">Hours</th><th style="width:32%">In our stories</th></tr>
+{rows or f'<tr><td colspan="6" class="muted">{empty}</td></tr>'}</table>
+{f'<h2>Lists that could not be read</h2><table><tr><th>Place</th><th>List</th><th>What happened</th><th>Last worked</th></tr>' + "".join(
+    f'<tr><td>{e(r["place_name"])}</td><td>{e(r["list_name"])}</td><td>{e(r["error"])}{" (left alone for a day)" if r["refused_at"] else ""}</td><td>{e(_ago(r["ok_at"]))}</td></tr>' for r in trouble) + "</table>" if trouble else ""}
+<h2>Settings</h2>{_switch("trending_on", "Read trending searches", "Off: nothing is fetched and the Desk panel and Searched, not covered stop filling")}
+{_switch("trending_china_on", "China's hot lists", "Read through newsnow, a free service; it is left alone for a day if it says no")}
+{_switch("trending_show_sport", "Show sport and show business from the start")}
+<p class="muted">Countries, how often and your own newsnow copy: trending_countries, trending_every_minutes and trending_china_url in var\\settings.json.</p>"""
+    return ui.page("Trending searches", "/trending", body, sub="What people search for, beside what the outlets cover")
+
+
+def _searches_panel() -> str:
+    if not config.load_settings().get("trending_on", True):
+        return ""
+    rows = _ro_cached(300, trending.latest, "", "", 24, False, "story", 60) or []
+    out, seen = [], set()
+    for r in rows:
+        if r["story_id"] in seen or not r["english"]:
+            continue
+        seen.add(r["story_id"])
+        out.append((f'{r["english"]} ({r["place_name"]})', f'/story/{r["story_id"]}', f'{r["traffic"]:,}+' if r["traffic"] else f'no. {r["best_rank"]}',
+                    "#121318", f'Story: {r["story"]}'))
+    if not out:
+        return ""
+    e = html.escape
+    items = "".join(f'<div class="row"><a href="{e(h)}" title="{e(tip)}">{e(t)}</a><b style="color:{c}">{e(v)}</b></div>' for t, h, v, c, tip in out[:9])
+    return ('<section class="card panel" style="grid-column:1/-1"><div class="head"><h3>People are searching for</h3><a href="/trending">Trending</a></div>'
+            '<p class="muted">top searches of the last 24 hours that match a story (extra data)</p>'
+            f'<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:0 28px">{items}</div></section>')
+
+
+def _searched_box(sid: int) -> str:
+    """On a story page: where people search for it."""
+    e = html.escape
+    rows = _ro(trending.for_story, sid) or []
+    if not rows:
+        return ""
+    items = " &middot; ".join(f'<a href="/trending?place={e(r["place"])}">{e(r["english"] or r["term"])}</a> in {e(r["place_name"])} '
+                              f'<span class="muted">({f"{r["traffic"]:,}+ searches" if r["traffic"] else f"no. {r["best_rank"]} on {e(r["list_name"])}"})</span>' for r in rows[:10])
+    return f'<h2>People search for it</h2><p>{items}</p>'
+
+
+# ------------------------------------------------------------------------------------------- web searches
+
+def _outside_box(rows: list[dict] | None) -> str:
+    e = html.escape
+    if not rows:
+        return ""
+    return ('<h2>Found outside our outlets</h2><p class="muted">From the daily web searches: sites we do not collect. Not counted in the numbers above.</p>' + "".join(
+        f'<div class="result"><div class="h"><a href="{e(r["url"])}" target="_blank" rel="noopener noreferrer">{e(r["title"])}</a></div>'
+        f'<div class="muted">{e(r["site"])} &middot; {e(_ago(r["published_at"] or r["found_at"]))}</div></div>' for r in rows))
+
+
+def _web_section() -> str:
+    """On Sources: the search meter and the outlets that keep turning up."""
+    e = html.escape
+    u = _ro(websearch.usage, config.load_settings())
+    if u is None:
+        return ""
+    why = ("BRAVE_API_KEY is empty in .env, so nothing is searched" if u["on"] and not u["key"] else
+           f'Brave answered HTTP {u["stopped"]}, so searching stopped for today' if u["stopped"] else "")
+    add = "".join(f'<tr><td><b>{e(r["site"])}</b></td><td class="n">{r["n"]}</td><td class="n">{r["subjects"]}</td>'
+                  f'<td><a href="{e(r["url"])}" target="_blank" rel="noopener noreferrer">{e(r["example"])}</a></td></tr>' for r in _ro(websearch.to_add) or [])
+    last = "".join(f'<tr><td>{e(_ago(r["at"]))}</td><td>{e(r["query"])}</td><td class="n">{r["results"] or 0}</td><td class="n">{r["new"] or 0}</td>'
+                   f'<td class="muted">{"" if r["status"] == 200 else e("HTTP " + str(r["status"]) if r["status"] else "no answer")}</td></tr>'
+                   for r in _q("SELECT at, query, results, new, status FROM web_searches ORDER BY id DESC LIMIT 15"))
+    return (f'<h2 id="web">Web searches (Brave)</h2>{_switch("brave_on", "Search the web for what our outlets miss", "Watched and pilot storylines, big searches nobody covers, and big stories only one part of the world carries")}'
+            f'<p>Today <b>{u["today"]}</b> of {u["per_day"]} &middot; this month <b>{u["month"]}</b> of {u["per_month"]}'
+            f'{f" &middot; <span class=s-refused>{e(why)}</span>" if why else ""} <span class="muted">Hard stops: brave_per_day and brave_per_month. The same key also serves worldmodel, '
+            f'whose searches are not counted here.</span></p>'
+            + (f'<h3>Outlets you might add</h3><p class="muted">Sites outside our list that turned up {websearch.ADD_LEAST} or more times in 30 days, on two or more subjects.</p>'
+               f'<table><tr><th>Site</th><th class="n">Links</th><th class="n">Subjects</th><th>Latest</th></tr>{add}</table>' if add else "")
+            + (f'<details><summary>Latest searches</summary><table><tr><th>When</th><th>Searched</th><th class="n">Results</th><th class="n">New, outside our outlets</th><th></th></tr>{last}</table></details>' if last else ""))
+
+
+# ------------------------------------------------------------------------------------------- your interests
+
+@app.get("/api/interests")
+def api_interests() -> dict:
+    return _ro(interests.profile) or {"interests": [], "hidden": [], "opened": [], "pages": 0, "worldmodel": None}
+
+
+@app.get("/api/for-you")
+def api_for_you(limit: int = Query(8, ge=1, le=50)) -> list[dict]:
+    """Stories of the last day that match your likely interests, each with why."""
+    return _ro(interests.for_you, None, None, limit) or []
+
+
+def _for_you_box(top: list[int]) -> str:
+    s = config.load_settings()
+    if not (s.get("interests_on", True) and s.get("for_you_on_desk", True)):
+        return ""
+    e = html.escape
+    rows = _ro_cached(300, _for_you, tuple(top)) or []
+    if not rows:
+        return ""
+    items = "".join(f'<div class="fy"><a href="/story/{r["id"]}"><b>{e(r["title"] or "")}</b></a><div class="muted">{r["outlets"]} outlets &middot; '
+                    f'{e("; ".join(r["because"]))}</div></div>' for r in rows)
+    return ('<style>.fygrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 24px}@media(max-width:900px){.fygrid{grid-template-columns:1fr}}'
+            '.fy{border-left:3px solid #1d2bd8;padding:2px 10px}.fy .muted{font-size:12.5px}</style>'
+            '<div class="deskhead"><h2>For you</h2><span class="muted">last 24 hours, from what you tend to open; not part of any score</span>'
+            f'<a href="/interests">Your interests</a></div><section class="card"><div class="fygrid">{items}</div></section>')
+
+
+def _for_you(con, top: tuple) -> list[dict]:
+    return interests.for_you(con, skip=top)
+
+
+@app.get("/interests", response_class=HTMLResponse)
+def interests_page() -> str:
+    e = html.escape
+    s = config.load_settings()
+    d = api_interests()
+    most = max([r["points"] for r in d["interests"]] or [1])
+
+    def btn(key: str, act: str, label: str, on: bool = False) -> str:
+        return (f'<form method="post" action="/interests" style="display:inline"><input type="hidden" name="key" value="{e(key)}">'
+                f'<input type="hidden" name="act" value="{act}"><button class="btn{" on" if on else ""}">{label}</button></form> ')
+    rows = "".join(
+        f'<tr><td><a href="{e(r["link"])}"><b>{e(r["name"])}</b></a></td><td class="muted">{e(interests.KINDS[r["kind"]])}</td>'
+        f'<td style="width:180px"><div style="height:9px;border-radius:3px;background:#1d2bd8;margin-top:6px;width:{max(3, 100 * r["points"] / most):.0f}%"></div></td>'
+        f'<td>{e(r["why"])}</td><td style="white-space:nowrap">'
+        f'{btn(r["key"], "clear" if r["act"] == "keep" else "keep", "Kept" if r["act"] == "keep" else "Keep", r["act"] == "keep")}'
+        f'{btn(r["key"], "clear" if r["act"] == "more" else "more", "More", r["act"] == "more")}{btn(r["key"], "not", "Not an interest")}</td></tr>' for r in d["interests"])
+    hidden = "".join(f'<tr><td>{e(r["name"])}</td><td class="muted">{e(interests.KINDS[r["kind"]])}</td><td class="muted">until {e(r["until"])}</td>'
+                     f'<td>{btn(r["key"], "clear", "Show again")}</td></tr>' for r in d["hidden"])
+    wm = {None: "", True: "worldmodel's page history was found.", False: "worldmodel's page history was not found (set worldmodel_user_folder in var\\settings.json to its var\\user folder)."}[d["worldmodel"]]
+    body = f"""<p class="muted" style="max-width:900px">Worked out from the pages you open here ({d["pages"]:,} noted in the last six months), the storylines you watch, your saved searches,
+the countries you open in worldmodel and the names other apps ask Newsdesk to watch. An opening counts half after {interests.HALF_LIFE:.0f} days. It fills the For you list on the Desk and
+changes nothing else: no score, no Top stories. It all stays on this PC. {e(wm)}</p>
+<table><tr><th>Likely interest</th><th>Kind</th><th>Weight</th><th>Why</th><th></th></tr>
+{rows or '<tr><td colspan="5" class="muted">Nothing yet: open a few stories and it starts to fill.</td></tr>'}</table>
+<p class="muted">Keep: it never fades. More: counts double. Not an interest: hidden for {interests.HIDE_DAYS} days.</p>
+{f'<h2>Hidden</h2><table>{hidden}</table>' if hidden else ""}
+<h2>Settings</h2>{_switch("interests_on", "Learn likely interests", "Off: openings are no longer noted and For you goes away")}
+{_switch("interests_from_worldmodel", "Learn from worldmodel too", "Reads the countries in its page history")}
+{_switch("for_you_on_desk", "Show For you on the Desk")}
+<form method="post" action="/interests" class="filters"><input type="hidden" name="act" value="forget">
+<button style="border-color:#b42318;color:#b42318" onclick="return confirm('Forget every page opened and every choice made here?')">Forget all</button>
+<span class="muted">Deletes the list of pages opened and your choices; worldmodel's history counts only from then on.</span></form>"""
+    return ui.page("Your interests", "/interests", body, sub="What Newsdesk thinks you follow, and why")
+
+
+@app.post("/interests")
+async def interests_choose(request: Request) -> RedirectResponse:
+    form = parse_qs((await request.body()).decode())
+    act = (form.get("act") or [""])[0]
+    if act == "forget":
+        interests.forget()
+    else:
+        interests.choose((form.get("key") or [""])[0], act)
+    desk.forget()
+    return RedirectResponse("/interests", status_code=303)
+
+
+# ------------------------------------------------------------------------------------------- phone alerts (ntfy, a trial)
+
+@app.get("/phone", response_class=HTMLResponse)
+def phone_page(said: str = "") -> str:
+    e = html.escape
+    s = config.load_settings()
+    on, name = bool(s.get("ntfy_on")), push.topic()
+    server = (s.get("ntfy_server") or config.DEFAULTS["ntfy_server"]).rstrip("/")
+    would = _ro(push.preview, s) or []
+    sent = _ro(push.sent_lately) or []
+    row = lambda r, last="": (f'<tr><td style="white-space:nowrap">{e(datetime.fromisoformat(r["at"]).astimezone().strftime("%a %d %b %H:%M"))}</td>'  # noqa: E731
+                              f'<td>{f"<a href=/story/{r["story_id"]}>{e(r["title"])}</a>" if r["story_id"] else e(r["title"])}<div class="muted">{e(r["why"])}</div></td>{last}</tr>')
+    would_rows = "".join(row(r) for r in would)
+    sent_rows = "".join(row(r, f'<td>{"sent" if r["ok"] else "<span class=s-refused>" + e(r["error"] or "not sent") + "</span>"}</td>') for r in sent)
+    note = {"ok": '<p class="note"><b>Test message sent.</b> It should be on the phone within a few seconds.</p>'}.get(
+        said, f'<p class="note"><b>The test message was not sent:</b> {e(said)}.</p>' if said else "")
+    levels = "".join(f'<option value="{k}"{" selected" if k == s.get("ntfy_level") else ""}>{e(push.LEVEL_WORDS[k])} ({n}+ outlets within a day)</option>' for k, n in push.LEVELS.items())
+    body = f"""<p style="max-width:860px">A trial: a message on your phone for the very biggest news only. A story counts when that many different outlets carry it within a day
+of its start and it is about one of the topics (no sport or show business). A storyline you press Watch on also counts on a day it jumps far above its usual.
+At most {int(s["ntfy_per_day"])} a day, none between {int(s["ntfy_quiet_from"])}:00 and {int(s["ntfy_quiet_to"])}:00; the night's news comes in the morning.</p>{note}
+<h2>1. Set up the phone</h2><p>Install the free <b>ntfy</b> app (<a href="https://ntfy.sh" target="_blank" rel="noopener noreferrer">ntfy.sh</a>, on Google Play, F-Droid and the App Store); no account is needed.
+In the app press +, and subscribe to this topic{"" if server == "https://ntfy.sh" else f" on the server <b>{e(server)}</b>"}:</p>
+<p><code style="font-size:18px;background:#f4f5f9;padding:8px 12px;border-radius:6px;user-select:all">{e(name)}</code></p>
+<p class="muted" style="max-width:860px">Anyone who knows this name can read the messages, so it is long and random; keep it to yourself. Messages pass through {e(server)} and hold only the headline, how many outlets
+carry it and a link to one outlet's article, nothing about you.</p>
+<form method="post" action="/phone" class="filters"><button name="act" value="test">Send a test message</button>
+<button name="act" value="new" onclick="return confirm('Make a new topic name? The phone must then subscribe to the new one.')">New topic name</button></form>
+<h2>2. Switch it on</h2>{_switch("ntfy_on", "Send phone messages", "On from now: what is big already is not sent")}
+<form method="post" action="/phone" class="filters"><select name="level">{levels}</select><button name="act" value="level">Save</button></form>
+<h2>What the last 7 days would have sent</h2><p class="muted">With these settings, whether or not it was on: {len(would)} message{"" if len(would) == 1 else "s"}.</p>
+<table>{would_rows or '<tr><td class="muted">Nothing was big enough.</td></tr>'}</table>
+{f'<h2>Sent</h2><table>{sent_rows}</table>' if sent_rows else ""}
+<p class="muted">More settings in var\\settings.json: ntfy_per_day, ntfy_quiet_from, ntfy_quiet_to, and ntfy_server for a server of your own.</p>"""
+    return ui.page("Phone alerts", "/phone", body, sub="A trial with ntfy: only the biggest news")
+
+
+@app.post("/phone")
+async def phone_act(request: Request) -> RedirectResponse:
+    form = parse_qs((await request.body()).decode())
+    act, said = (form.get("act") or [""])[0], ""
+    if act == "new":
+        push.topic(new=True)
+    elif act == "level" and (form.get("level") or [""])[0] in push.LEVELS:
+        config.save_setting("ntfy_level", form["level"][0])
+    elif act == "test":
+        said = await asyncio.to_thread(push.send, config.load_settings(), "Newsdesk test", "Phone alerts work. Only the biggest news will come this way.") or "ok"
+    return RedirectResponse("/phone" + (f"?{urlencode({'said': said})}" if said else ""), status_code=303)

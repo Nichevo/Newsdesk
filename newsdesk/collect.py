@@ -54,6 +54,20 @@ def url_key(url: str) -> str:
     return urlunsplit(("", host, path, q, ""))[2:]
 
 
+_SECOND = {"co", "com", "org", "net", "gov", "govt", "gob", "gouv", "go", "ac", "edu", "or", "ne", "nom", "mil", "info", "in"}
+
+
+def site(url: str) -> str:
+    """The site a link belongs to: news.bbc.co.uk -> bbc.co.uk, edition.cnn.com -> cnn.com."""
+    try:
+        host = (urlsplit(url if "//" in url else "//" + url).hostname or "").lower().strip(".")
+    except ValueError:
+        return ""
+    parts = host.split(".")
+    keep = 3 if len(parts) > 2 and len(parts[-1]) == 2 and parts[-2] in _SECOND else 2
+    return ".".join(parts[-keep:])
+
+
 def plain(text: str | None, limit: int = 2000) -> str:
     """HTML to plain text, spaces tidied."""
     if not text:
