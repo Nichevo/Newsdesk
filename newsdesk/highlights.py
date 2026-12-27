@@ -10,6 +10,7 @@ collect(), which only reads what the worker and the analysis pages already work 
 * under: countries with the least news for their share of harm (conflict deaths, displacement)
 * first: the outlet that was first on the most stories that grew big
 * newface: a person or organisation first seen in the window, already in stories with NEWFACE_OUTLETS+ outlets
+* searched: a big search (Google Trends, China's hot lists) that no story from two or more of our outlets is about
 
 Each kind gives its top items only; a kind with nothing worth showing is left out.
 """
@@ -21,9 +22,9 @@ from datetime import datetime, timedelta, timezone
 from urllib.parse import quote
 
 KINDS = {"signs": "Early signs", "blind": "Blind spot", "campaign": "Likely campaign", "link": "New link",
-         "under": "Under-covered", "first": "First to report", "newface": "New face"}
+         "under": "Under-covered", "first": "First to report", "newface": "New face", "searched": "Searched, not covered"}
 PAGES = {"signs": "/signs", "blind": "/signs?tab=blind", "campaign": "/spread", "link": "/spread",
-         "under": "/figures", "first": "/spread", "newface": "/people?new=1"}
+         "under": "/figures", "first": "/spread", "newface": "/people?new=1", "searched": "/trending?cover=none"}
 LEAD_LEAST = 2          # days of warning before an early sign counts
 LINK_TIMES = 3          # a link this many times its usual week
 UNDER_RATIO = 0.5       # under-covered: news share at most half of the harm share
@@ -109,6 +110,12 @@ def _newface(con, a: str, b: str, top: int) -> tuple[list[dict], int]:
     return out[:top], len(out)
 
 
+def _searched(con, a: str, b: str, top: int) -> tuple[list[dict], int]:
+    from newsdesk import trending
+    rows = trending.uncovered(con, a, b, top=50)
+    return rows[:top], len(rows)
+
+
 def collect(con, start: datetime, end: datetime, s: dict | None = None, top: int = 2, fig: dict | None = None) -> dict:
     """The finds between start and end. Returns {"from", "to", "kinds": [{kind, name, page, count, items}], "counts"}."""
     from newsdesk import config, translate
@@ -133,6 +140,8 @@ def collect(con, start: datetime, end: datetime, s: dict | None = None, top: int
                 items, n = _under(con, top, fig)
             elif k == "newface":
                 items, n = _newface(con, a, b, top)
+            elif k == "searched":
+                items, n = _searched(con, a, b, top)
             else:
                 items, n = _first(con, end, 1)
         except Exception:     # a part whose tables are missing or empty in an older database
@@ -172,6 +181,9 @@ def line(k: dict, it: dict) -> str:
         return f'{it["name"]} has {it["harm"]:.0f}% of the world\'s conflict deaths and displaced people, but {it["news"]:.1f}% of the news'
     if kind == "newface":
         return f'{it["name"]}{" (" + it["who"] + ")" if it.get("who") else ""} is new in the news, named by {_n(it["outlets"], "outlet")}'
+    if kind == "searched":
+        size = f'{it["traffic"]:,}+ searches' if it["traffic"] else f'number {it["best_rank"]} on {it["list_name"]}'
+        return f'{it["english"]} is a top search in {it["place_name"]} ({size}), but no story two or more outlets carry is about it'
     return f'{it["name"]} was first on {_n(it["first"], "big story", "big stories")} this week, usually {_n(max(1, it["hours_ahead"]), "hour")} ahead'
 
 
@@ -190,6 +202,8 @@ def link_of(k: dict, it: dict, base: str = "") -> str:
         return f'{base}/figures'
     if kind == "newface":
         return f'{base}/who/{quote(it["entity_id"])}'
+    if kind == "searched":
+        return f'{base}/trending?place={it["place"]}'
     return f'{base}/outlet/{it["outlet"]}'
 
 
@@ -202,6 +216,8 @@ def for_summary(con, base: str, s: dict | None = None) -> dict:
             c = []
             if k["kind"] == "under":
                 c = [it["country"]]
+            elif k["kind"] == "searched":
+                c = [it["place"]]
             elif k["kind"] == "newface":
                 r = con.execute("SELECT countries FROM profiles WHERE entity_id=?", (it["entity_id"],)).fetchone()
                 c = [x for x in ((r[0] if r else "") or "").split(",") if x]

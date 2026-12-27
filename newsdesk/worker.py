@@ -21,7 +21,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Callable
 
-from newsdesk import attention, backup, collect, company, entities, events, config, figures, forecast, db, fastpath, fulltext, gdelt, learn, gpu, group, measure, score, slant, pipeline, report, signs, snapshots, sources, summary, themes, translate, tidyups, trim, upcoming, wikipedia
+from newsdesk import attention, backup, collect, company, entities, events, config, figures, forecast, db, fastpath, fulltext, gdelt, learn, gpu, group, measure, score, slant, pipeline, report, signs, snapshots, sources, push, summary, themes, translate, tidyups, trending, trim, upcoming, websearch, wikipedia
 
 log = logging.getLogger("newsdesk.worker")
 
@@ -50,6 +50,8 @@ STEPS: list[Step] = [
     Step("themes", lambda con, s: themes.run(con, s), lambda s: 15),
     Step("entities", lambda con, s: entities.run(con, s), lambda s: 15),
     Step("attention", lambda con, s: attention.run(con, s), lambda s: 30),
+    Step("trending", lambda con, s: trending.run(con, s), lambda s: 30),   # each list only every trending_every_minutes
+    Step("trending_words", lambda con, s: trending.words(con, s), lambda s: 15, heavy=True),
     Step("slant", lambda con, s: slant.run(con, s), lambda s: 10, heavy=True),
     Step("events", lambda con, s: events.run(con, s), lambda s: 10, heavy=True),
     Step("company", lambda con, s: company.run_model(con, s), lambda s: 10, heavy=True),
@@ -60,6 +62,8 @@ STEPS: list[Step] = [
     Step("signs", lambda con, s: signs.run(con, s), lambda s: 180),
     Step("requests", lambda con, s: tidyups.apply_requests(con, s), lambda s: 2),
     Step("alerts", lambda con, s: upcoming.run_alerts(con, s), lambda s: 30),
+    Step("phone", lambda con, s: push.run(con, s), lambda s: 10),
+    Step("websearch", lambda con, s: websearch.run(con, s), lambda s: 180),
     Step("full_translate", lambda con, s: tidyups.translate_full(con, s), lambda s: 30, heavy=True),
     Step("wikidata", lambda con, s: tidyups.wikidata(con, s), lambda s: 1440),
     Step("learn", lambda con, s: learn.run(con, s), lambda s: 60),
@@ -190,7 +194,7 @@ def fresh(con, s: dict) -> list[dict]:
     return out
 
 
-MODEL_STEPS = {"translate", "slant", "events", "embed", "report_ai", "company"}
+MODEL_STEPS = {"translate", "slant", "events", "embed", "report_ai", "company", "trending_words"}
 
 
 def note_pass(held: bool, paused_gpu: bool, at: datetime | None = None) -> None:

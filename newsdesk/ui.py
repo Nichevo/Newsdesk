@@ -15,14 +15,14 @@ GROUPS = [
     ("News", [("/stories", "Stories"), ("/storylines", "Storylines"), ("/events", "Events and claims"),
               ("/coming", "Coming up"), ("/updates", "War updates (Telegram)"), ("/articles", "Latest articles")]),
     ("Topics", []),
-    ("Analysis", [("", "Overview"), ("/week", "Week"), ("/worth", "Worth a look"),
+    ("Analysis", [("", "Overview"), ("/week", "Week"), ("/worth", "Worth a look"), ("/interests", "Your interests"),
                   ("", "Who says what"), ("/leaning", "Leaning"), ("/mood", "Good or bad news"), ("/spread", "How news moves"),
                   ("/compare", "Compare terms"),
                   ("", "What's coming and what we missed"), ("/forecasts", "Forecasts"),
                   ("/signs", "Early signs and blind spots"), ("/figures", "Against the figures"), ("/attention", "Attention")]),
-    ("Explore", [("/search", "Search"), ("/map", "Map"), ("/history", "History (GDELT)"), ("/entities", "Companies and markets"),
+    ("Explore", [("/search", "Search"), ("/trending", "Trending searches"), ("/map", "Map"), ("/history", "History (GDELT)"), ("/entities", "Companies and markets"),
                  ("/people", "People, organisations and places")]),
-    ("System", [("/sources", "Sources and worker"), ("/pipeline", "Pipeline"), ("/translations", "Translation check"), ("/stats", "Stats")]),
+    ("System", [("/sources", "Sources and worker"), ("/pipeline", "Pipeline"), ("/phone", "Phone alerts"), ("/translations", "Translation check"), ("/stats", "Stats")]),
 ]
 PAGES = [("/", "Desk")] + [p for _, items in GROUPS for p in items if p[0]]   # every page in the menu, flat
 

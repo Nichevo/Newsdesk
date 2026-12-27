@@ -102,8 +102,28 @@ DEFAULTS: dict = {
     "learn_kinds": ["person", "org", "place", "thing"],   # place: towns, regions, sites; thing: laws, treaties, operations, storms, weapons
     "learn_lookup_days": 7,
     "highlights_on": True,           # "Worth a look": the best finds of the analysis pages on the Desk, in the weekly report and in summary.json
-    "highlights_kinds": ["signs", "blind", "campaign", "link", "under", "first", "newface"],   # which kinds to show
+    "highlights_kinds": ["signs", "blind", "campaign", "link", "under", "first", "newface", "searched"],   # which kinds to show
     "highlights_home": "NZL",        # whose media the blind spots are about (ISO3)
+    "trending_on": True,             # what people search for in each country (Google Trends) and China's hot lists; never in the score
+    "trending_countries": ["NZL", "AUS", "USA", "GBR", "CAN", "IRL", "IND", "JPN", "KOR", "DEU", "FRA", "ITA", "ESP", "BRA", "MEX",
+                           "ARG", "ZAF", "NGA", "KEN", "EGY", "TUR", "SAU", "IDN", "PHL", "UKR"],   # ISO3; the ones offered are in trending.PLACES
+    "trending_china_on": True,       # Weibo, Baidu, Zhihu, Douyin, Toutiao and The Paper, through newsnow (a free service run on goodwill)
+    "trending_china_url": "https://newsnow.busiyi.world/api/s",   # or your own newsnow copy
+    "trending_every_minutes": 120,   # how often each list is read (30 at the least)
+    "trending_match": None,          # how close a search's headline must be to a story to link them (0-1; None = the tested value for the embedding model)
+    "interests_on": True,            # work out likely interests from the pages you open here (kept on this PC, state/opened.jsonl); never in the score
+    "interests_from_worldmodel": True,   # also learn from the countries you open in worldmodel (its history file)
+    "worldmodel_user_folder": "",    # worldmodel's user folder; empty = var\\user of a worldmodel folder beside Newsdesk's
+    "for_you_on_desk": True,         # the For you panel on the Desk
+    "brave_on": False,               # web searches with Brave (BRAVE_API_KEY) for watched storylines and gaps in our coverage
+    "brave_per_day": 15,             # most searches a day; the free credit (about 1,000 a month) is shared with worldmodel
+    "brave_per_month": 450,
+    "ntfy_on": False,                # phone messages through ntfy for very big stories only (turn on and test on the Phone alerts page)
+    "ntfy_server": "https://ntfy.sh",
+    "ntfy_level": "biggest",         # biggest, big: how big a story must be (see push.LEVELS)
+    "ntfy_per_day": 3,               # most messages a day
+    "ntfy_quiet_from": 22,           # no messages between these hours, PC time; a story still big in the morning is sent then
+    "ntfy_quiet_to": 7,
     "signs_on": True,                # find stories that broke (10+ outlets in 24 h) and look back 30 days for earlier signs (no model)
     "company_news_on": True,         # tag company stories for MarketMonitor (main subject or passing, type, good/bad); off = no company_news, and companies count by the old naming rule
     "company_model_on": True,        # the local model judges type and good/bad (idle / quiet hours); off = keywords only

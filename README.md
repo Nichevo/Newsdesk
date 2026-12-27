@@ -67,6 +67,37 @@ readers of each pilot storyline's Wikipedia pages, the NYT and Guardian most-rea
 (free keys in `.env`), and Hacker News and Bluesky shares of links in stories 5+ outlets
 covered (Bluesky needs `BSKY_HANDLE` and an app password in `.env`). See the Attention page.
 
+## What people search for
+
+Every two hours the worker reads Google Trends' "trending now" for 25 countries, and China's hot lists (Weibo, Baidu, Zhihu,
+Douyin, Toutiao, The Paper) through [newsnow](https://github.com/ourongxing/newsnow), a free service; set `trending_china_url`
+to use a copy of your own. A site that says no is left alone for a day. Each item keeps its place on the list over time and is
+matched to our stories by Google's news links, else by meaning. The local model sorts the items when the PC is idle: sport and show
+business stay hidden unless asked for. Big searches with no story from two outlets show as "Searched, not covered" in Worth a
+look. Pages: Explore > Trending searches, a Desk panel, and a line on story pages. Never part of the score.
+
+## Your interests
+
+Nothing to type in: likely interests are worked out from the pages opened in Newsdesk (`var\state\opened.jsonl`: time, kind and
+number only), watched storylines, saved searches, the countries opened in worldmodel (its `var\user\history.jsonl`, read
+only) and the names files of other apps. An opening counts half after 30 days, and what is in most news counts for little. They fill the For
+you list on the Desk, each story with its reason; no score or other list changes. Analysis > Your interests shows them with Keep,
+More, Not an interest and Forget all. It all stays on the PC.
+
+## Web searches for what our outlets miss (off by default)
+
+With `BRAVE_API_KEY` in `.env` and the switch on System > Sources turned on, up to 15 searches a day (450 a month) go to Brave: watched and
+pilot storylines with news that day, big searches nobody covers, and big stories only one part of the world carries. Links from sites
+outside our list show as "Found outside our outlets"; sites that keep turning up are listed as outlets to add. Only the
+headline or the search is sent. A refusal ends the searching for the day.
+
+## Phone alerts (a trial, off by default)
+
+System > Phone alerts sends the very biggest news to a phone through [ntfy](https://ntfy.sh): a story carried by 50 or more
+outlets within a day of its start, about one of the topics, or a watched storyline that jumps far above its usual day. At most 3
+a day, none from 22:00 to 7:00. The page has the steps, a test message and what the last 7 days would have sent. The topic's
+name is random and works like a password (`var\state\ntfy.json`).
+
 ## Weekly copy on a NAS
 
 Set `NAS_BACKUP_FOLDER` in `.env` (or `nas_backup_folder` in `var\settings.json`) to a network folder such as
@@ -116,6 +147,10 @@ vectors wait; everything else carries on. See [docs/gpu-pause.md](docs/gpu-pause
 | `newsdesk/slant.py` | Left-right and establishment per article and outlet, hand fixes |
 | `newsdesk/slantcheck.py` | Fixed article set each slant prompt is compared on (optional hand scores) |
 | `newsdesk/attention.py` | Telegram views, Wikipedia readers, most-read lists, HN and Bluesky shares |
+| `newsdesk/trending.py` | Google Trends and China's hot lists, matched to stories |
+| `newsdesk/interests.py` | Likely interests and the For you list |
+| `newsdesk/websearch.py` | A few Brave searches a day for what our outlets miss |
+| `newsdesk/push.py` | Phone messages through ntfy |
 | `newsdesk/gpu.py` | GPU pause file and state file for other programs |
 | `newsdesk/api.py` | Local API and the Desk page |
 
