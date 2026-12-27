@@ -26,6 +26,14 @@ GROUPS = [
 ]
 PAGES = [("/", "Desk")] + [p for _, items in GROUPS for p in items if p[0]]   # every page in the menu, flat
 
+# The tab icon: a folded newspaper, white on the header blue. Browsers show a plain globe without one.
+ICON_SVG = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">'
+            '<rect width="64" height="64" rx="14" fill="#1d2bd8"/>'
+            '<path d="M14 16h30v30a4 4 0 0 0 4 4H18a4 4 0 0 1-4-4z" fill="#fff"/>'
+            '<path d="M44 26h6v20a4 4 0 0 1-8 0V26z" fill="#fff" opacity=".75"/>'
+            '<rect x="19" y="21" width="20" height="6" rx="1.5" fill="#1d2bd8"/>'
+            '<path d="M19 32h20M19 37h20M19 42h13" stroke="#1d2bd8" stroke-width="3" stroke-linecap="round"/></svg>')
+
 STYLE = """
 *{box-sizing:border-box}
 body{margin:0;font:15px/1.45 system-ui,sans-serif;color:#121318;background:#fff}
@@ -192,7 +200,7 @@ def page(title: str, active: str, body: str, data: dict | None = None, script: s
     safe = json.dumps(data, ensure_ascii=False).replace("</", "<\\/") if data is not None else ""
     data_js = f"const DATA={safe};" if data is not None else ""
     return f"""<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1"><title>{e(title)} - Newsdesk</title><style>{STYLE}</style></head><body>
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>{e(title)} - Newsdesk</title><link rel="icon" href="/favicon.svg" type="image/svg+xml"><style>{STYLE}</style></head><body>
 <header><h1><a href="/">Newsdesk</a></h1>{nav}
 <form class="q" method="get" action="/search"><input name="q" placeholder="Search words, names, outlets" aria-label="Search"></form>
 {health()}{f'<span class="sub">{e(sub)}</span>' if sub else ""}</header><main>{body}</main>

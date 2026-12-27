@@ -56,3 +56,10 @@ def test_client_hang_ups_are_not_printed():
         loop.close()
     with TestClient(api.app) as web:              # the handler is set when the app starts
         assert web.get("/api/entities").status_code == 200
+
+
+def test_tab_icon_served_and_linked():
+    r = client.get("/favicon.svg")
+    assert r.status_code == 200 and r.headers["content-type"].startswith("image/svg+xml")
+    assert client.get("/favicon.ico").text == r.text
+    assert 'rel="icon" href="/favicon.svg"' in client.get("/sources").text
