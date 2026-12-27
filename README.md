@@ -98,6 +98,35 @@ outlets within a day of its start, about one of the topics, or a watched storyli
 a day, none from 22:00 to 7:00. The page has the steps, a test message and what the last 7 days would have sent. The topic's
 name is random and works like a password (`var\state\ntfy.json`).
 
+## For your other tools
+
+System > For other apps (`/docs`) lists what other programs can use:
+
+- **The API**, `/api/v1/...`: stories, storylines with their timelines and sides, search, coming up, early signs, blind spots,
+  trending searches, people, companies, articles, the week and the summary. It only reads. Its fields are fixed: new ones may be
+  added, none is renamed or taken away, and every reply says `"version": 1`. The older `/api/...` calls keep working.
+- **A Python client**, `newsdesk_client`: `from newsdesk_client import Client`. It needs no packages, so the folder can be copied
+  beside another tool.
+- **An MCP server**, so Claude or another AI assistant can look things up in Newsdesk while you chat. The page has the lines to
+  paste into the Claude desktop app (Settings > Developer > Edit config). It is run as `python -m newsdesk_client.mcp_server`.
+
+Only this PC can call Newsdesk. To let another machine on your network read the API, put a long random `NEWSDESK_API_TOKEN` in
+`.env`, switch it on on that page and start Newsdesk again; the pages and buttons stay on this PC. Requests under another name than
+localhost, and button presses from other websites, are refused.
+
+## Copying pages and keyboard keys
+
+The Desk, Week, story and storyline pages have **Copy as Markdown** (or add `?format=md` to the address), with links to the outlets'
+own articles. Press `?` on any page for the keys: `/` search, `g d` Desk, `g w` Week, `j` and `k` next and previous story, `w` watch.
+The foot of each page switches the keys off.
+
+## Links to other sites
+
+A feed should link to its own outlet. Items that lead to another site are left out, in case the feed was taken over or carries a
+partner's adverts, and are listed under System > Sources with a button for a site that is the outlet's own. Which sites belong to an
+outlet is learned from the articles already stored; `sites = [...]` in `sources.toml` adds more. Hacker News and Techmeme link to
+others on purpose and are not checked. Setting `feed_link_check`.
+
 ## Weekly copy on a NAS
 
 Set `NAS_BACKUP_FOLDER` in `.env` (or `nas_backup_folder` in `var\settings.json`) to a network folder such as
@@ -151,6 +180,10 @@ vectors wait; everything else carries on. See [docs/gpu-pause.md](docs/gpu-pause
 | `newsdesk/interests.py` | Likely interests and the For you list |
 | `newsdesk/websearch.py` | A few Brave searches a day for what our outlets miss |
 | `newsdesk/push.py` | Phone messages through ntfy |
+| `newsdesk/feedcheck.py` | Leaves out feed items that link to another site than the outlet's |
+| `newsdesk/v1.py`, `access.py` | The API for other apps, and who may call Newsdesk |
+| `newsdesk/md.py` | Pages as Markdown |
+| `newsdesk_client/` | Python client and MCP server (no other packages needed for the client) |
 | `newsdesk/gpu.py` | GPU pause file and state file for other programs |
 | `newsdesk/api.py` | Local API and the Desk page |
 

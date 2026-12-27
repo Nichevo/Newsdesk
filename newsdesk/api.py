@@ -17,9 +17,10 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 from datetime import datetime, timedelta, timezone
 
 from fastapi import FastAPI, HTTPException, Query, Request
-from fastapi.responses import HTMLResponse, RedirectResponse, Response
+from fastapi.openapi.utils import get_openapi
+from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
 
-from newsdesk import __version__, against, highlights, learn, tidyups, attention, company, desk, mood, perspectives, signs, spread, upcoming, forecast, snapshots, trim, updates, config, entities, events, group, interests, push, reader, db, gdelt, geo, gpu, measure, pipeline, report, saved, search, slant, stats, stories, summary, themes, trending, ui, websearch, worker
+from newsdesk import __version__, access, against, highlights, learn, tidyups, attention, company, desk, mood, perspectives, signs, spread, upcoming, forecast, v1, snapshots, trim, updates, config, entities, events, feedcheck, group, interests, push, reader, db, gdelt, geo, gpu, md, measure, pipeline, report, saved, search, slant, stats, stories, summary, themes, trending, ui, websearch, worker
 
 def _quiet_resets(loop, context) -> None:
     """On Windows, a client that hangs up (a browser tab, another app) makes asyncio print a long
@@ -36,14 +37,18 @@ async def _lifespan(_app):
     yield
 
 
-app = FastAPI(title="Newsdesk", version=__version__, lifespan=_lifespan)
+# /docs is a page of our own (docs_page): FastAPI's loads its scripts from the internet. The machine-readable
+# description covers only /api/v1, the calls other apps may rely on.
+app = FastAPI(title="Newsdesk", version=__version__, lifespan=_lifespan, docs_url=None, redoc_url=None, openapi_url="/api/v1/openapi.json")
+app.include_router(v1.router)
+app.openapi = lambda: get_openapi(title="Newsdesk API", version=str(v1.VERSION), routes=v1.router.routes, description=v1.__doc__)
 
 
 @app.middleware("http")
 async def _note_opened(request: Request, call_next):
     """Which story, storyline, topic, name or country page was opened, for Your interests (interests.py)."""
     r = await call_next(request)
-    if request.method == "GET" and r.status_code == 200:
+    if request.method == "GET" and r.status_code == 200 and request.query_params.get("format") != "md":
         what = interests.page_of(request.url.path, dict(request.query_params))
         if what:
             try:
@@ -52,6 +57,13 @@ async def _note_opened(request: Request, call_next):
             except OSError:          # the page matters more than the note
                 pass
     return r
+
+
+@app.middleware("http")
+async def _who_may(request: Request, call_next):
+    """This PC may use everything; the network only /api/v1, with the token (access.py). Runs before anything else."""
+    no = access.refuse(request.method, request.url.path, request.client.host if request.client else None, request.headers)
+    return JSONResponse({"detail": no[1]}, status_code=no[0]) if no else await call_next(request)
 
 
 def _heartbeat() -> dict:
@@ -130,12 +142,14 @@ def source_rows() -> list[dict]:
         "SELECT s.id, s.kind, s.language, s.address, s.on_, s.last_ok, s.last_try, s.refused_at, s.refused_why, "
         "s.normal_per_day, s.quiet_since, o.name outlet, o.ownership, o.country, "
         "(SELECT COALESCE(SUM(new_items),0) FROM fetches f WHERE f.source_id=s.id AND f.started_at>=?) new_24h, "
-        "(SELECT error FROM fetches f WHERE f.source_id=s.id ORDER BY f.id DESC LIMIT 1) last_error "
-        "FROM sources s LEFT JOIN outlets o ON o.id=s.outlet_id WHERE s.kind IN ('rss','telegram') "
-        "ORDER BY s.language, o.name, s.id", (_since(24),))
+        "(SELECT error FROM fetches f WHERE f.source_id=s.id ORDER BY f.id DESC LIMIT 1) last_error, s.outlet_id, x.items, x.elsewhere, x.elsewhere_sites "
+        "FROM sources s LEFT JOIN outlets o ON o.id=s.outlet_id "
+        "LEFT JOIN fetches x ON x.id=(SELECT MAX(f.id) FROM fetches f WHERE f.source_id=s.id AND f.items>0 AND f.started_at>=?) WHERE s.kind IN ('rss','telegram') "
+        "ORDER BY s.language, o.name, s.id", (_since(24), _since(72)))
     for r in rows:
+        r["elsewhere_sites"] = json.loads(r["elsewhere_sites"] or "{}")
         r["state"] = ("off" if not r["on_"] else "refused" if r["refused_at"] else "never tried" if not r["last_try"]
-                      else "failing" if r["last_error"] else "quiet" if r["quiet_since"] else "ok")
+                      else "failing" if r["last_error"] else "links elsewhere" if (r["elsewhere"] or 0) * 2 >= (r["items"] or 1) else "quiet" if r["quiet_since"] else "ok")
     return rows
 
 
@@ -368,8 +382,15 @@ def _panel(title: str, href: str, more: str, sub: str, rows: list[tuple]) -> str
             f'<p class="muted">{e(sub)}</p>{body}</section>')
 
 
+def _md(fn, *args) -> PlainTextResponse:
+    """A page as Markdown (?format=md)."""
+    return PlainTextResponse(_ro(fn, *args) or "Nothing collected yet.\n", media_type="text/markdown; charset=utf-8")
+
+
 @app.get("/", response_class=HTMLResponse)
-def desk_page() -> str:
+def desk_page(fmt: str = Query("", alias="format")) -> str:
+    if fmt == "md":
+        return _md(md.desk_page)
     e = html.escape
     d = _ro(desk.desk) if db.db_path().exists() else None
     if not d:
@@ -417,7 +438,7 @@ def desk_page() -> str:
     under = " · ".join(f'<b>{e(u["name"])}</b> {u["times"]:g}×' for u in b["under"]) or \
         '<span class="muted">needs population figures from worldmodel</span>'
     body = f"""{_gpu_line()}{_alerts_box(alerts)}{worth}<div class="deskhead"><h1>Top stories now</h1><span class="muted">last 24 hours, by importance
-(outlets, countries, languages, sides){paused}</span><a href="/stories">All stories</a></div>
+(outlets, countries, languages, sides){paused}</span><a href="/stories">All stories</a>{ui.COPY}</div>
 <div class="cards2">{top}</div>
 <p class="muted" style="margin:6px 0 0">Bars = outlets carrying it, by each outlet's average: lean
 <span style="color:{ui.LEAN_COLOURS['left']}">left</span> · centre · <span style="color:{ui.LEAN_COLOURS['right']}">right</span>;
@@ -510,6 +531,39 @@ def topic_page(key: str, days: int = 1) -> HTMLResponse:
     return HTMLResponse(ui.page(t["name"], f"/topic/{key}", body, data={"days": t["line_days"], "line": t["line"],
                                                                          "normal": t["normal"], "gdelt": t.get("gdelt")}, script=script))
 
+def _links_section(srcs: list[dict]) -> str:
+    """Feed items left out because their link leads to another site, with a button for a site that is the outlet's own."""
+    e = html.escape
+    per: dict[str, dict] = {}
+    for r in srcs:
+        for where, n in r["elsewhere_sites"].items():
+            o = per.setdefault(r["outlet_id"], {"name": r["outlet"] or r["outlet_id"], "sites": {}, "most": False})
+            o["sites"][where] = o["sites"].get(where, 0) + n
+            o["most"] = o["most"] or r["state"] == "links elsewhere"
+    allowed = feedcheck.allowed()
+    rows = "".join(
+        f'<tr><td>{e(o["name"])}{"<div class=s-failing>most of a feed</div>" if o["most"] else ""}</td><td>' + "".join(
+            f'<form method="post" action="/sources/site" class="filters" style="margin:2px 0"><input type="hidden" name="outlet" value="{e(oid)}"><input type="hidden" name="site" value="{e(w)}">'
+            f'<span style="min-width:220px">{e(w)} <span class="muted">{n}</span></span>'
+            + ('<span class="muted">counts as its own from the next check</span>' if w in allowed.get(oid, []) else "" if "." not in w else "<button>This is their site</button>") + "</form>"
+            for w, n in sorted(o["sites"].items(), key=lambda kv: -kv[1])) + "</td></tr>" for oid, o in sorted(per.items(), key=lambda kv: (not kv[1]["most"], kv[1]["name"])))
+    on = config.load_settings().get("feed_link_check", True)
+    say = ("" if not on else "<p class=\"muted\">Nothing was left out at the last checks.</p>" if not rows else
+           f'<table><tr><th>Outlet</th><th>Links to</th></tr>{rows}</table>')
+    return (f'<h2>Links to other sites</h2>{_switch("feed_link_check", "Leave out feed items that link to another site", "Off: a feed that is taken over, or carries adverts, gets its links into the stories")}'
+            f'<p class="muted" style="max-width:860px">A feed should link to its own outlet. Items that lead somewhere else are not collected, in case the feed was taken over or carries a partner\'s adverts. '
+            f'What the last checks left out is listed here.</p>{say}')
+
+
+@app.post("/sources/site")
+async def sources_site(request: Request) -> RedirectResponse:
+    form = parse_qs((await request.body()).decode())
+    outlet, where = (form.get("outlet") or [""])[0], (form.get("site") or [""])[0].lower()
+    if _q("SELECT 1 FROM outlets WHERE id=?", (outlet,)) and re.fullmatch(r"[\w-]+(\.[\w-]+)+", where):
+        feedcheck.allow(outlet, where)
+    return RedirectResponse("/sources", status_code=303)
+
+
 @app.get("/sources", response_class=HTMLResponse)
 def sources_page() -> str:
     e = html.escape
@@ -527,7 +581,7 @@ def sources_page() -> str:
         ("Wire copies among them", f"{d['copies'] or 0:,}"),
         ("Languages heard", f"{d['langs'] or 0}"),
         ("Sources working", f"{states.get('ok', 0)} of {sum(v for k, v in states.items() if k != 'off')}"),
-        ("Quiet or failing", f"{states.get('quiet', 0) + states.get('failing', 0)}"),
+        ("Quiet or failing", f"{states.get('quiet', 0) + states.get('failing', 0) + states.get('links elsewhere', 0)}"),
         ("Refused us", f"{states.get('refused', 0)}"),
         ("Wikipedia events, 2 days", f"{wiki[0]['n'] if wiki else 0}"),
     ]
@@ -560,7 +614,7 @@ def sources_page() -> str:
 <span class="muted">&nbsp; Summary for worldmodel: <a href="/summary">/summary</a></span></p>
 <div class="tiles">{tiles_html}</div>
 <h2>New articles by language</h2><table>{lang_table}</table>
-{_web_section()}
+{_links_section(srcs)}{_web_section()}
 <h2>Sources</h2><p class="muted">Normal a day = the median of the last 14 days. Quiet = under a quarter of normal in the last 24 hours.
 Refused = the site said no; it is left alone until you run check.bat for it.</p>
 <table><tr><th>Outlet and feed</th><th>Lang</th><th>Based</th><th>State</th><th>Last worked</th><th class="n">New, 24 h</th><th class="n">Normal a day</th></tr>{src_html}</table>
@@ -1577,11 +1631,13 @@ def api_story(sid: int) -> dict:
 
 
 @app.get("/story/{sid}", response_class=HTMLResponse)
-def story_page(sid: int, by: str = "region", fix: str = "") -> HTMLResponse:
+def story_page(sid: int, by: str = "region", fix: str = "", fmt: str = Query("", alias="format")) -> HTMLResponse:
     e = html.escape
     d = api_story(sid)
     if "merged_into" in d:
-        return RedirectResponse(f"/story/{d['merged_into']}", status_code=303)
+        return RedirectResponse(f"/story/{d['merged_into']}{'?format=md' if fmt == 'md' else ''}", status_code=303)
+    if fmt == "md":
+        return _md(md.story_page, d)
     st = d["story"]
     ln = _leanings(d["articles"])
     att = _ro(attention.story, sid) or {}
@@ -1602,11 +1658,13 @@ def story_page(sid: int, by: str = "region", fix: str = "") -> HTMLResponse:
         f'{("<div class=en>EN: " + e(a["en"]) + "</div>") if a["en"] and a["language"] != "en" else ""}</div>' for a in d["articles"])
     facts = lambda rows: ", ".join(f"{e(str(k))} {v}" for k, v in rows[:12])
     line = f' &middot; storyline <a href="/storyline/{st["line_id"]}">{e(st["line_title"])}</a>' if st.get("line_id") else ""
-    body = f"""{TRIAL}{_tabs("")}<h2>{e(st["title"])}</h2>
+    ln_ = _q("SELECT watched, pilot FROM storylines WHERE id=?", (st["line_id"],)) if st.get("line_id") else []
+    watch = _watch_form(st["line_id"], bool(ln_[0]["watched"]), bool(ln_[0]["pilot"]), ("Watch its storyline", "Its storyline is watched: stop")) if ln_ else ""
+    body = f"""{TRIAL}{_tabs("")}<h2>{e(st["title"])} {ui.COPY}</h2>
 <p class="muted">{st["articles"]} articles from {st["outlets"]} outlets in {st["languages"]} languages &middot; {e(st["status"])}
 &middot; started {e(_ago(st.get("started_at") or st["first_seen"]))}, first seen {e(_ago(st["first_seen"]))}, latest {e(_ago(st["last_seen"]))}{line} {_tags(st["countries"])}{_themes(st.get("themes"))}{_ents(st.get("entity_names"))}{_moving(st)}</p>
 {_story_tone(d.get("tone"))}{_figures_moved(sid)}{_company_news(d.get("company_news"))}{_fix_box(sid, fix == "saved")}
-<form method="post" action="/story/{sid}/mark" class="filters">Is this one event? {marks}</form>
+<form method="post" action="/story/{sid}/mark" class="filters">Is this one event? {marks}</form>{watch}
 {_people_box(sid)}{_score_box(d)}{_sides_box(sid, by)}{_signs_box(sid)}{_events_box(_ro(events.for_story, sid) or {})}{_carriers_box(d)}
 <div id="hours"></div>
 <p class="muted">Languages: {facts(d["languages"])}<br>Owners: {facts(d["ownership"])}<br>Outlets based in: {facts(d["from"])}</p>
@@ -1774,14 +1832,16 @@ chart('own',L.days,Object.entries(L.ownership).map(([k,v])=>({name:k,values:v,co
 
 
 @app.get("/storyline/{lid}", response_class=HTMLResponse)
-def storyline_page(lid: int, days: int = 90, by: str = "region") -> str:
+def storyline_page(lid: int, days: int = 90, by: str = "region", fmt: str = Query("", alias="format")) -> str:
     e = html.escape
     d = api_storyline(lid, days)
+    if fmt == "md":
+        return _md(md.storyline_page, d)
     l = d["line"]
     rows = "".join(
         f'<tr><td><a href="/story/{s["id"]}">{e(s["title"])}</a>{_tags(s["countries"])}</td><td class="n">{s["outlets"]}</td>'
         f'<td class="n">{s["articles"]}</td><td class="muted">{e((s["first_seen"] or "")[:10])}</td></tr>' for s in d["stories"])
-    body = f"""{TRIAL}{_tabs("/storylines")}<h2>{e(l["title"])}{" <span class=tag>pilot</span>" if l["pilot"] else ""}</h2>
+    body = f"""{TRIAL}{_tabs("/storylines")}<h2>{e(l["title"])}{" <span class=tag>pilot</span>" if l["pilot"] else ""} {ui.COPY}</h2>
 <p class="muted">{e(l.get("kind") or "")} {_tags(l["countries"])}</p>
 {ui.range_picker(f"/storyline/{lid}", days)}
 <div id="arts"></div><div id="outs"></div>{_lanes_box(lid, by, days)}<div id="sides"></div><div id="est"></div><div id="own"></div><div id="wiki"></div><div id="tgv"></div>
@@ -1974,7 +2034,7 @@ def _week_html(b: dict, past: list[dict]) -> str:
     weeks_html = " ".join(f'<a href="/week/{e(w["week"])}">{e(w["from"] or w["week"])}</a>' for w in past[:12])
     state = ("Written up " + e(b["made_at"][:16].replace("T", " ")) + " UTC, kept as made." if b.get("finished")
              else "This week so far, worked out now. It is written up and kept once the week is over.")
-    return f"""<h2>Week of {e(b["from"])} to {e(b["to"])} <span class="muted">{e(b["week"])}</span></h2>
+    return f"""<h2>Week of {e(b["from"])} to {e(b["to"])} <span class="muted">{e(b["week"])}</span> {ui.COPY}</h2>
 <p class="muted">{state} <a href="/week">This week so far</a>{" · Past weeks: " + weeks_html if weeks_html else ""}</p>
 <div class="tiles">{tiles}</div>{ai_html}
 <h2>Biggest stories</h2><p class="muted">By score, then outlets. {bs.get("left_and_right", 0)} of {bs.get("top", 0)} were carried by both left and right outlets.</p>
@@ -2018,8 +2078,10 @@ def _found_html(f: dict | None) -> str:
 
 @app.get("/week", response_class=HTMLResponse)
 @app.get("/week/{week}", response_class=HTMLResponse)
-def week_page(week: str = "") -> str:
+def week_page(week: str = "", fmt: str = Query("", alias="format")) -> str:
     b = api_week(week)
+    if fmt == "md":
+        return _md(md.week_page, b)
     return ui.page("Week", "/week", _week_html(b, api_weeks()), sub="The week's news, written up")
 
 
@@ -2648,7 +2710,10 @@ def main() -> None:
     config.load_env()
     with db.opened() as con:  # make sure the file and tables exist before reading
         db.migrate(con)
-    uvicorn.run(app, host="127.0.0.1", port=config.API_PORT, log_level="warning")
+    lan = app.state.lan = access.lan_open()
+    if lan:
+        print(f"The API (/api/v1) is open to your network on port {config.API_PORT}, with the token. Switch it off under System > For other apps.")
+    uvicorn.run(app, host="0.0.0.0" if lan else "127.0.0.1", port=config.API_PORT, log_level="warning", proxy_headers=False)
 
 
 if __name__ == "__main__":
@@ -3259,18 +3324,22 @@ async def storyline_watch(lid: int, request: Request) -> RedirectResponse:
     form = parse_qs((await request.body()).decode())
     on = (form.get("on") or ["1"])[0] == "1"
     tidyups.add_request("watch", storyline=lid, on=on)        # the Desk never writes the database: the worker applies it
-    return RedirectResponse(f"/storyline/{lid}", status_code=303)
+    return RedirectResponse(_back(request, f"/storyline/{lid}"), status_code=303)
+
+
+def _watch_form(lid: int, watched: bool, pilot: bool, words: tuple[str, str] = ("Watch this storyline", "Watched: stop")) -> str:
+    """The Watch button of a storyline (a click may still wait for the worker)."""
+    asked = [r for r in tidyups.pending("watch") if r.get("storyline") == lid]
+    watched = bool(asked[-1]["on"]) if asked else watched
+    return ("" if pilot else
+            f'<form method="post" action="/storyline/{lid}/watch" class="filters" style="display:inline"><input type="hidden" name="on" '
+            f'value="{0 if watched else 1}"><button class="btn{" on" if watched else ""}">{words[1] if watched else words[0]}</button></form>')
 
 
 def _storyline_coming(lid: int, watched: bool, pilot: bool) -> str:
     e = html.escape
-    asked = [r for r in tidyups.pending("watch") if r.get("storyline") == lid]
-    if asked:
-        watched = bool(asked[-1]["on"])
     d = api_upcoming(60, "", lid)
-    form = ("" if pilot else
-            f'<form method="post" action="/storyline/{lid}/watch" class="filters" style="display:inline"><input type="hidden" name="on" '
-            f'value="{0 if watched else 1}"><button class="btn{" on" if watched else ""}">{"Watched: stop" if watched else "Watch this storyline"}</button></form>')
+    form = _watch_form(lid, watched, pilot)
     items = "".join(f'<tr><td>{e(_due_when(r))}</td><td>{e(r["what"])} {_kind_tag(r["kind"])}</td><td class="n">{len(r["outlets"])}</td></tr>'
                     for r in d["ahead"])
     done = "".join(f'<tr><td class="muted">{e(_due_when(r))}</td><td>{e(r["what"])}</td><td><b style="color:{RESULT_LABEL.get(r["status"], ("", "#575a66"))[1]}">'
@@ -3442,7 +3511,7 @@ def _figures_moved(sid: int) -> str:
 # ------------------------------------------------------------------------------------------- switches on the pages
 
 SWITCHES = {"trending_on", "trending_china_on", "trending_show_sport", "interests_on", "interests_from_worldmodel", "for_you_on_desk",
-            "brave_on", "ntfy_on"}
+            "brave_on", "ntfy_on", "api_lan", "keys_on", "feed_link_check"}
 
 
 def _back(request: Request, fallback: str) -> str:
@@ -3752,3 +3821,72 @@ async def phone_act(request: Request) -> RedirectResponse:
     elif act == "test":
         said = await asyncio.to_thread(push.send, config.load_settings(), "Newsdesk test", "Phone alerts work. Only the biggest news will come this way.") or "ok"
     return RedirectResponse("/phone" + (f"?{urlencode({'said': said})}" if said else ""), status_code=303)
+
+
+# ------------------------------------------------------------------------------------------- for other apps
+
+def _lan_box() -> str:
+    """The switch that opens the API to the network, and what is still missing."""
+    e = html.escape
+    on, has = bool(config.load_settings().get("api_lan")), bool(access.token())
+    if not on:
+        now = "<b>Now:</b> only this PC can use it, and no token is needed."
+    elif not has:
+        now = (f'<b class="s-quiet">Not open yet:</b> there is no {access.TOKEN} of at least {access.LEAST} characters in the .env file in Newsdesk\'s folder. '
+               'Add it as below, then close the Newsdesk API window and run start.bat.')
+    else:
+        now = ("<b>Now:</b> open to your network, with the token." if getattr(app.state, "lan", False) else
+               '<b class="s-quiet">Opens at the next start:</b> close the Newsdesk API window, then run start.bat. '
+               'Windows may ask once whether to allow it: choose private networks only.')
+    return f"""{_switch("api_lan", "Let other machines on your network read it", "Read only, with a token; the pages and buttons stay on this PC")}
+<p style="max-width:860px">{now}</p>
+<details{" open" if on and not has else ""}><summary>How to set the token</summary><p style="max-width:860px">Make a long random one in PowerShell and put it in the .env file in Newsdesk's folder as the line below.
+The other machine sends it as the header <code>Authorization: Bearer ...</code>. It travels unencrypted, so use this on your own network only.</p>
+<pre>python -c "import secrets; print('{e(access.TOKEN)}=' + secrets.token_urlsafe(24))"</pre></details>"""
+
+
+@app.get("/docs", response_class=HTMLResponse)
+def docs_page(request: Request) -> str:
+    """What other apps can use: the API, the Python client and the server for AI assistants."""
+    import sys
+    e = html.escape
+    base = _base(request)
+    words = lambda t: re.sub(r"`([^`]+)`", r"<code>\1</code>", e(t))  # noqa: E731
+
+    def opts(c: dict) -> str:
+        return "".join(f'<tr><td><code>{e(o["name"])}</code></td><td>{words(o["what"])}</td><td class="muted">{"needed" if o["default"] is None else "" if o["default"] in ("", False) else e(str(o["default"]))}</td></tr>'
+                       for o in c["options"])
+
+    def fields(c: dict) -> str:
+        return "".join(f'<tr><td style="padding-left:{8 + 18 * d}px"><code>{e(n)}</code></td><td class="muted">{e(k)}</td><td>{words(w)}</td></tr>' for d, n, k, w in v1.fields(c["model"]))
+    tries = {"/api/v1/search": "?q=election", "/api/v1/entities/{entity_id}/stories": None}
+    rows = ""
+    for c in v1.calls():
+        path = c["path"]
+        try_it = path + tries.get(path, "") if "{" not in path else None
+        shown = f'<a href="{e(try_it)}" target="_blank" rel="noopener">{e(path)}</a>' if try_it else e(path)
+        rows += (f'<div class="result"><div><code style="font-weight:600">{shown}</code></div><div>{e(c["what"])}</div>'
+                 + '<div class="callbits">' + (f'<details><summary>Options</summary><table>{opts(c)}</table></details>' if c["options"] else "")
+                 + f'<details><summary>What comes back</summary><table>{fields(c)}</table></details></div></div>')
+    conf = json.dumps({"mcpServers": {"newsdesk": {"command": sys.executable, "args": ["-m", "newsdesk_client.mcp_server"]}}}, indent=2, ensure_ascii=False)
+    body = f"""<style>.callbits{{display:flex;flex-wrap:wrap;gap:0 26px}}.callbits details[open]{{flex-basis:100%}}</style>
+<p style="max-width:860px">Your other tools can read everything Newsdesk has found. These calls only read, and their fields stay as they are:
+new ones may be added, but none is renamed or taken away. Every reply says <code>"version": 1</code>. The older <code>/api/...</code> calls keep working too.</p>
+<h2>Who can use it</h2>{_lan_box()}
+<h2>From Python</h2><p>In Newsdesk's own environment it is ready to use. For another tool, copy the folder <code>newsdesk_client</code> beside its code; it needs no packages.</p>
+<pre>from newsdesk_client import Client
+
+nd = Client()                       # from another machine: Client("http://&lt;this PC&gt;:{config.API_PORT}", token="...")
+for s in nd.stories(days=1, limit=5):
+    print(s["score"], s["title"], s["link"])
+for a in nd.search("sanctions", country="IRN", limit=10):
+    print(a["outlet"], a["headline"], a["url"])</pre>
+<h2>From Claude and other AI assistants</h2><p style="max-width:860px">Newsdesk comes with an MCP server, which lets an assistant look things up here: top stories, search, storylines and their timelines, how each side tells a story,
+what is coming up, early signs, blind spots, trending searches, people and the weekly report. In the Claude desktop app open Settings &gt; Developer &gt; Edit config, add these lines, and start the app again.
+If the file already has <code>mcpServers</code>, add only the <code>newsdesk</code> part to it.</p>
+<pre id="conf">{e(conf)}</pre><p><button type="button" id="copyconf">Copy these lines</button></p>
+<p class="muted" style="max-width:860px">What the assistant asks for is sent to the company that runs it, like anything else in a chat. The server itself only talks to Newsdesk.</p>
+<h2>The calls</h2><p class="muted">Addresses start with <code>{e(base)}</code>. A description for programs that read OpenAPI is at <a href="/api/v1/openapi.json">/api/v1/openapi.json</a>.</p>{rows}"""
+    script = ("document.getElementById('copyconf').addEventListener('click',async ev=>{await navigator.clipboard.writeText(document.getElementById('conf').textContent);"
+              "ev.target.textContent='Copied';setTimeout(()=>ev.target.textContent='Copy these lines',2000);});")
+    return ui.page("For other apps", "/docs", body, script=script, sub="The API, the Python client and the server for AI assistants")

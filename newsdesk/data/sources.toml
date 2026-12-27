@@ -4,6 +4,8 @@
 #            state (state-controlled) | party (run by a party or government body) | unknown
 # Each feed line is [name, address]; the source id becomes <outlet>.<name>.
 # every = minutes between checks (default 60). on = false keeps it listed but unchecked.
+# Links in a feed must lead to the outlet's own site (feedcheck.py). sites = ["example.org"] names more sites of an
+# outlet; links = "any" is for aggregators, which link to others on purpose.
 # Edit freely: the worker re-reads this file each start. Addresses still to be confirmed live
 # are checked by `newsdesk-check` (check.bat), which reports any that fail.
 
@@ -1729,6 +1731,7 @@ country = "USA"
 lang = "en"
 ownership = "independent"
 notes = "aggregator: each item is stored under the original article's address (see collect.unwrap)"
+links = "any"
 feeds = [["all", "https://www.techmeme.com/feed.xml"]]
 [[outlet]]
 id = "hackernews"
@@ -1737,6 +1740,7 @@ country = "USA"
 lang = "en"
 ownership = "independent"
 notes = "aggregator via hnrss.org: items link to the original article; points and comments come from the attention step"
+links = "any"
 feeds = [["frontpage", "https://hnrss.org/frontpage?points=100"]]
 [[outlet]]
 id = "arstechnica"

@@ -697,10 +697,15 @@ CREATE TABLE pushes (            -- phone messages
 CREATE INDEX pushes_at ON pushes(at);
 """
 
+SCHEMA_V22 = """
+ALTER TABLE fetches ADD COLUMN elsewhere INTEGER;      -- items left out because their link leads to another site (feedcheck.py)
+ALTER TABLE fetches ADD COLUMN elsewhere_sites TEXT;   -- JSON: those sites and how many links each had
+"""
+
 
 MIGRATIONS: list[str] = [SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8, SCHEMA_V9,
                          SCHEMA_V10, SCHEMA_V11, SCHEMA_V12, SCHEMA_V13, SCHEMA_V14,
-                         SCHEMA_V15, SCHEMA_V16, SCHEMA_V17, SCHEMA_V18, SCHEMA_V19, SCHEMA_V20, SCHEMA_V21]
+                         SCHEMA_V15, SCHEMA_V16, SCHEMA_V17, SCHEMA_V18, SCHEMA_V19, SCHEMA_V20, SCHEMA_V21, SCHEMA_V22]
 
 
 def db_path() -> Path:
