@@ -17,7 +17,7 @@ from urllib.parse import parse_qs, urlencode
 from datetime import datetime, timedelta, timezone
 
 from fastapi import FastAPI, HTTPException, Query, Request
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
 from newsdesk import __version__, against, highlights, learn, tidyups, attention, company, desk, mood, perspectives, signs, spread, upcoming, forecast, snapshots, trim, updates, config, entities, events, reader, db, gdelt, geo, gpu, measure, pipeline, report, saved, search, slant, stats, stories, summary, themes, ui, worker
 
@@ -59,6 +59,13 @@ def _runs(limit: int = 20) -> list[dict]:
     with db.opened(readonly=True) as con:
         return [dict(r) for r in con.execute(
             "SELECT step, method_version, started_at, finished_at, done, error, note FROM runs ORDER BY id DESC LIMIT ?", (limit,))]
+
+
+@app.get("/favicon.svg", include_in_schema=False)
+@app.get("/favicon.ico", include_in_schema=False)
+def favicon() -> Response:
+    """The tab icon (browsers also ask for /favicon.ico on their own; SVG works there too)."""
+    return Response(ui.ICON_SVG, media_type="image/svg+xml", headers={"Cache-Control": "max-age=86400"})
 
 
 @app.get("/health")
