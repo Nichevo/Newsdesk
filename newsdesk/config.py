@@ -115,6 +115,9 @@ DEFAULTS: dict = {
     "interests_from_worldmodel": True,   # also learn from the countries you open in worldmodel (its history file)
     "worldmodel_user_folder": "",    # worldmodel's user folder; empty = var\\user of a worldmodel folder beside Newsdesk's
     "for_you_on_desk": True,         # the For you panel on the Desk
+    "feed_link_check": True,         # leave out feed items whose link leads to a site that is not the outlet's (counted on the Sources page)
+    "keys_on": True,                 # keyboard keys on Newsdesk's pages (press ? for the list)
+    "api_lan": False,                # let other machines on the network read /api/v1 with NEWSDESK_API_TOKEN from .env (after a restart)
     "brave_on": False,               # web searches with Brave (BRAVE_API_KEY) for watched storylines and gaps in our coverage
     "brave_per_day": 15,             # most searches a day; the free credit (about 1,000 a month) is shared with worldmodel
     "brave_per_month": 450,

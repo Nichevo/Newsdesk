@@ -4,6 +4,11 @@ Newsdesk runs on `http://127.0.0.1:8020`. Another local app (for example a marke
 watch companies, sectors or other things, and read back the stories about them. The other app only
 writes its own names file; it never writes the database.
 
+For a new tool, start with **`/api/v1`**: its fields are fixed, and `http://localhost:8020/docs` lists every call with its options and
+what comes back. There is a Python client (`newsdesk_client`, no packages needed) and an MCP server for AI assistants on the same page.
+The calls in section 3 are the older ones; they keep working. Calls must go to `localhost` or `127.0.0.1`, unless the API is opened to
+the network with a token (System > For other apps).
+
 ## 1. A names file in `var\in`
 
 Every `var\in\*.json` is read (worldmodel's `names.json` first, then the rest by name). Use your own

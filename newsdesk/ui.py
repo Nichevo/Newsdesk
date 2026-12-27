@@ -22,7 +22,7 @@ GROUPS = [
                   ("/signs", "Early signs and blind spots"), ("/figures", "Against the figures"), ("/attention", "Attention")]),
     ("Explore", [("/search", "Search"), ("/trending", "Trending searches"), ("/map", "Map"), ("/history", "History (GDELT)"), ("/entities", "Companies and markets"),
                  ("/people", "People, organisations and places")]),
-    ("System", [("/sources", "Sources and worker"), ("/pipeline", "Pipeline"), ("/phone", "Phone alerts"), ("/translations", "Translation check"), ("/stats", "Stats")]),
+    ("System", [("/sources", "Sources and worker"), ("/pipeline", "Pipeline"), ("/phone", "Phone alerts"), ("/docs", "For other apps"), ("/translations", "Translation check"), ("/stats", "Stats")]),
 ]
 PAGES = [("/", "Desk")] + [p for _, items in GROUPS for p in items if p[0]]   # every page in the menu, flat
 
@@ -141,6 +141,53 @@ border-top:1px solid #eceef3;align-items:center}.srow .sides{width:100%}.tile b{
 .rrow .orig{color:#3c3f4a}#paras>p{max-width:760px;line-height:1.6}.lead p{font-weight:600}
 @media(max-width:900px){.rrow{grid-template-columns:1fr;gap:0}}
 a.rd{font-size:12px;font-weight:600;margin-left:6px}
+.copymd{font-size:12px;padding:3px 9px;font-weight:600;vertical-align:middle;margin-left:8px;border-color:#c5c8d3;color:#3c3f4a}
+.foot{max-width:1240px;margin:0 auto;padding:10px 24px 26px;border-top:1px solid #eceef3;color:#575a66;font-size:12.5px;display:flex;gap:6px 14px;align-items:center;flex-wrap:wrap}
+.foot form{margin:0}.foot button,button.plain{border:0;background:none;padding:0;color:#1d2bd8;font:inherit;cursor:pointer}
+kbd{font:600 12px ui-monospace,Consolas,monospace;border:1px solid #c5c8d3;border-bottom-width:2px;border-radius:4px;padding:1px 6px;background:#fafafc;color:#121318}
+dialog.keys{border:1px solid #c5c8d3;border-radius:10px;padding:16px 22px;min-width:330px;box-shadow:0 10px 40px rgba(0,0,0,.2)}dialog.keys h2{margin:0 0 8px}
+dialog.keys td:first-child{white-space:nowrap;width:80px}main a.at{outline:2px solid #1d2bd8;outline-offset:3px;border-radius:3px}
+pre{background:#f4f5f9;border-radius:6px;padding:10px 14px;overflow:auto;font:13px/1.5 ui-monospace,Consolas,monospace}
+"""
+
+# The button on the Desk, Week, story and storyline pages; PAGE_JS makes it work.
+COPY = '<button type="button" class="copymd" title="Copy this page as Markdown, for notes, an email or an AI chat">Copy as Markdown</button>'
+
+PAGE_JS = r"""
+document.querySelectorAll('.copymd').forEach(b=>b.addEventListener('click',async()=>{
+  const u=new URL(location.href);u.searchParams.set('format','md');u.hash='';const was=b.textContent;b.textContent='Copying\u2026';
+  const text=fetch(u).then(r=>{if(!r.ok)throw new Error(r.status);return r.text();});
+  try{
+    if(window.ClipboardItem&&navigator.clipboard.write)await navigator.clipboard.write([new ClipboardItem({'text/plain':text.then(t=>new Blob([t],{type:'text/plain'}))})]);
+    else await navigator.clipboard.writeText(await text);
+    b.textContent='Copied';setTimeout(()=>b.textContent=was,2000);
+  }catch(err){const a=document.createElement('a');a.href=u;a.textContent='The browser did not allow copying: open it as text';a.className='rd';b.replaceWith(a);}
+}));
+"""
+
+KEYS = [("/", "Search"), ("g d", "Desk"), ("g w", "Week"), ("g s", "Stories"), ("g l", "Storylines"), ("g c", "Coming up"), ("g t", "Trending searches"),
+        ("j", "Next story on the page"), ("k", "Previous story"), ("Enter", "Open it"), ("w", "Watch or stop watching (on a storyline, or a story in one)"),
+        ("c", "Copy the page as Markdown"), ("?", "This list")]
+KEYS_JS = r"""
+(()=>{const GO={d:'/',w:'/week',s:'/stories',l:'/storylines',c:'/coming',t:'/trending'};let g=0,at=-1;
+const dlg=document.querySelector('dialog.keys');const show=()=>dlg.open?dlg.close():dlg.showModal();
+document.getElementById('showkeys').addEventListener('click',show);dlg.addEventListener('click',ev=>{if(ev.target===dlg)dlg.close();});
+const links=()=>{const out=[];document.querySelectorAll('main a[href^="/story/"]').forEach(a=>{if(a.offsetParent&&!out.some(b=>b.getAttribute('href')===a.getAttribute('href')))out.push(a);});return out;};
+function move(d){const L=links();if(!L.length)return;const cur=document.querySelector('main a.at');at=cur?L.indexOf(cur):-1;at=Math.min(L.length-1,Math.max(0,at+d));
+  if(cur)cur.classList.remove('at');const a=L[at];a.classList.add('at');a.focus({preventScroll:true});a.scrollIntoView({block:'center'});}
+document.addEventListener('keydown',ev=>{
+  if(ev.ctrlKey||ev.metaKey||ev.altKey||ev.isComposing)return;const t=ev.target;
+  if(t.closest&&t.closest('input,textarea,select,[contenteditable]')){if(ev.key==='Escape')t.blur();return;}
+  if(dlg.open&&ev.key!=='?')return;
+  const was=g&&Date.now()-g<1500;g=0;const k=ev.key;
+  if(was&&GO[k]){ev.preventDefault();location.href=GO[k];return;}
+  if(k==='g'){g=Date.now();return;}
+  if(k==='/'){ev.preventDefault();document.querySelector('header input[name=q]').focus();}
+  else if(k==='?'){ev.preventDefault();show();}
+  else if(k==='j')move(1);else if(k==='k')move(-1);
+  else if(k==='w'){const b=document.querySelector('form[action$="/watch"] button');if(b)b.click();}
+  else if(k==='c'){const b=document.querySelector('.copymd');if(b)b.click();}
+});})();
 """
 
 CHART_JS = r"""
@@ -197,14 +244,34 @@ function series(days,obj){return days.map(d=>obj&&obj[d]!=null?obj[d]:0);}
 def page(title: str, active: str, body: str, data: dict | None = None, script: str = "", sub: str = "") -> str:
     e = html.escape
     nav = menu(active)
+    keys = keys_on()
+    foot = footer(keys)
     safe = json.dumps(data, ensure_ascii=False).replace("</", "<\\/") if data is not None else ""
     data_js = f"const DATA={safe};" if data is not None else ""
     return f"""<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>{e(title)} - Newsdesk</title><link rel="icon" href="/favicon.svg" type="image/svg+xml"><style>{STYLE}</style></head><body>
 <header><h1><a href="/">Newsdesk</a></h1>{nav}
 <form class="q" method="get" action="/search"><input name="q" placeholder="Search words, names, outlets" aria-label="Search"></form>
-{health()}{f'<span class="sub">{e(sub)}</span>' if sub else ""}</header><main>{body}</main>
-<script>{CHART_JS}{data_js}{script}</script></body></html>"""
+{health()}{f'<span class="sub">{e(sub)}</span>' if sub else ""}</header><main>{body}</main>{foot}
+<script>{CHART_JS}{data_js}{script}</script><script>{PAGE_JS}{KEYS_JS if keys else ""}</script></body></html>"""
+
+
+def keys_on() -> bool:
+    from newsdesk import config
+    return bool(config.load_settings().get("keys_on", True))
+
+
+def footer(keys: bool) -> str:
+    """The foot of every page: the keyboard keys, and the switch for them."""
+    e = html.escape
+    turn = (f'<form method="post" action="/switch"><input type="hidden" name="key" value="keys_on"><input type="hidden" name="on" value="{0 if keys else 1}">'
+            f'<button>{"switch off" if keys else "switch on"}</button></form>')
+    if not keys:
+        return f'<footer class="foot"><span>Keyboard keys are off</span>{turn}</footer>'
+    rows = "".join(f'<tr><td>{" ".join(f"<kbd>{e(k)}</kbd>" for k in ks.split())}</td><td>{e(what)}</td></tr>' for ks, what in KEYS)
+    return (f'<footer class="foot"><span>Keyboard: <kbd>/</kbd> search, <kbd>j</kbd> <kbd>k</kbd> next and previous story,</span>'
+            f'<button type="button" id="showkeys"><kbd>?</kbd> all keys</button>{turn}</footer>'
+            f'<dialog class="keys"><h2>Keyboard keys</h2><table>{rows}</table><form method="dialog" style="margin-top:12px"><button>Close</button></form></dialog>')
 
 
 def topic_items() -> list[tuple[str, str]]:

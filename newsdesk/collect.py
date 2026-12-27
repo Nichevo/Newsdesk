@@ -5,6 +5,7 @@ own ETag / Last-Modified honoured, and a site that refuses us (401, 403, 429, 45
 asked again until the refusal is cleared on the Desk. What a source sent is kept as a raw copy
 under raw/<source>/<day>.jsonl.gz for `raw_keep_days`, so better methods can re-run: each fetch that
 brought something new (or nothing readable); a resend of items already stored is not kept again.
+Items whose link leads to another site than the outlet's own are left out and counted (feedcheck.py).
 """
 
 from __future__ import annotations
@@ -21,7 +22,7 @@ from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 import httpx
 
-from newsdesk import __version__, config
+from newsdesk import __version__, config, feedcheck
 
 log = logging.getLogger("newsdesk.collect")
 
@@ -310,7 +311,7 @@ def fetch_source(con, http: httpx.Client, source: dict, max_age_days: float = 14
     started = now()
     fid = con.execute("INSERT INTO fetches(source_id, started_at) VALUES (?,?)", (source["id"], started)).lastrowid
     con.commit()
-    status, items, new, error, capped = None, [], 0, None, 0
+    status, items, new, error, capped, other = None, [], 0, None, 0, {}
     try:
         if source["kind"] == "telegram":
             url = f"https://t.me/s/{source['address']}"
@@ -333,7 +334,10 @@ def fetch_source(con, http: httpx.Client, source: dict, max_age_days: float = 14
             items = unwrap(source["address"], items)
             if not items:
                 error = "no items found (layout changed or not a feed?)"
-            new = store(con, source, items, max_age_days, room(con, source, s or {}))
+            good = items
+            if (s or {}).get("feed_link_check", True):
+                good, other = feedcheck.check(con, source, items)
+            new = store(con, source, good, max_age_days, room(con, source, s or {}))
             capped = store.capped
             if new or not items:  # a copy of what was sent when it brought something new (or nothing readable)
                 save_raw(source["id"], {"at": started, "status": status, "url": str(r.url), "items": items})
@@ -354,11 +358,12 @@ def fetch_source(con, http: httpx.Client, source: dict, max_age_days: float = 14
         with con:
             con.execute("UPDATE sources SET last_try=? WHERE id=?", (started, source["id"]))
     with con:
-        con.execute("UPDATE fetches SET finished_at=?, status=?, items=?, new_items=?, error=?, capped=? WHERE id=?",
-                    (now(), status, len(items), new, error, capped or None, fid))
+        con.execute("UPDATE fetches SET finished_at=?, status=?, items=?, new_items=?, error=?, capped=?, elsewhere=?, elsewhere_sites=? WHERE id=?",
+                    (now(), status, len(items), new, error, capped or None, sum(other.values()) or None,
+                     json.dumps(dict(other.most_common(10))) if other else None, fid))
     newest = max((i["published_at"] for i in items if i.get("published_at")), default=None)
     return {"source": source["id"], "status": status, "items": len(items), "new": new, "error": error, "newest": newest,
-            "capped": capped}
+            "capped": capped, "elsewhere": sum(other.values())}
 
 
 def due_sources(con, s: dict, at: datetime | None = None) -> list[dict]:
