@@ -3,14 +3,15 @@
 Lists, each read every `trending_every_minutes`:
 - Google Trends "trending now", one RSS feed per country (no key): the search, about how many searches, and up to three
   news links Google ties to it. The feed is not in rank order, so the place is worked out from the search counts.
-- China's hot lists (Weibo, Baidu, Zhihu, Douyin, Toutiao, The Paper) through newsnow, a free service somebody runs
-  on goodwill: few requests, and `trending_china_url` can point to a copy of your own.
+- China's hot lists. Weibo and Zhihu from open archives on GitHub (justjavac, MIT licence) that log them a few times a day,
+  so a reading can be some hours old. The public newsnow service, which has more lists, refuses programs like this one; with
+  a newsnow copy of your own in `trending_china_url` all six are read from there (Weibo, Baidu, Zhihu, Douyin, Toutiao, The Paper).
 
 A site that says no (401, 403, 429, 451) is left alone for a day. An item keeps one row for as long as it stays on its
 list (a gap of up to GAP_HOURS counts as the same spell): first and last seen, best place and the way it moved.
 
 Each item is matched to our stories: first through Google's news links (when we hold that article), else by meaning
-with the grouping vectors. An item with no story from 2+ outlets is "searched, not covered"; it is only said once the
+with the grouping vectors (a close call must also share a word with the story's headline). An item with no story from 2+ outlets is "searched, not covered"; it is only said once the
 match has really been tried. When the PC is idle the local model sorts the items (most searches are sport and stars, hidden
 unless asked for) and puts other languages into English.
 """
@@ -33,6 +34,10 @@ GOOGLE = "https://trends.google.com/trending/rss"
 HT = "{https://trends.google.com/trending/rss}"
 CHINA = {"weibo": "Weibo", "baidu": "Baidu", "zhihu": "Zhihu", "douyin": "Douyin", "toutiao": "Toutiao", "thepaper": "The Paper"}
 CHINA_TOP = 30           # places kept per hot list
+ARCHIVES = {             # list: (address, places kept); each file is the day's list, the latest reading first
+    "weibo": ("https://raw.githubusercontent.com/justjavac/weibo-trending-hot-search/HEAD/README.md", 30),
+    "zhihu": ("https://raw.githubusercontent.com/justjavac/zhihu-trending-top-search/HEAD/README.md", 10)}
+ARCHIVE_HOURS = 48       # an archive not updated for this long has stopped
 GAP_HOURS = 24           # off the list for longer than this: a new spell
 REST_HOURS = 24          # a site that refused is left alone this long
 STORY_DAYS = 3
@@ -59,11 +64,20 @@ NAMES = {**{k: v[1] for k, v in PLACES.items()}, "CHN": "China"}
 FUN = re.compile(themes.SPORT.pattern + r"|\b(?:nascar|ufc|wwe|boxing|lineups?|kick-?off|odds|injury update|"
                  r"box office|celebrit|actor|actress|singer|rapper|album|movie|film|trailer|netflix|disney|reality tv|tv show|"
                  r"episode|season \d|k-?pop|concert|grammy|oscars?|golden globes?|lottery|lotto|powerball|horoscope|wordle)", re.I)
+# and by where Google's news links lead: tried on 2,123 searches the model had sorted, this and FUN caught 7 in 10 of the sport
+# and show business before the model has read it (FUN alone 4 in 10) and hid 1 in 40 of the rest until then
+FUN_LINK = re.compile(r"sport|futbol|futebol|football|soccer|deporte|esporte|desporto|calcio|fu(?:ss|ß)ball|olahraga|bola\b|cricket|rugby|tennis|"
+                      r"basket|baseball|hockey|racing|boxing|wrestl|athletic|\bgolf|goal\.com|espn|cricinfo|dongqiudi|yallakora|filgoal|kooora|"
+                      r"yardbarker|bleacher|rotowire|fanduel|lequipe|livescore|\b(?:nba|nfl|nhl|mlb|wnba|ufc|wwe|f1|motogp|khel|spor|imdb|tmz|tv|films?)\b|"
+                      r"entertain|celebrit|showbiz|showbusiness|espectaculo|entretenimiento|entretenimento|farandula|famosos|spettacol|hiburan|"
+                      r"seleb|movie|\bmusic|screenrant|collider|\bhoroscop", re.I)
 VERSUS = re.compile(r"\bvs?\b", re.I)            # "rockets vs thunder": counts in the search itself, not in a headline
 
 
-def is_fun(term: str, about: str = "") -> bool:
-    return bool(VERSUS.search(term) or FUN.search(f"{term} {about}"))
+def is_fun(term: str, about: str = "", links: tuple | list = ()) -> bool:
+    """Sport or show business, by the words, or because more than half of the news links are in such a section or site."""
+    where = [re.sub(r"^https?://", "", u).split("?")[0] for u in links]
+    return bool(VERSUS.search(term) or FUN.search(f"{term} {about}") or 2 * sum(bool(FUN_LINK.search(u)) for u in where) > len(where) > 0)
 
 
 def _now() -> datetime:
@@ -76,12 +90,20 @@ def _iso(t: datetime) -> str:
 
 # ---------------------------------------------------------------------------------------------- the lists
 
+def newsnow(s: dict) -> str:
+    """The address of your own newsnow copy, if any. The public one says no to programs, so it does not count."""
+    url = str(s.get("trending_china_url") or "")
+    return "" if "newsnow.busiyi.world" in url else url
+
+
+def china_lists(s: dict) -> dict[str, str]:
+    """China's hot lists that can be read: id and name."""
+    return {} if not s.get("trending_china_on", True) else CHINA if newsnow(s) else {k: CHINA[k] for k in ARCHIVES}
+
+
 def lists(s: dict) -> list[tuple[str, str]]:
     """(place, list) pairs to read."""
-    out = [(p, "google") for p in s.get("trending_countries") or [] if p in PLACES]
-    if s.get("trending_china_on", True):
-        out += [("CHN", k) for k in CHINA]
-    return out
+    return [(p, "google") for p in s.get("trending_countries") or [] if p in PLACES] + [("CHN", k) for k in china_lists(s)]
 
 
 def traffic(text: str | None) -> int | None:
@@ -125,15 +147,37 @@ def parse_china(data: dict) -> list[dict]:
     return out
 
 
-def fetch(http, s: dict, place: str, lst: str) -> list[dict]:
-    if lst == "google":
-        url, params = GOOGLE, {"geo": PLACES[place][0]}
-    else:
-        url, params = s.get("trending_china_url") or config.DEFAULTS["trending_china_url"], {"id": lst}
+MONTHS = {m: i for i, m in enumerate("Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(), 1)}
+
+
+def parse_archive(text: str, top: int = CHINA_TOP) -> tuple[list[dict], datetime | None]:
+    """(items, when the archive was written). Weibo's first line is one the site pins there, with no place: left out."""
+    m = re.search(r"最后更新时间 \w{3} (\w{3}) (\d+) (\d{4}) (\d+):(\d+):(\d+) GMT([+-])(\d\d)(\d\d)", text)
+    when = None
+    if m and m[1] in MONTHS:
+        off = timedelta(hours=int(m[8]), minutes=int(m[9])) * (1 if m[7] == "+" else -1)
+        when = datetime(int(m[3]), MONTHS[m[1]], int(m[2]), int(m[4]), int(m[5]), int(m[6]), tzinfo=timezone(off)).astimezone(timezone.utc)
+    out = []
+    for title, url in re.findall(r"^\d+\. +\[(.+)\]\((https?://[^\s)]+)\)", text, re.M):
+        term = collect.plain(title, 200)
+        if term and "Refer=new_time" not in url:
+            out.append({"term": term, "traffic": None, "links": [], "url": url.replace(".com//", ".com/")})
+    return out[:top], when
+
+
+def fetch(http, s: dict, place: str, lst: str) -> tuple[list[dict], datetime | None]:
+    """(items, when they were read, if not now)."""
+    own = newsnow(s) if lst != "google" else ""
+    url, params = ((GOOGLE, {"geo": PLACES[place][0]}) if lst == "google" else (own, {"id": lst}) if own else (ARCHIVES[lst][0], None))
     collect.polite_wait(url)
     r = http.get(url, params=params)
     r.raise_for_status()
-    return parse_google(r.content) if lst == "google" else parse_china(r.json())
+    if lst == "google" or own:
+        return (parse_google(r.content) if lst == "google" else parse_china(r.json())), None
+    items, when = parse_archive(r.content.decode("utf-8", "replace"), ARCHIVES[lst][1])
+    if when and _now() - when > timedelta(hours=ARCHIVE_HOURS):
+        raise ValueError(f"the archive has not been updated since {when:%d %B}")
+    return items, when and min(when, _now())
 
 
 def store(con, place: str, lst: str, items: list[dict], now: datetime) -> int:
@@ -159,7 +203,7 @@ def store(con, place: str, lst: str, items: list[dict], now: datetime) -> int:
                         (stamp, rank, min(rank, r["best_rank"]), max(it["traffic"] or 0, r["traffic"] or 0) or None,
                          json.dumps(path), json.dumps(links, ensure_ascii=False), r["id"]))
         else:
-            fun = is_fun(it["term"], " ".join(x["title"] for x in it["links"]))
+            fun = is_fun(it["term"], " ".join(x["title"] for x in it["links"]), [x["url"] for x in it["links"]])
             con.execute("INSERT INTO trends(place, list, term, traffic, url, links, first_at, last_at, on_now, rank, best_rank, path, fun) "
                         "VALUES (?,?,?,?,?,?,?,?,1,?,?,?,?)",
                         (place, lst, it["term"], it["traffic"], it["url"], json.dumps(it["links"], ensure_ascii=False), stamp, stamp,
@@ -188,9 +232,9 @@ def run(con, s: dict, http: httpx.Client | None = None, ollama=None) -> int:
                 continue
             if (_now() - start).total_seconds() > RUN_SECONDS:
                 break
-            stamp, items, error, refused = _iso(_now()), [], None, None
+            stamp, items, when, error, refused = _iso(_now()), [], None, None, None
             try:
-                items = fetch(http, s, place, lst)
+                items, when = fetch(http, s, place, lst)
                 error = None if items else "the list came back empty"
             except httpx.HTTPStatusError as exc:
                 error = f"HTTP {exc.response.status_code}"
@@ -202,11 +246,11 @@ def run(con, s: dict, http: httpx.Client | None = None, ollama=None) -> int:
                 error = str(exc)[:200] or type(exc).__name__
             with con:
                 if items:
-                    n += store(con, place, lst, items, _now())
+                    n += store(con, place, lst, items, when or _now())
                 con.execute("INSERT INTO trend_lists(place, list, tried_at, ok_at, items, error, refused_at) VALUES (?,?,?,?,?,?,?) "
                             "ON CONFLICT(place, list) DO UPDATE SET tried_at=excluded.tried_at, ok_at=COALESCE(excluded.ok_at, ok_at), "
                             "items=excluded.items, error=excluded.error, refused_at=excluded.refused_at",
-                            (place, lst, stamp, stamp if items else None, len(items), error, refused))
+                            (place, lst, stamp, (_iso(when) if when else stamp) if items else None, len(items), error, refused))
     finally:
         if own:
             http.close()
@@ -228,7 +272,7 @@ def words(con, s: dict, client=None) -> int:
     (heavy step: idle time and quiet hours). Until then the words of an item decide whether it is sport."""
     if not (s.get("trending_on", True) and s.get("translate_on", True)) or gpu.paused():
         return 0
-    todo = con.execute("SELECT id, place, list, term, links FROM trends WHERE kind IS NULL AND last_at>=? ORDER BY last_at DESC, rank LIMIT ?",
+    todo = con.execute("SELECT id, place, list, term, links FROM trends WHERE (kind IS NULL OR en IS NULL) AND last_at>=? ORDER BY last_at DESC, rank LIMIT ?",
                        (_iso(_now() - timedelta(days=2)), WORDS_PER_RUN)).fetchall()
     if not todo:
         return 0
@@ -236,6 +280,7 @@ def words(con, s: dict, client=None) -> int:
     own = client is None
     client = client or httpx.Client()
     n = 0
+    papers = {re.sub(r"\s*\(.*?\)", "", r[0]).casefold() for r in con.execute("SELECT name FROM outlets WHERE name IS NOT NULL")}
     try:
         model = translate.pick_model(client, url, s.get("translate_model", ""))
         if not model:
@@ -243,7 +288,7 @@ def words(con, s: dict, client=None) -> int:
         size = max(1, int(s.get("translate_batch", 10)))
         for k in range(0, len(todo), size):
             part = todo[k:k + size]
-            items = [{"i": i, "language": translate.LANG_NAMES.get(lang := language(r["place"], r["list"], r["term"]), lang), "h": r["term"],
+            items = [{"i": i, "language": LANG.get(lang := language(r["place"], r["list"], r["term"]), lang), "h": r["term"],
                       "l": next((x["title"] for x in json.loads(r["links"] or "[]")), "")} for i, r in enumerate(part)]
             try:
                 with gpu.GUARD.using(client, model, "chat", url):
@@ -258,10 +303,13 @@ def words(con, s: dict, client=None) -> int:
                 for i, r in enumerate(part):
                     if i in got:
                         en, about, kind = got[i]
+                        en = r["term"] if items[i]["language"] == "English" else in_english(en)
+                        if kind == "news" and r["term"].casefold() in papers:      # someone opening a newspaper, not news
+                            kind = "daily"
                         # matched again on the English, as an English-only embedding model could not before
                         con.execute("UPDATE trends SET en=?, about=?, kind=?, fun=?, how=CASE WHEN how='link' THEN how END, "
                                     "sim=CASE WHEN how='link' THEN sim END, story_id=CASE WHEN how='link' THEN story_id END WHERE id=?",
-                                    (en[:200], about[:300] or None, kind, int(kind in ("sport", "show")), r["id"]))
+                                    (en[:200], in_english(about)[:300] or None, kind, int(kind in ("sport", "show")), r["id"]))
                         n += 1
     finally:
         if own:
@@ -271,15 +319,25 @@ def words(con, s: dict, client=None) -> int:
     return n
 
 
+LANG = {**translate.LANG_NAMES, "en": "English"}
 KINDS = ("news", "sport", "show", "daily")
-SYSTEM = ("You sort and translate things people search for online. Each item has the search (h), its language, and a headline "
-          "found beside it (l), which can be empty or about something else. For each item give: h, the search in plain English "
-          "(keep names); l, the headline in plain English, empty when there is none; k, one of: news (politics, war, economy, "
-          "companies, disasters, crime, health, science, technology, society), sport (teams, players, matches, darts, racing), "
-          "show (celebrities, royals, films, TV, music, games, lotteries), daily (weather forecasts, timetables, jobs, exam "
-          "results, shopping, public holidays, how to do something). Go by what most people searching it that day want. Reply with "
-          "JSON only: {\"items\": [{\"i\": <number>, \"h\": <search>, \"l\": <headline>, \"k\": <kind>}]} with one entry for "
-          "every item you were given.")
+SYSTEM = ("You sort things people search for online and put them into English. Each item has the search (h), the language it is "
+          "probably in, and a headline found beside it (l), which can be empty or about something else. For each item give: "
+          "en, the search in English: translate every ordinary word (vaccin is vaccine, deprem is earthquake, куба is Cuba) and "
+          "write names the way English-language newspapers do (카리나 is Karina), never in another alphabet; "
+          "t, the headline translated into English, empty when there is none; "
+          "k, one of: news (politics, war, economy, companies, disasters, crime, health, science, technology, society), sport "
+          "(teams, players, matches, darts, racing), show (celebrities, royals, films, TV, music, games, lotteries), daily "
+          "(weather forecasts, timetables, jobs, exam results, shopping, public holidays, how to do something, or just opening a "
+          "newspaper, news site or TV channel). Go by what most people searching it that day want. Reply with JSON only: "
+          "{\"items\": [{\"i\": <number>, \"en\": <search in English>, \"t\": <headline in English>, \"k\": <kind>}]} with one entry "
+          "for every item you were given.")
+FOREIGN = re.compile(r"[^\W\d_A-Za-z\u00c0-\u024f\u1e00-\u1eff]")      # a letter of another alphabet
+
+
+def in_english(text: str) -> str:
+    """The model's English, or nothing when it left another alphabet in it."""
+    return "" if FOREIGN.search(text) else text
 
 
 def _ask(client, url: str, model: str, items: list[dict], think) -> dict[int, tuple[str, str, str]]:
@@ -295,14 +353,24 @@ def _ask(client, url: str, model: str, items: list[dict], think) -> dict[int, tu
     for x in rows if isinstance(rows, list) else []:
         i = x.get("i") if isinstance(x, dict) else None
         if i in known and x.get("k") in KINDS:
-            out[i] = (str(x.get("h") or "").strip() or known[i]["h"], str(x.get("l") or "").strip(), x["k"])
+            out[i] = (str(x.get("en") or "").strip(), str(x.get("t") or "").strip(), x["k"])
     return out
 
 
 # ---------------------------------------------------------------------------------------------- matching
 
-MATCH = {"bge-m3": 0.70}   # tried on a day's real searches and stories, December 2026: right pairs were 0.72-0.94, wrong ones up to 0.66
-MATCH_OTHER = 0.86
+# how close, and how close without a word in common. Checked on 180 pairs of a day in December 2026: from 0.76 nearly all were
+# right; from 0.70 to 0.76 about 1 in 4 was not (front pages, lottery draws, holidays), and those rarely shared a word
+MATCH = {"bge-m3": (0.70, 0.76)}
+MATCH_OTHER = (0.86, 0.86)
+COMMON = set("about after against all and are before but can day days december for from had has have her his home how into its january latest "
+             "live may more most new news not now off one out over says say she than that the their them then they this today two update "
+             "was watch were what when where which who why will with year years you".split())
+
+
+def words_of(*texts: str | None) -> set[str]:
+    """The telling words of some texts, cut to six letters so that attack and attacks agree."""
+    return {w[:6] for t in texts for w in re.findall(r"[^\W\d_]{3,}", (t or "").lower()) if w not in COMMON}
 
 
 def texts_of(r, multilingual: bool) -> list[str]:
@@ -319,7 +387,7 @@ def texts_of(r, multilingual: bool) -> list[str]:
 def match(con, s: dict, client=None) -> int:
     """Tie the items of the last two days to our stories. Items without a story are tried again, as stories come later."""
     now = _now()
-    rows = con.execute("SELECT id, place, list, term, en, about, links FROM trends WHERE last_at>=? AND (how IS NULL OR how<>'link') "
+    rows = con.execute("SELECT id, place, list, term, en, about, kind, links FROM trends WHERE last_at>=? AND (how IS NULL OR how<>'link') "
                        "ORDER BY last_at DESC, rank LIMIT 3000", (_iso(now - timedelta(days=2)),)).fetchall()
     n, left = 0, []
     with con:
@@ -344,22 +412,31 @@ def match(con, s: dict, client=None) -> int:
     base = model.split("/")[-1].split(":")[0]
     multi = any(base.startswith(m) for m in group.MULTILINGUAL)
     vecs = _vectors(con, s, model, {(r["id"], k): t for r in left for k, t in enumerate(texts_of(r, multi))}, client)
-    st = con.execute("SELECT st.id, sv.v FROM stories st JOIN vec.svec sv ON sv.story_id=st.id WHERE st.status<>'merged' AND st.last_seen>=?",
+    st = con.execute("SELECT st.id, st.title, sv.v FROM stories st JOIN vec.svec sv ON sv.story_id=st.id WHERE st.status<>'merged' AND st.last_seen>=?",
                      (_iso(now - timedelta(days=STORY_DAYS)),)).fetchall()
     if not vecs or not st:
         return n
     M = np.stack([group.unit(group.unpack32(x["v"])) for x in st])
-    at = float(s.get("trending_match") or MATCH.get(base, MATCH_OTHER))
+    at, sure = (float(s["trending_match"]),) * 2 if s.get("trending_match") else MATCH.get(base, MATCH_OTHER)
     keys = list(vecs)
     S = np.stack([vecs[k] for k in keys]) @ M.T
     best: dict[int, tuple[float, int]] = {}
     for k, (tid, _) in enumerate(keys):                 # the closest story to any of its headlines
         j = int(np.argmax(S[k]))
         best[tid] = max(best.get(tid, (-1.0, 0)), (float(S[k, j]), j))
+    item = {r["id"]: r for r in left}
+
+    def same(tid: int, sid: int) -> bool:
+        r = item[tid]                                   # the weather, a lottery or a gold price is never the story of another day
+        return r["kind"] != "daily" and bool(words_of(r["en"], r["about"], r["term"], *(x["title"] for x in json.loads(r["links"] or "[]")))
+                                             & words_of(translate.english_title(con, titles[sid], story_id=sid)))
+    titles = {x["id"]: x["title"] or "" for x in st}
     with con:
         for tid, (sim, j) in best.items():
-            con.execute("UPDATE trends SET story_id=?, how='meaning', sim=? WHERE id=?", (st[j]["id"] if sim >= at else None, round(sim, 4), tid))
-            n += sim >= at
+            sid = st[j]["id"]
+            ok = sim >= sure or (sim >= at and same(tid, sid))
+            con.execute("UPDATE trends SET story_id=?, how='meaning', sim=? WHERE id=?", (sid if ok else None, round(sim, 4), tid))
+            n += ok
     return n
 
 

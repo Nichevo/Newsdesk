@@ -1,9 +1,12 @@
 """Phone messages through ntfy, a trial: only the very biggest news. Off until switched on at System > Phone alerts.
 
-Two things send a message:
+Three things send a message:
 - big: a story carried by LEVELS[level] or more different outlets within a day of its start. Stories with no topic
   (sport, show business, deaths of stars) never count, however big. Tried on eight real days in December 2026, 50 outlets
   meant about one message a day and 40 about two.
+- surge: a story already running for longer, carried by that many outlets within SURGE_HOURS, and by SURGE_TIMES as many as in
+  its busiest such stretch of the two days before. The news of a strike joins the story about the threats before it, so its
+  first day says nothing. Tried on ten real days and 36 much-covered subjects: it found the one strike and nothing else.
 - jump: a storyline you pressed Watch on that is far above its usual day (the Desk's alert), when a story of the last day
   behind it has JUMP_OUTLETS or more outlets. Pilot storylines do not count: nobody chose those.
 
@@ -14,6 +17,7 @@ is long and random (state/ntfy.json). A message holds only the headline, the num
 
 from __future__ import annotations
 
+import bisect
 import json
 import logging
 import secrets
@@ -27,6 +31,7 @@ log = logging.getLogger("newsdesk.push")
 LEVELS = {"biggest": 50, "big": 40}         # different outlets within WITHIN_HOURS of the start
 LEVEL_WORDS = {"biggest": "Only the very biggest", "big": "Big stories too"}
 WITHIN_HOURS = 24
+SURGE_HOURS, SURGE_TIMES, SURGE_BACK = 6, 2, 48     # a running story: outlets in 6 hours, against its busiest 6 hours of the 2 days before
 JUMP_OUTLETS = 25
 RETRY_MINUTES = 60
 FRESH_HOURS = 18                            # older than this is no news any more (it covers a night's quiet hours)
@@ -77,28 +82,70 @@ def switched_on() -> None:
 
 # ---------------------------------------------------------------------------------------------- what counts
 
+OUTLETS_OF = ("FROM story_articles sa JOIN articles a ON a.id=sa.article_id JOIN sources src ON src.id=a.source_id "
+              "JOIN outlets o ON o.id=src.outlet_id WHERE sa.story_id=? AND a.seen_at>? AND a.seen_at<=?")
+
+
+def _big(con, st, need: int, since: datetime, now: datetime) -> dict | None:
+    """A new story that reached `need` outlets within a day of its start."""
+    start = datetime.fromisoformat(st["first_seen"])
+    if start < since - timedelta(hours=WITHIN_HOURS):
+        return None
+    firsts = con.execute(f"SELECT MIN(a.seen_at) t, o.country {OUTLETS_OF} GROUP BY COALESCE(o.family, o.id) ORDER BY t",
+                         (st["id"], "", _iso(start + timedelta(hours=WITHIN_HOURS)))).fetchall()
+    if len(firsts) < need or not (_iso(since) <= firsts[need - 1]["t"] <= _iso(now)):
+        return None
+    at = firsts[need - 1]["t"]
+    by = [f for f in firsts if f["t"] <= _iso(now)]
+    hours = max(1, round((datetime.fromisoformat(at) - start).total_seconds() / 3600))
+    return {"kind": "big", "at": at, "title": translate.english_title(con, st["title"], story_id=st["id"]),
+            "why": f"{len(by)} outlets in {len({f['country'] for f in by if f['country']})} countries; "
+                   f"it reached {need} outlets {hours} hour{'' if hours == 1 else 's'} after it started"}
+
+
+def _surges(con, st, need: int, since: datetime, now: datetime) -> list[dict]:
+    """The times a story older than a day suddenly grew, looked at every half hour (always the same half hours, so a later run
+    finds the same moment again)."""
+    start = datetime.fromisoformat(st["first_seen"]).timestamp()
+    if start > now.timestamp() - WITHIN_HOURS * 3600:
+        return []
+    step, wide, back = 1800, SURGE_HOURS * 3600, SURGE_BACK * 3600
+    first = max(since.timestamp(), start + WITHIN_HOURS * 3600) // step * step + step
+    rows = [(group.ts(r["t"]), r["o"], r["country"]) for r in con.execute(
+        f"SELECT a.seen_at t, COALESCE(o.family, o.id) o, o.country {OUTLETS_OF} ORDER BY t",
+        (st["id"], _iso(datetime.fromtimestamp(first - 2 * wide - back, timezone.utc)), _iso(now)))]
+    if len({r[1] for r in rows}) < need:
+        return []
+    times = [r[0] for r in rows]
+    within = lambda t: rows[bisect.bisect_right(times, t - wide):bisect.bisect_right(times, t)]  # noqa: E731
+    count = {t: len({r[1] for r in within(t)}) for t in range(int(first - wide - back), int(now.timestamp()) + 1, step)}
+    out, quiet_until = [], 0
+    for t in range(int(first), int(now.timestamp()) + 1, step):
+        if t < quiet_until or count[t] < need or count[t] < SURGE_TIMES * max(count[k] for k in range(t - wide - back, t - wide + 1, step)):
+            continue
+        quiet_until = t + back
+        got = within(t)
+        days = round((t - start) / 86400)
+        a, b = _iso(datetime.fromtimestamp(t - wide, timezone.utc)), _iso(datetime.fromtimestamp(t, timezone.utc))
+        out.append({"kind": "surge", "at": b,
+                    "title": group.headline(con, st["id"], a, b) or translate.english_title(con, st["title"], story_id=st["id"]),
+                    "why": f"{count[t]} outlets in {len({r[2] for r in got if r[2]})} countries within {SURGE_HOURS} hours, "
+                           f"in a story running for {days} day{'' if days == 1 else 's'}"})
+    return out
+
+
 def moments(con, s: dict, since: datetime, now: datetime | None = None) -> list[dict]:
     """Everything that earned a message since a time, oldest first, before the caps."""
     now = now or _now()
     need = LEVELS.get(s.get("ntfy_level"), LEVELS["biggest"])
     out = []
-    for st in con.execute("SELECT id, title, first_seen, themes, countries FROM stories WHERE status<>'merged' AND outlets>=? AND first_seen>=?",
-                          (need, _iso(since - timedelta(hours=WITHIN_HOURS)))).fetchall():
+    for st in con.execute("SELECT id, title, first_seen, themes FROM stories WHERE status<>'merged' AND outlets>=? AND last_seen>=?", (need, _iso(since))).fetchall():
         if not [t for t in (st["themes"] or "").split(",") if t in themes.NAMES]:
             continue
-        end = _iso(datetime.fromisoformat(st["first_seen"]) + timedelta(hours=WITHIN_HOURS))
-        firsts = con.execute("SELECT MIN(a.seen_at) t, o.country FROM story_articles sa JOIN articles a ON a.id=sa.article_id JOIN sources src ON src.id=a.source_id "
-                             "JOIN outlets o ON o.id=src.outlet_id WHERE sa.story_id=? AND a.seen_at<=? GROUP BY o.id ORDER BY t", (st["id"], end)).fetchall()
-        if len(firsts) < need or not (_iso(since) <= firsts[need - 1]["t"] <= _iso(now)):
-            continue
-        at = firsts[need - 1]["t"]
-        by = [f for f in firsts if f["t"] <= _iso(now)]
-        hours = max(1, round((datetime.fromisoformat(at) - datetime.fromisoformat(st["first_seen"])).total_seconds() / 3600))
         line = con.execute("SELECT storyline_id FROM storyline_stories WHERE story_id=? LIMIT 1", (st["id"],)).fetchone()
-        out.append({"kind": "big", "at": at, "story_id": st["id"], "storyline_id": line[0] if line else None,
-                    "title": translate.english_title(con, st["title"], story_id=st["id"]),
-                    "why": f"{len(by)} outlets in {len({f['country'] for f in by if f['country']})} countries; "
-                           f"it reached {need} outlets {hours} hour{'' if hours == 1 else 's'} after it started"})
+        for m in [_big(con, st, need, since, now), *_surges(con, st, need, since, now)]:
+            if m:
+                out.append({**m, "story_id": st["id"], "storyline_id": line[0] if line else None})
     for a in con.execute("SELECT a.at, a.what, a.storyline_id, l.title FROM alerts a JOIN storylines l ON l.id=a.storyline_id "
                          "WHERE a.kind='jump' AND l.watched=1 AND l.pilot=0 AND a.at>=? AND a.at<=?", (_iso(since), _iso(now))).fetchall():
         st = con.execute("SELECT st.id, st.title, st.outlets FROM storyline_stories ls JOIN stories st ON st.id=ls.story_id WHERE ls.storyline_id=? "
@@ -108,7 +155,7 @@ def moments(con, s: dict, since: datetime, now: datetime | None = None) -> list[
             line = translate.english_title(con, a["title"], storyline_id=a["storyline_id"])
             out.append({"kind": "jump", "at": a["at"], "story_id": st["id"], "storyline_id": a["storyline_id"],
                         "title": translate.english_title(con, st["title"], story_id=st["id"]), "why": f"You watch {line}: {a['what']}"})
-    return sorted(out, key=lambda d: (d["at"], d["kind"] != "big"))
+    return sorted(out, key=lambda d: (d["at"], d["kind"] == "jump"))
 
 
 def quiet(s: dict, local: datetime) -> bool:
@@ -118,9 +165,10 @@ def quiet(s: dict, local: datetime) -> bool:
 
 
 def _blocked(m: dict, sent: list[dict], at: datetime) -> bool:
-    """Said already: the same story, or its storyline within a day."""
+    """Said already: the same story (a surge: within two days), or its storyline within a day."""
     for p in sent:
-        if m["story_id"] and p["story_id"] == m["story_id"]:
+        if m["story_id"] and p["story_id"] == m["story_id"] and (
+                m["kind"] != "surge" or at - datetime.fromisoformat(p["at"]) < timedelta(hours=SURGE_BACK)):
             return True
         if m["storyline_id"] and p["storyline_id"] == m["storyline_id"] and at - datetime.fromisoformat(p["at"]) < timedelta(days=1):
             return True
@@ -198,7 +246,7 @@ def run(con, s: dict, http: httpx.Client | None = None, now: datetime | None = N
             break
         if _blocked(m, sent, now):
             continue
-        err = send(s, m["title"], m["why"] + ".", article_link(con, m["story_id"]), 4 if m["kind"] == "big" else 3, http)
+        err = send(s, m["title"], m["why"] + ".", article_link(con, m["story_id"]), 3 if m["kind"] == "jump" else 4, http)
         with con:
             con.execute("INSERT INTO pushes(at, day, kind, story_id, storyline_id, title, why, ok, error) VALUES (?,?,?,?,?,?,?,?,?)",
                         (_iso(now), day, m["kind"], m["story_id"], m["storyline_id"], m["title"], m["why"], int(not err), err))

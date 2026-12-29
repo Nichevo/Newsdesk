@@ -480,7 +480,7 @@ def get_stories(request: Request, days: float = Query(2, gt=0, le=90), min_outle
 
 @router.get("/stories/{story_id}", response_model=StoryReply)
 def get_story(request: Request, story_id: int, limit: int = Query(100, ge=1, le=500, description="Articles to list")) -> dict:
-    """One story: its articles, what happened, and the claims about it with who said them."""
+    """One story: its articles (newest first), what happened, and the claims about it with who said them."""
     def run(con):
         base, sid = _base(request), _story_id(con, story_id)
         d = stories.story(con, sid)

@@ -111,6 +111,9 @@ def list_stories(con, days: float = 2, min_outlets: int = 2, country: str = "", 
             "all": allt["n"], "multi": allt["multi"] or 0, "wide": allt["wide"] or 0}
 
 
+LISTED = 500             # articles listed for one story, newest first; the counts are over all of them
+
+
 def story(con, sid: int) -> dict | None:
     st = con.execute("SELECT st.*, l.id line_id, l.title line_title FROM stories st LEFT JOIN storyline_stories ls "
                      "ON ls.story_id=st.id LEFT JOIN storylines l ON l.id=ls.storyline_id WHERE st.id=?", (sid,)).fetchone()
@@ -119,11 +122,15 @@ def story(con, sid: int) -> dict | None:
     if st["status"] == "merged" and st["merged_into"]:
         return {"merged_into": st["merged_into"]}
     arts = con.execute(
+        "SELECT a.language, a.seen_at, o.name outlet, o.ownership, o.country outlet_country, o.id outlet_id, o.lean outlet_lean, "
+        "o.establishment outlet_est FROM story_articles sa JOIN articles a ON a.id=sa.article_id JOIN sources s ON s.id=a.source_id "
+        "LEFT JOIN outlets o ON o.id=s.outlet_id WHERE sa.story_id=?", (sid,)).fetchall()
+    listed = con.execute(
         "SELECT a.id, a.headline, a.url, a.language, a.seen_at, a.wire_of, a.unchecked, sa.distance, o.name outlet, o.ownership, "
         "o.country outlet_country, o.id outlet_id, o.lean outlet_lean, o.establishment outlet_est, "
         "(SELECT t.text FROM translations t WHERE t.article_id=a.id AND t.field='headline' ORDER BY t.made_at DESC LIMIT 1) en "
         "FROM story_articles sa JOIN articles a ON a.id=sa.article_id JOIN sources s ON s.id=a.source_id "
-        "LEFT JOIN outlets o ON o.id=s.outlet_id WHERE sa.story_id=? ORDER BY a.seen_at LIMIT 500", (sid,)).fetchall()
+        "LEFT JOIN outlets o ON o.id=s.outlet_id WHERE sa.story_id=? ORDER BY a.seen_at DESC, a.id DESC LIMIT ?", (sid, LISTED)).fetchall()
     by = lambda k: sorted(_count(arts, k).items(), key=lambda kv: -kv[1])
     hours: dict[str, int] = {}
     for a in arts:
@@ -147,7 +154,7 @@ def story(con, sid: int) -> dict | None:
                        "WHERE x.story_id=? ORDER BY x.articles DESC", (sid,)).fetchall()
     std["entities"] = [dict(r) for r in ents]
     std["entity_names"] = "|".join(r["name"] for r in ents)
-    return {"story": std, "articles": [dict(a) for a in arts], "company_news": company.for_story(con, sid), "tone": slant.story_tone(con, sid), "languages": by("language"),
+    return {"story": std, "articles": [dict(a) for a in listed], "company_news": company.for_story(con, sid), "tone": slant.story_tone(con, sid), "languages": by("language"),
             "by_lean": by_lean, "by_est": by_est, "score": score.latest_parts(con, sid),
             "score_history": score.history(con, sid),
             "ownership": by("ownership"), "from": by("outlet_country"), "hours": sorted(hours.items()),

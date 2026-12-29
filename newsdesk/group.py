@@ -32,6 +32,7 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import sqlite3
 import tomllib
 from collections import Counter
 from datetime import datetime, timedelta, timezone
@@ -598,18 +599,48 @@ def refresh(con, story_ids: set[int]) -> None:
                         "WHERE id=?", (story_title(con, sid), ",".join(top), st["f"], st["t"], st["n"], st["o"], st["l"], sid))
 
 
+TITLE_DAYS = 2          # a story running for longer than this is named after its last day: "threatens" becomes "attacks"
+TITLE_LEAST = 5         # with at least this many pieces in that day
+
+
 def story_title(con, sid: int) -> str:
-    """The English headline of the member closest to the story's centre (wire copies count with their original)."""
-    sv = con.execute("SELECT v FROM vec.svec WHERE story_id=?", (sid,)).fetchone()
-    rows = con.execute(
-        "SELECT a.id, a.headline, a.language, v.v, "
-        "(SELECT t.text FROM translations t WHERE t.article_id=a.id AND t.field='headline' ORDER BY t.made_at DESC LIMIT 1) en "
-        "FROM story_articles sa JOIN articles a ON a.id=sa.article_id LEFT JOIN vec.avec v ON v.article_id=a.id "
-        "WHERE sa.story_id=? AND a.wire_of IS NULL LIMIT 300", (sid,)).fetchall()
-    if not rows:
+    """The English headline of the member closest to the story's centre (wire copies count with their original); for a story
+    running for days, the one closest to the middle of its last day."""
+    span = con.execute("SELECT MIN(a.seen_at) f, MAX(a.seen_at) t FROM story_articles sa JOIN articles a ON a.id=sa.article_id "
+                       "WHERE sa.story_id=? AND a.wire_of IS NULL", (sid,)).fetchone()
+    if not span["f"]:
         return "(untitled)"
+    if ts(span["t"]) - ts(span["f"]) > TITLE_DAYS * 86400:
+        day = datetime.fromtimestamp(ts(span["t"]) - 86400, timezone.utc).isoformat(timespec="seconds")
+        late = headline(con, sid, day, span["t"], TITLE_LEAST)
+        if late:
+            return late
+    return headline(con, sid) or "(untitled)"
+
+
+def headline(con, sid: int, since: str = "", until: str = "9", least: int = 1) -> str | None:
+    """The headline closest to the middle of a story's articles, or of those collected after `since` up to `until`, in English
+    where there is any. None when there are fewer than `least`."""
+    try:
+        attach(con)                     # the pages come with a connection that has not opened the vectors
+        v, join = "v.v", "LEFT JOIN vec.avec v ON v.article_id=a.id "
+    except sqlite3.OperationalError:    # none made yet: the newest headline has to do
+        v, join, since = "NULL v", "", since or "0"
+    rows = con.execute(
+        f"SELECT a.id, a.headline, a.language, {v}, "
+        "(SELECT t.text FROM translations t WHERE t.article_id=a.id AND t.field='headline' ORDER BY t.made_at DESC LIMIT 1) en "
+        f"FROM story_articles sa JOIN articles a ON a.id=sa.article_id {join}"
+        "WHERE sa.story_id=? AND a.wire_of IS NULL AND a.seen_at>? AND a.seen_at<=? ORDER BY a.seen_at DESC LIMIT 300", (sid, since, until)).fetchall()
+    if len(rows) < max(1, least):
+        return None
+    if since:
+        vs = [unpack16(r["v"]).astype(np.float32) for r in rows if r["v"] is not None]
+        vs = [v for v in vs if v.shape == vs[0].shape]
+        c = unit(np.sum(vs, axis=0)) if vs else None
+    else:
+        sv = con.execute("SELECT v FROM vec.svec WHERE story_id=?", (sid,)).fetchone()
+        c = unit(unpack32(sv[0])) if sv else None
     best, score = rows[0], -9.0
-    c = unit(unpack32(sv[0])) if sv else None
     for r in rows:
         sc = float(unpack16(r["v"]) @ c) if (c is not None and r["v"] is not None and len(r["v"]) // 2 == c.shape[0]) else 0.0
         sc += 0.02 if (r["language"] == "en" or r["en"]) else 0.0

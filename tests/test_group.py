@@ -307,3 +307,29 @@ def test_storylines_about_the_same_thing_are_joined():
         assert {r[0] for r in con.execute("SELECT story_id FROM storyline_stories WHERE storyline_id=?", (ids[0],))} >= {sids[0], sids[1]}
         assert group.merge_storylines(con, {"storyline_merge": 0.835}) == 0
         assert con.execute("SELECT countries FROM storylines WHERE id=?", (ids[0],)).fetchone()[0] == "UKR"   # from its stories
+
+
+def test_a_running_story_is_named_after_its_last_day_and_lists_the_newest(monkeypatch):
+    setup_news()
+    now = datetime.now(timezone.utc)
+    ago = lambda **kw: (now - timedelta(**kw)).isoformat(timespec="seconds")  # noqa: E731
+    with db.opened() as con:
+        group.attach(con)
+        src = con.execute("SELECT id FROM sources LIMIT 1").fetchone()[0]
+        sid = con.execute("INSERT INTO stories(title, status, first_seen, last_seen) VALUES ('x','open',?,?)", (ago(days=5), ago(hours=1))).lastrowid
+        old, new = np.eye(1, 8, 0, dtype=np.float32)[0], np.eye(1, 8, 1, dtype=np.float32)[0]
+        for i in range(40):
+            late = i >= 34
+            aid = con.execute("INSERT INTO articles(source_id, url, url_key, language, seen_at, headline) VALUES (?,?,?,'en',?,?)",
+                              (src, f"https://r/{i}", f"r/{i}", ago(hours=40 - i) if late else ago(days=5, minutes=-i), "Island attacked" if late else "Threats grow")).lastrowid
+            con.execute("INSERT INTO story_articles(story_id, article_id) VALUES (?,?)", (sid, aid))
+            con.execute("INSERT INTO vec.avec(article_id, model, v) VALUES (?,'m',?)", (aid, group.pack16(new if late else old)))
+        con.execute("INSERT INTO vec.svec(story_id, v, n) VALUES (?,?,40)", (sid, group.pack32(34 * old + 6 * new)))
+        con.commit()
+        assert group.story_title(con, sid) == "Island attacked"
+        con.execute("UPDATE articles SET seen_at=? WHERE headline='Threats grow'", (ago(hours=30),))
+        assert group.story_title(con, sid) == "Threats grow"                       # not running for days: the whole story's middle
+        monkeypatch.setattr(stories, "LISTED", 6)
+        d = stories.story(con, sid)
+        assert len(d["articles"]) == 6 and [a["seen_at"] for a in d["articles"]] == sorted((a["seen_at"] for a in d["articles"]), reverse=True)
+        assert sum(n for _, n in d["hours"]) == 40 and sum(n for _, n in d["languages"]) == 40

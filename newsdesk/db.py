@@ -702,10 +702,16 @@ ALTER TABLE fetches ADD COLUMN elsewhere INTEGER;      -- items left out because
 ALTER TABLE fetches ADD COLUMN elsewhere_sites TEXT;   -- JSON: those sites and how many links each had
 """
 
+SCHEMA_V23 = """
+DELETE FROM trend_lists WHERE place='CHN';             -- a refusal by newsnow says nothing about the archives read instead
+UPDATE trends SET en=NULL WHERE en=term AND kind IS NOT NULL AND last_at>=strftime('%Y-%m-%dT%H:%M:%S', 'now', '-2 days')
+  AND (place NOT IN ('NZL','AUS','USA','GBR','CAN','IRL','ZAF','NGA','KEN','IND','PHL') OR term GLOB '*[^ -~]*');   -- left in their own language: asked again
+"""
+
 
 MIGRATIONS: list[str] = [SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8, SCHEMA_V9,
                          SCHEMA_V10, SCHEMA_V11, SCHEMA_V12, SCHEMA_V13, SCHEMA_V14,
-                         SCHEMA_V15, SCHEMA_V16, SCHEMA_V17, SCHEMA_V18, SCHEMA_V19, SCHEMA_V20, SCHEMA_V21, SCHEMA_V22]
+                         SCHEMA_V15, SCHEMA_V16, SCHEMA_V17, SCHEMA_V18, SCHEMA_V19, SCHEMA_V20, SCHEMA_V21, SCHEMA_V22, SCHEMA_V23]
 
 
 def db_path() -> Path:

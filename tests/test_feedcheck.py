@@ -89,3 +89,9 @@ def test_it_can_be_switched_off(con):
 def test_the_built_in_list_marks_its_aggregators():
     from newsdesk import sources
     assert {o["id"] for o in sources.load() if o.get("links") == "any"} == {"techmeme", "hackernews"}
+
+
+def test_known_sister_sites_are_in_the_list():
+    from newsdesk import sources
+    by = {o["id"]: o for o in sources.load()}
+    assert "bbc.co.uk" in by["bbc_ru"]["sites"] and "fedscoop.com" in by["cyberscoop"]["sites"]
