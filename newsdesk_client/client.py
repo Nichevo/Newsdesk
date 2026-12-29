@@ -63,7 +63,7 @@ class Client:
                         sort=sort, limit=limit)["stories"]
 
     def story(self, story_id: int, limit: int = 100) -> dict:
-        """One story with `story`, `storyline`, `articles`, `events` and `claims`."""
+        """One story with `story`, `storyline`, `articles` (newest first), `events` and `claims`."""
         return self.get(f"/stories/{int(story_id)}", limit=limit)
 
     def story_sides(self, story_id: int, by: str = "region") -> list[dict]:

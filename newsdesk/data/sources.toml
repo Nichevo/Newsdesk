@@ -26,6 +26,7 @@ country = "GBR"
 lang = "en"
 ownership = "public"
 every = 30
+sites = ["bbc.com", "bbc.co.uk", "bbc.in"]
 feeds = [["world", "https://feeds.bbci.co.uk/news/world/rss.xml"], ["business", "https://feeds.bbci.co.uk/news/business/rss.xml"]]
 [[outlet]]
 id = "guardian"
@@ -216,6 +217,7 @@ name = "BBC Arabic"
 country = "GBR"
 lang = "ar"
 ownership = "public"
+sites = ["bbc.com", "bbc.co.uk", "bbc.in"]
 feeds = [["all", "https://feeds.bbci.co.uk/arabic/rss.xml"]]
 [[outlet]]
 id = "alarabiya"
@@ -269,6 +271,7 @@ name = "BBC Chinese"
 country = "GBR"
 lang = "zh"
 ownership = "public"
+sites = ["bbc.com", "bbc.co.uk", "bbc.in"]
 feeds = [["all", "https://feeds.bbci.co.uk/zhongwen/simp/rss.xml"]]
 [[outlet]]
 id = "rfi_zh"
@@ -323,6 +326,7 @@ name = "BBC Russian"
 country = "GBR"
 lang = "ru"
 ownership = "public"
+sites = ["bbc.com", "bbc.co.uk", "bbc.in"]
 feeds = [["all", "https://feeds.bbci.co.uk/russian/rss.xml"]]
 [[outlet]]
 id = "novaya_eu"
@@ -347,6 +351,7 @@ name = "BBC Mundo"
 country = "GBR"
 lang = "es"
 ownership = "public"
+sites = ["bbc.com", "bbc.co.uk", "bbc.in"]
 feeds = [["all", "https://feeds.bbci.co.uk/mundo/rss.xml"]]
 [[outlet]]
 id = "clarin"
@@ -486,6 +491,7 @@ name = "BBC News Brasil"
 country = "GBR"
 lang = "pt"
 ownership = "public"
+sites = ["bbc.com", "bbc.co.uk", "bbc.in"]
 feeds = [["all", "https://feeds.bbci.co.uk/portuguese/rss.xml"]]
 [[outlet]]
 id = "rtp"
@@ -518,6 +524,7 @@ name = "BBC Japanese"
 country = "GBR"
 lang = "ja"
 ownership = "public"
+sites = ["bbc.com", "bbc.co.uk", "bbc.in"]
 feeds = [["all", "https://feeds.bbci.co.uk/japanese/rss.xml"]]
 
 # ---------------- Hindi ----------------
@@ -527,6 +534,7 @@ name = "BBC Hindi"
 country = "GBR"
 lang = "hi"
 ownership = "public"
+sites = ["bbc.com", "bbc.co.uk", "bbc.in"]
 feeds = [["all", "https://feeds.bbci.co.uk/hindi/rss.xml"]]
 [[outlet]]
 id = "amar_ujala"
@@ -580,6 +588,7 @@ name = "BBC Turkce"
 country = "GBR"
 lang = "tr"
 ownership = "public"
+sites = ["bbc.com", "bbc.co.uk", "bbc.in"]
 feeds = [["all", "https://feeds.bbci.co.uk/turkce/rss.xml"]]
 [[outlet]]
 id = "cumhuriyet"
@@ -603,6 +612,7 @@ name = "BBC Persian"
 country = "GBR"
 lang = "fa"
 ownership = "public"
+sites = ["bbc.com", "bbc.co.uk", "bbc.in"]
 feeds = [["all", "https://feeds.bbci.co.uk/persian/rss.xml"]]
 [[outlet]]
 id = "tasnim"
@@ -659,6 +669,7 @@ name = "BBC Indonesia"
 country = "GBR"
 lang = "id"
 ownership = "public"
+sites = ["bbc.com", "bbc.co.uk", "bbc.in"]
 feeds = [["all", "https://feeds.bbci.co.uk/indonesia/rss.xml"]]
 
 # ---------------- Korean ----------------
@@ -682,6 +693,7 @@ name = "BBC Korean"
 country = "GBR"
 lang = "ko"
 ownership = "public"
+sites = ["bbc.com", "bbc.co.uk", "bbc.in"]
 feeds = [["all", "https://feeds.bbci.co.uk/korean/rss.xml"]]
 
 # ---------------- Ukrainian ----------------
@@ -712,6 +724,7 @@ name = "BBC Ukrainian"
 country = "GBR"
 lang = "uk"
 ownership = "public"
+sites = ["bbc.com", "bbc.co.uk", "bbc.in"]
 feeds = [["all", "https://feeds.bbci.co.uk/ukrainian/rss.xml"]]
 
 # ---------------- Hebrew ----------------
@@ -1512,6 +1525,7 @@ country = "USA"
 lang = "en"
 ownership = "independent"
 notes = "cyber security news"
+sites = ["fedscoop.com", "defensescoop.com", "statescoop.com"]
 feeds = [["security", "https://cyberscoop.com/feed/"]]
 [[outlet]]
 id = "krebs"

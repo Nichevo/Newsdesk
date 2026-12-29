@@ -55,7 +55,7 @@ def build(client: Client | None = None):
 
     @mcp.tool()
     def get_story(story_id: int, articles: int = 40) -> str:
-        """One story: its articles, what happened (events) and the claims made, with who said them and where versions differ."""
+        """One story: its articles, newest first, what happened (events) and the claims made, with who said them and where versions differ."""
         return safe(c.story, story_id, limit=articles)
 
     @mcp.tool()

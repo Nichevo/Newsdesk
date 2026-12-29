@@ -1668,7 +1668,7 @@ def story_page(sid: int, by: str = "region", fix: str = "", fmt: str = Query("",
 {_people_box(sid)}{_score_box(d)}{_sides_box(sid, by)}{_signs_box(sid)}{_events_box(_ro(events.for_story, sid) or {})}{_carriers_box(d)}
 <div id="hours"></div>
 <p class="muted">Languages: {facts(d["languages"])}<br>Owners: {facts(d["ownership"])}<br>Outlets based in: {facts(d["from"])}</p>
-{_attention_box(att)}{_searched_box(sid)}{_outside_box(_ro(websearch.for_story, sid))}<h2>Articles</h2><form method="post" action="/story/{sid}/fix" id="splitform" class="filters">
+{_attention_box(att)}{_searched_box(sid)}{_outside_box(_ro(websearch.for_story, sid))}<h2>Articles</h2><p class="muted">Newest first{f", the latest {len(d['articles']):,} of {st['articles']:,}" if (st["articles"] or 0) > len(d["articles"]) else ""}.</p><form method="post" action="/story/{sid}/fix" id="splitform" class="filters">
 <input type="hidden" name="act" value="split"><button>Split ticked articles out</button></form>{arts}"""
     script = ("const SH=DATA.score_history||[];if(SH.length>1)chart('scorehist',SH.map(r=>r[0]),[{name:'Score',values:SH.map(r=>r[1])}],"
               "{height:120,xfmt:d=>d.slice(5,10)+' '+d.slice(11,13)+'h'});"
@@ -3580,9 +3580,9 @@ def trending_page(place: str = "", list: str = "", hours: int = 24, sport: int =
     q = lambda **kw: "/trending?" + urlencode({k: v for k, v in {"place": place, "list": list, "hours": hours, "sport": int(show), "cover": cover, **kw}.items() if v != ""})  # noqa: E731
     btn = lambda on, href, label: f'<a class="btn{" on" if on else ""}" href="{e(href)}">{e(label)}</a>'  # noqa: E731
     places = "".join(btn(place == p, q(place=p, list=""), trending.NAMES[p]) for p in s.get("trending_countries") or [] if p in trending.PLACES)
-    if s.get("trending_china_on", True):
+    if china := trending.china_lists(s):
         places += btn(place == "CHN" and not list, q(place="CHN", list=""), "China, all lists") + \
-            "".join(btn(list == k, q(place="CHN", list=k), n) for k, n in trending.CHINA.items())
+            "".join(btn(list == k, q(place="CHN", list=k), n) for k, n in china.items())
     finds = {}
     if d["rows"]:
         ids = [str(r["id"]) for r in d["rows"]]
@@ -3591,7 +3591,7 @@ def trending_page(place: str = "", list: str = "", hours: int = 24, sport: int =
 
     def row(r: dict) -> str:
         term = e(r["term"]) if not r["url"] else f'<a href="{e(r["url"])}" target="_blank" rel="noopener noreferrer">{e(r["term"])}</a>'
-        en = r["english"] if r["english"] and r["english"] != r["term"] else ("" if r["english"] else "waiting for its English")
+        en = r["english"] if r["english"] and r["english"] != r["term"] else ("" if r["english"] or r["kind"] else "waiting for its English")
         links = [f'<a href="{e(x["url"])}" target="_blank" rel="noopener noreferrer">{e(x["title"] or x["source"])}</a> <span class="muted">{e(x["source"])}</span>'
                  for x in r["links"][:1]]
         word, colour = COVER_TAG[r["cover"]]
@@ -3608,7 +3608,7 @@ def trending_page(place: str = "", list: str = "", hours: int = 24, sport: int =
                 f'<td class="n">{f"{r["traffic"]:,}+" if r["traffic"] else ""}</td><td>{_rank_line(r)}</td><td class="n">{r["hours"]:g}</td><td>{story}{found}</td></tr>')
     rows = "".join(row(r) for r in d["rows"])
     state = _ro(trending.state) or []
-    ok = [r["ok_at"] for r in state if r["ok_at"]]
+    ok = [r["ok_at"] for r in state if r["ok_at"] and place in ("", r["place"]) and list in ("", r["list"])]
     trouble = [r for r in state if r["error"]]
     head = "" if place and (list or place != "CHN") else "<th>Where</th>"
     empty = ("Trending searches are switched off." if not s.get("trending_on", True) else
@@ -3618,13 +3618,13 @@ def trending_page(place: str = "", list: str = "", hours: int = 24, sport: int =
 <span style="width:12px"></span>{"".join(btn(cover == c, q(cover=c), n) for c, n in (("", "All"), ("story", "In our stories"), ("one", "1 outlet only"), ("none", "Not covered")))}
 <span style="width:12px"></span>{btn(show, q(sport=0 if show else 1), "Sport and show business shown" if show else "Show sport and show business")}</div>
 <p class="muted">What people search for, never part of a story's score. Google gives a round number of searches; the place on its list is worked out from that.
-China's lists give the place only. Latest reading: {e(_ago(max(ok))) if ok else "none yet"}.</p>
+China's lists give the place only{" and are logged a few times a day, so they can be some hours old" if china and not trending.newsnow(s) else ""}. Latest reading: {e(_ago(max(ok))) if ok else "none yet"}.</p>
 <table><tr>{head}<th style="width:34%">Search</th><th class="n">Searches</th><th style="width:170px">Place over time</th><th class="n">Hours</th><th style="width:32%">In our stories</th></tr>
 {rows or f'<tr><td colspan="6" class="muted">{empty}</td></tr>'}</table>
 {f'<h2>Lists that could not be read</h2><table><tr><th>Place</th><th>List</th><th>What happened</th><th>Last worked</th></tr>' + "".join(
     f'<tr><td>{e(r["place_name"])}</td><td>{e(r["list_name"])}</td><td>{e(r["error"])}{" (left alone for a day)" if r["refused_at"] else ""}</td><td>{e(_ago(r["ok_at"]))}</td></tr>' for r in trouble) + "</table>" if trouble else ""}
 <h2>Settings</h2>{_switch("trending_on", "Read trending searches", "Off: nothing is fetched and the Desk panel and Searched, not covered stop filling")}
-{_switch("trending_china_on", "China's hot lists", "Read through newsnow, a free service; it is left alone for a day if it says no")}
+{_switch("trending_china_on", "China's hot lists", "Weibo and Zhihu, from open archives on GitHub by justjavac; Baidu, Douyin, Toutiao and The Paper need a newsnow copy of your own")}
 {_switch("trending_show_sport", "Show sport and show business from the start")}
 <p class="muted">Countries, how often and your own newsnow copy: trending_countries, trending_every_minutes and trending_china_url in var\\settings.json.</p>"""
     return ui.page("Trending searches", "/trending", body, sub="What people search for, beside what the outlets cover")
@@ -3792,7 +3792,8 @@ def phone_page(said: str = "") -> str:
         said, f'<p class="note"><b>The test message was not sent:</b> {e(said)}.</p>' if said else "")
     levels = "".join(f'<option value="{k}"{" selected" if k == s.get("ntfy_level") else ""}>{e(push.LEVEL_WORDS[k])} ({n}+ outlets within a day)</option>' for k, n in push.LEVELS.items())
     body = f"""<p style="max-width:860px">A trial: a message on your phone for the very biggest news only. A story counts when that many different outlets carry it within a day
-of its start and it is about one of the topics (no sport or show business). A storyline you press Watch on also counts on a day it jumps far above its usual.
+of its start and it is about one of the topics (no sport or show business). A story already running for days counts again when it suddenly grows: that many outlets within
+{push.SURGE_HOURS} hours, and at least {push.SURGE_TIMES} times as many as in its busiest {push.SURGE_HOURS} hours of the two days before. A storyline you press Watch on also counts on a day it jumps far above its usual.
 At most {int(s["ntfy_per_day"])} a day, none between {int(s["ntfy_quiet_from"])}:00 and {int(s["ntfy_quiet_to"])}:00; the night's news comes in the morning.</p>{note}
 <h2>1. Set up the phone</h2><p>Install the free <b>ntfy</b> app (<a href="https://ntfy.sh" target="_blank" rel="noopener noreferrer">ntfy.sh</a>, on Google Play, F-Droid and the App Store); no account is needed.
 In the app press +, and subscribe to this topic{"" if server == "https://ntfy.sh" else f" on the server <b>{e(server)}</b>"}:</p>

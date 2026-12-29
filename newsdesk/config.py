@@ -107,10 +107,10 @@ DEFAULTS: dict = {
     "trending_on": True,             # what people search for in each country (Google Trends) and China's hot lists; never in the score
     "trending_countries": ["NZL", "AUS", "USA", "GBR", "CAN", "IRL", "IND", "JPN", "KOR", "DEU", "FRA", "ITA", "ESP", "BRA", "MEX",
                            "ARG", "ZAF", "NGA", "KEN", "EGY", "TUR", "SAU", "IDN", "PHL", "UKR"],   # ISO3; the ones offered are in trending.PLACES
-    "trending_china_on": True,       # Weibo, Baidu, Zhihu, Douyin, Toutiao and The Paper, through newsnow (a free service run on goodwill)
-    "trending_china_url": "https://newsnow.busiyi.world/api/s",   # or your own newsnow copy
+    "trending_china_on": True,       # Weibo and Zhihu, from open archives on GitHub that log them a few times a day
+    "trending_china_url": "",        # your own newsnow copy (https://.../api/s): then also Baidu, Douyin, Toutiao and The Paper
     "trending_every_minutes": 120,   # how often each list is read (30 at the least)
-    "trending_match": None,          # how close a search's headline must be to a story to link them (0-1; None = the tested value for the embedding model)
+    "trending_match": None,          # how close a search's headline must be to a story to link them (0-1; None = the tested values for the embedding model)
     "interests_on": True,            # work out likely interests from the pages you open here (kept on this PC, state/opened.jsonl); never in the score
     "interests_from_worldmodel": True,   # also learn from the countries you open in worldmodel (its history file)
     "worldmodel_user_folder": "",    # worldmodel's user folder; empty = var\\user of a worldmodel folder beside Newsdesk's

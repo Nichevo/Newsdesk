@@ -6,7 +6,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from newsdesk import api, collect, config, push, websearch
+from newsdesk import api, collect, config, db, push, websearch
 from newsdesk.api import app
 from test_signs import NOW, art, iso, setup, story
 
@@ -71,6 +71,36 @@ def test_only_the_biggest_are_sent_once():
     assert {m["title"] for m in push.preview(con, {**S, "ntfy_level": "big"}, now=NOW)} == {"Quake hits Japan", "Vote in parliament"}
     assert push.preview(con, {**S, "ntfy_per_day": 0}, now=NOW) == []
     con.close()
+
+
+def test_a_running_story_that_suddenly_grows():
+    con = setup()
+    crowd(con)
+    a = big(con, "Threats against the island", NOW - timedelta(days=6), 20, minutes=60)
+    steady = big(con, "The long war", NOW - timedelta(days=6), 20, minutes=60)
+    with con:
+        for h in range(5 * 24):                                                        # a few outlets an hour, day after day
+            for k in range(2):
+                art(con, f"o{(h + k * 7) % 25}", NOW - timedelta(days=5, hours=-h, minutes=k), "Talks go on", (), a)
+            for k in range(9):
+                art(con, f"o{(h * 9 + k) % 60}", NOW - timedelta(days=5, hours=-h, minutes=k), "Fighting goes on", (), steady)
+        for i in range(55):                                                            # and then the strike itself
+            art(con, f"o{i}", NOW - timedelta(minutes=200 - 2 * i), "The island is attacked", (), a)
+        con.execute("UPDATE stories SET outlets=60, last_seen=? WHERE id IN (?,?)", (iso(NOW), a, steady))
+    got = push.moments(con, S, NOW - timedelta(days=4), NOW)
+    assert [(m["kind"], m["story_id"], m["title"]) for m in got] == [("surge", a, "The island is attacked")]
+    assert "outlets in 4 countries within 6 hours, in a story running for 6 days" in got[0]["why"]
+    later = push.moments(con, S, NOW - timedelta(hours=18), NOW + timedelta(minutes=50))
+    assert [m["at"] for m in later] == [got[0]["at"]]                                  # a later look finds the same moment
+    with con:                                                                          # its start was sent long ago: said again now
+        con.execute("INSERT INTO pushes(at, day, kind, story_id, title, why, ok) VALUES (?,?,'big',?,'x','x',1)",
+                    (iso(NOW - timedelta(days=5)), iso(NOW - timedelta(days=5))[:10], a))
+    http, sent = phone()
+    assert push.run(con, S, http, NOW) == 1 and sent[0][1]["title"] == "The island is attacked" and sent[0][1]["priority"] == 4
+    assert push.run(con, S, http, NOW + timedelta(minutes=30)) == 0
+    con.close()
+    with db.opened(readonly=True) as ro:                                               # as the Phone alerts page reads it
+        assert [m["title"] for m in push.preview(ro, S, days=3, now=NOW)] == ["The island is attacked"]
 
 
 def test_failures_quiet_hours_and_turning_on():

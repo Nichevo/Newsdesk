@@ -47,12 +47,13 @@ def test_news_before_figures_and_moved_here():
         # news since 10 months ago; food stories about KEN: 5 a month, 20 in the month before a price jump
         first = NOW - timedelta(days=300)
         art(con, "us1", first, "first", ())
-        jump = against._month((NOW - timedelta(days=60)).date())
+        this = against._month(NOW.date())
+        jump = against._add(this, -2)
         before = against._add(jump, -1)
         for k in range(10):
-            mo = against._month((NOW - timedelta(days=300 - 30 * k)).date())
+            mo = against._add(this, k - 10)              # one story in each month: steps of 30 days skip or repeat a month on some dates
             n = 20 if mo == before else 5
-            sid = story(con, f"Food {k}", NOW - timedelta(days=300 - 30 * k), 3, "KEN")
+            sid = story(con, f"Food {k}", datetime_of(mo), 3, "KEN")
             con.execute("UPDATE stories SET themes='food' WHERE id=?", (sid,))
             for j in range(n):
                 art(con, "us1", datetime_of(mo), f"Maize prices {k}", ("country:KEN",), sid)
