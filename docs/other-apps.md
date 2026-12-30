@@ -199,7 +199,7 @@ same `have` gives the same answer and changes nothing. Settings and the log: Sys
 - `edition`: `id`, `made_at`, `kind` (`morning`, `midday`, `evening`; extras `big`, `surge`, `home`, `jump`, `for_you`) and
   `reason` (at most 60 characters, to show after the time), or null.
 - `page` (only when `send` is true, under 300 KB): `made_at`, `home_country`, `top` (15 stories of the last day with 2+ outlets),
-  `home` (5 about or mainly carried in the home country, by `home_score`), `for_you` (empty unless `news_now_for_you` is on),
+  `home` (5 about or mainly carried in the home country, by `home_score`), `for_you` (up to 8 with `because`; empty when `news_now_for_you` is switched off),
   `alert` (the newest watched storyline alert of the last day), `mood` (good and bad shares of the last 24 hours against the
   median of the 14 days before; null with fewer than 50 rated articles), `topics` (3 furthest from a normal day), `storylines`
   (2 rising, 1 gone quiet, each with a 14-day line), `searches` (3 top searches in the home country), `worth` (3 finds),

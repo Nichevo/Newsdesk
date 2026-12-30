@@ -682,3 +682,87 @@ def preview(con, s: dict, days: int = 7, now: datetime | None = None, seen: dict
             continue
         made.append({**mo, "at": _iso(at), "story_key": mo["key"], "reason": extra_reason(mo)})
     return made[::-1]
+
+
+# ---------------------------------------------------------------------------------------------- the one-day check
+
+CHECK_STEPS = ("collect", "group", "score")
+
+
+def _runs(con, step: str, a: str, b: str) -> list[dict]:
+    return [dict(r) for r in con.execute(
+        "SELECT started_at, finished_at, error FROM runs WHERE step=? AND started_at>=? AND started_at<? AND finished_at IS NOT NULL", (step, a, b))]
+
+
+def _secs(r: dict) -> float:
+    return (_t(r["finished_at"]) - _t(r["started_at"])).total_seconds()
+
+
+def check(con, s: dict, hours: float = 24, now: datetime | None = None) -> dict:
+    """The check a day after the trial starts (and a day after the mode goes to on): is news_now running well, does it slow the other
+    steps, are the editions within the limits, are phone alerts as before, how much room it takes, and does the page look right.
+    Each row: name, ok (True, False, or None when there is too little to tell), what."""
+    now = now or _now()
+    first = con.execute("SELECT MIN(started_at) FROM runs WHERE step='news_now'").fetchone()[0]
+    rows: list[dict] = []
+    if not first:
+        return {"from": None, "to": _iso(now), "hours": 0, "mode": mode(s), "rows": [
+            {"name": "news_now runs", "ok": None, "what": "It has not run yet: run update.bat, then start.bat."}]}
+    a = max(_t(first), now - timedelta(hours=hours))
+    span = (now - a).total_seconds() / 3600
+    runs = _runs(con, "news_now", _iso(a), _iso(now))
+    errs = [r["error"] for r in runs if r["error"]]
+    longest = max((_secs(r) for r in runs), default=0)
+    want = span * 60 / 15
+    rows.append({"name": "news_now runs", "ok": None if span < 2 else (not errs and longest < 10 and len(runs) >= 0.8 * want),
+                 "what": f"{len(runs)} runs in {span:.0f} hours (about {want:.0f} expected), {len(errs)} with errors"
+                         f"{': ' + errs[-1][:120] if errs else ''}, the longest {longest:.1f} s"})
+    b0, b1 = _iso(_t(first) - timedelta(hours=span)), first
+    parts, slow = [], False
+    for st in CHECK_STEPS:
+        now_r, before = _runs(con, st, _iso(a), _iso(now)), _runs(con, st, b0, b1)
+        m_now = statistics.median([_secs(r) for r in now_r]) if now_r else None
+        m_before = statistics.median([_secs(r) for r in before]) if before else None
+        if m_now is not None and m_before is not None and (m_now > 1.5 * m_before + 5 or len(now_r) < 0.8 * len(before)):
+            slow = True
+        parts.append(f"{st} {len(now_r)} runs, median {m_now or 0:.0f} s (before: {len(before)} runs, {m_before or 0:.0f} s)")
+    rows.append({"name": "Other steps", "ok": None if not any(_runs(con, st, b0, b1) for st in CHECK_STEPS) else not slow,
+                 "what": "; ".join(parts) + ". Before = the same length of time before news_now first ran."})
+    eds = [dict(r) for r in con.execute("SELECT at, day, kind, reason, made, held, mode FROM editions WHERE at>=? ORDER BY id", (_iso(a),))]
+    made = [e for e in eds if e["made"]]
+    per: dict[str, int] = {}
+    for e in made:
+        per[e["day"]] = per.get(e["day"], 0) + 1
+    night = [e for e in made if e["kind"] in EXTRA_KINDS and quiet(s, _t(e["at"]))]
+    bad_reason = [e for e in eds if not e["reason"] or len(e["reason"]) > REASON_MAX]
+    kinds = {}
+    for e in made:
+        kinds[e["kind"]] = kinds.get(e["kind"], 0) + 1
+    rows.append({"name": "Editions", "ok": (max(per.values(), default=0) <= int(s.get("news_now_per_day", 8)) and not night and not bad_reason),
+                 "what": f"{len(made)} made ({', '.join(f'{k} {n}' for k, n in kinds.items()) or 'none'}), {len(eds) - len(made)} held back; "
+                         f"most in one day {max(per.values(), default=0)}; {len(night)} extras in quiet hours. Reasons: "
+                         + "; ".join(e["reason"] for e in made[-8:])})
+    phone = push.preview(con, s, now=now)
+    level = push.LEVELS.get(s.get("ntfy_level"), push.LEVELS["biggest"])
+    rows.append({"name": "Phone alerts", "ok": all(m["kind"] == "jump" or "outlets" in m["why"] for m in phone),
+                 "what": f"the 7-day preview has {len(phone)} message{'' if len(phone) == 1 else 's'} at the phone level ({level}+ outlets): "
+                         + ("; ".join(m["title"] for m in phone[:5]) or "none") + ". Compare with the Phone alerts page from before the update if you noted it."})
+    try:
+        size = con.execute("SELECT SUM(pgsize) FROM dbstat WHERE name LIKE 'editions%'").fetchone()[0] or 0
+    except Exception:  # noqa: BLE001 - sqlite without dbstat
+        size = con.execute("SELECT COALESCE(SUM(LENGTH(page)),0) + COUNT(*) * 300 FROM editions").fetchone()[0]
+    rows.append({"name": "Database size", "ok": size < 1_000_000, "what": f"the editions table takes {size / 1e6:.2f} MB in all"})
+    ed = newest(con, mode(s)) if mode(s) != "off" else None
+    page = ed["page"] if ed else None
+    if not page:
+        rows.append({"name": "The page", "ok": None, "what": "no edition with a page yet"})
+    else:
+        n = len(json.dumps(page, ensure_ascii=False).encode())
+        ids = [x["id"] for k in ("top", "home", "for_you") for x in page.get(k) or []]
+        twice = len(ids) - len(set(ids))
+        no_pic = sum(1 for k in ("top", "home", "for_you") for x in page.get(k) or [] if not x.get("picture"))
+        rows.append({"name": "The page", "ok": n < 300_000 and not twice and (not ids or no_pic <= 0.3 * len(ids)),
+                     "what": f"{n / 1000:.0f} KB, {len(ids)} stories ({len(page.get('top') or [])} top, {len(page.get('home') or [])} home, "
+                             f"{len(page.get('for_you') or [])} for you), {twice} shown twice, {no_pic} without a picture"})
+    return {"from": _iso(a), "to": _iso(now), "hours": round(span, 1), "mode": mode(s), "rows": rows}
+

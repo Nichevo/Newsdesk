@@ -105,9 +105,9 @@ name is random and works like a password (`var\state\ntfy.json`).
 The worker step `news_now` decides, every 15 minutes and without a model, when the news is worth sending to the Reader (a private
 newsletter app) and makes an edition: at 7:00 always, at 12:30 and 17:30 when 3 of the top 10 stories are new, and in between for a
 story reaching 25 outlets within a day, a running story suddenly growing, a story carried by 3 home outlets, or a jump in a watched
-storyline. At most 8 a day, an extra at least 45 minutes after the one before, none from 22:00 to 7:00. The Reader's helper reads
+storyline, or a For you story with 10+ outlets and a close match. At most 8 a day, an extra at least 45 minutes after the one before, none from 22:00 to 7:00. The Reader's helper reads
 `GET /api/v1/now`. It starts in trial mode: every decision is logged, nothing is sent. System > Reader news shows what was made and
-held back, and what other limits would have done. For you is never sent unless switched on there.
+held back, what other limits would have done, and the one-day check. For you (with its reasons) goes in the editions; it can be switched off there.
 
 ## For your other tools
 
