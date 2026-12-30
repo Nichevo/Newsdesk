@@ -21,7 +21,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Callable
 
-from newsdesk import attention, backup, collect, company, entities, events, config, figures, forecast, db, fastpath, fulltext, gdelt, learn, gpu, group, measure, score, slant, pipeline, report, signs, snapshots, sources, push, summary, themes, translate, tidyups, trending, trim, upcoming, websearch, wikipedia
+from newsdesk import attention, backup, collect, company, editions, entities, events, config, figures, forecast, db, fastpath, fulltext, gdelt, learn, gpu, group, measure, score, slant, pipeline, report, signs, snapshots, sources, push, summary, themes, translate, tidyups, trending, trim, upcoming, websearch, wikipedia
 
 log = logging.getLogger("newsdesk.worker")
 
@@ -62,6 +62,7 @@ STEPS: list[Step] = [
     Step("signs", lambda con, s: signs.run(con, s), lambda s: 180),
     Step("requests", lambda con, s: tidyups.apply_requests(con, s), lambda s: 2),
     Step("alerts", lambda con, s: upcoming.run_alerts(con, s), lambda s: 30),
+    Step("news_now", lambda con, s: editions.run(con, s), lambda s: 15),   # news for the Reader: decides and makes editions, no model
     Step("phone", lambda con, s: push.run(con, s), lambda s: 10),
     Step("websearch", lambda con, s: websearch.run(con, s), lambda s: 180),
     Step("full_translate", lambda con, s: tidyups.translate_full(con, s), lambda s: 30, heavy=True),

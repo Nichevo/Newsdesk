@@ -11,7 +11,9 @@ Each opening counts OPENED points for what the story is about, shared between it
 HALF_LIFE days. What is common in all news counts less (opening one story that names the United States says little).
 An interest needs LEAST points to show. Keep stops one fading, More doubles it, Not an interest hides it for HIDE_DAYS.
 "For you" picks stories of the last day that match the interests or read like a story opened lately.
-All of it stays on this PC.
+All of it stays on this PC, with one exception you switch on yourself: with news_now_for_you (System > Reader news), the For you
+stories and their reasons, which can name a story you opened, go in the editions sent to the Reader, your private newsletter app.
+Nothing else about what you open is sent.
 """
 
 from __future__ import annotations

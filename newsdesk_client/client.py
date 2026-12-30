@@ -144,3 +144,8 @@ class Client:
     def summary(self) -> dict:
         """The package Newsdesk writes for worldmodel."""
         return self.get("/summary")["summary"]
+
+    def now(self, have: int = 0) -> dict:
+        """The newest edition of the news for the Reader: mode, checked_at, send, edition and (when send is true) the page.
+        Pass the id of the last edition you delivered as `have`; asking changes nothing in Newsdesk."""
+        return self.get("/now", have=have or None)

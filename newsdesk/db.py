@@ -708,10 +708,31 @@ UPDATE trends SET en=NULL WHERE en=term AND kind IS NOT NULL AND last_at>=strfti
   AND (place NOT IN ('NZL','AUS','USA','GBR','CAN','IRL','ZAF','NGA','KEN','IND','PHL') OR term GLOB '*[^ -~]*');   -- left in their own language: asked again
 """
 
+SCHEMA_V24 = """
+CREATE TABLE editions (          -- news for the Reader (editions.py): every edition made, and every one held back, with why
+  id INTEGER PRIMARY KEY,
+  at TEXT NOT NULL,
+  day TEXT NOT NULL,             -- PC date
+  kind TEXT NOT NULL,            -- morning, midday, evening; big, surge, home, jump, for_you
+  slot TEXT,                     -- a regular edition's day and time ("2026-12-30 07:00"), so it is decided once
+  reason TEXT NOT NULL,          -- at most 60 characters, shown after the time
+  story_id INTEGER,              -- the story behind it (a number that changes when the stories are made again)
+  story_key INTEGER,             -- that story's first article, which does not
+  storyline_id INTEGER,
+  mode TEXT NOT NULL,            -- trial or on
+  made INTEGER NOT NULL,         -- 1 = made; 0 = held back
+  held TEXT,                     -- why it was held back
+  top_keys TEXT,                 -- JSON: first articles of the top 10 then, for the next regular edition's test
+  page TEXT                      -- JSON: the whole page, kept for the newest edition only
+);
+CREATE INDEX editions_at ON editions(at);
+CREATE INDEX editions_made ON editions(mode, made, id);
+"""
+
 
 MIGRATIONS: list[str] = [SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8, SCHEMA_V9,
                          SCHEMA_V10, SCHEMA_V11, SCHEMA_V12, SCHEMA_V13, SCHEMA_V14,
-                         SCHEMA_V15, SCHEMA_V16, SCHEMA_V17, SCHEMA_V18, SCHEMA_V19, SCHEMA_V20, SCHEMA_V21, SCHEMA_V22, SCHEMA_V23]
+                         SCHEMA_V15, SCHEMA_V16, SCHEMA_V17, SCHEMA_V18, SCHEMA_V19, SCHEMA_V20, SCHEMA_V21, SCHEMA_V22, SCHEMA_V23, SCHEMA_V24]
 
 
 def db_path() -> Path:

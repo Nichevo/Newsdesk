@@ -20,7 +20,7 @@ from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.openapi.utils import get_openapi
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
 
-from newsdesk import __version__, access, against, highlights, learn, tidyups, attention, company, desk, mood, perspectives, signs, spread, upcoming, forecast, v1, snapshots, trim, updates, config, entities, events, feedcheck, group, interests, push, reader, db, gdelt, geo, gpu, md, measure, pipeline, report, saved, search, slant, stats, stories, summary, themes, trending, ui, websearch, worker
+from newsdesk import __version__, access, against, editions, highlights, learn, tidyups, attention, company, desk, mood, perspectives, signs, spread, upcoming, forecast, v1, snapshots, trim, updates, config, entities, events, feedcheck, group, interests, push, reader, db, gdelt, geo, gpu, md, measure, pipeline, report, saved, search, slant, stats, stories, summary, themes, trending, ui, websearch, worker
 
 def _quiet_resets(loop, context) -> None:
     """On Windows, a client that hangs up (a browser tab, another app) makes asyncio print a long
@@ -3511,7 +3511,7 @@ def _figures_moved(sid: int) -> str:
 # ------------------------------------------------------------------------------------------- switches on the pages
 
 SWITCHES = {"trending_on", "trending_china_on", "trending_show_sport", "interests_on", "interests_from_worldmodel", "for_you_on_desk",
-            "brave_on", "ntfy_on", "api_lan", "keys_on", "feed_link_check"}
+            "brave_on", "ntfy_on", "api_lan", "keys_on", "feed_link_check", "news_now_for_you"}
 
 
 def _back(request: Request, fallback: str) -> str:
@@ -3748,7 +3748,8 @@ def interests_page() -> str:
     wm = {None: "", True: "worldmodel's page history was found.", False: "worldmodel's page history was not found (set worldmodel_user_folder in var\\settings.json to its var\\user folder)."}[d["worldmodel"]]
     body = f"""<p class="muted" style="max-width:900px">Worked out from the pages you open here ({d["pages"]:,} noted in the last six months), the storylines you watch, your saved searches,
 the countries you open in worldmodel and the names other apps ask Newsdesk to watch. An opening counts half after {interests.HALF_LIFE:.0f} days. It fills the For you list on the Desk and
-changes nothing else: no score, no Top stories. It all stays on this PC. {e(wm)}</p>
+changes nothing else: no score, no Top stories. It all stays on this PC{"" if not config.load_settings().get("news_now_for_you") else
+", except For you: it is switched on for the Reader (System > Reader news), so For you stories and their reasons, which can name a story you opened, go in its editions"}. {e(wm)}</p>
 <table><tr><th>Likely interest</th><th>Kind</th><th>Weight</th><th>Why</th><th></th></tr>
 {rows or '<tr><td colspan="5" class="muted">Nothing yet: open a few stories and it starts to fill.</td></tr>'}</table>
 <p class="muted">Keep: it never fades. More: counts double. Not an interest: hidden for {interests.HIDE_DAYS} days.</p>
@@ -3822,6 +3823,87 @@ async def phone_act(request: Request) -> RedirectResponse:
     elif act == "test":
         said = await asyncio.to_thread(push.send, config.load_settings(), "Newsdesk test", "Phone alerts work. Only the biggest news will come this way.") or "ok"
     return RedirectResponse("/phone" + (f"?{urlencode({'said': said})}" if said else ""), status_code=303)
+
+
+# ------------------------------------------------------------------------------------------- news for the Reader
+
+MODE_WORDS = {"off": "Off: no editions are made", "trial": "Trial: decide and log only; the Reader is never told to send",
+              "on": "On: the Reader's helper gets each new edition"}
+
+
+def _try_limits(con, s: dict) -> list[dict]:
+    """What other limits would have done over the last 7 days: extra editions a day."""
+    out, seen, now = [], {}, datetime.now(timezone.utc)
+    for name, key, values in (("Outlets for a big or growing story", "news_now_outlets", (15, 20, 25, 30, 40)),
+                              ("Home outlets for a home story", "news_now_home_outlets", (2, 3, 4, 5)),
+                              ("Minutes between editions", "news_now_gap_minutes", (30, 45, 60, 90))):
+        got = []
+        for v in values:
+            ex = editions.preview(con, {**s, key: v}, now=now, seen=seen)
+            got.append({"value": v, "extras": len(ex), "kinds": {k: sum(1 for x in ex if x["kind"] == k) for k in editions.EXTRA_KINDS}})
+        out.append({"name": name, "key": key, "now": s.get(key), "rows": got})
+    return out
+
+
+@app.get("/reader-news", response_class=HTMLResponse)
+def reader_news_page() -> str:
+    e = html.escape
+    s = config.load_settings()
+    m = editions.mode(s)
+    rows = _ro(editions.log_rows) or []
+    would = _ro(editions.preview, s) or []
+    tries = _ro_cached(300, _try_limits, s) or []
+    newest = _ro(editions.newest, m) if m != "off" else None
+    when = lambda t: e(datetime.fromisoformat(t).astimezone().strftime("%a %d %b %H:%M"))  # noqa: E731
+    log_rows = "".join(
+        f'<tr><td style="white-space:nowrap">{when(r["at"])}</td><td>{e(editions.WORDS.get(r["kind"], r["kind"]))}</td>'
+        f'<td>{f"<a href=/story/{r["story_id"]}>{e(r["reason"])}</a>" if r["story_id"] else e(r["reason"])}</td>'
+        f'<td>{"made" if r["made"] else "<span class=muted>held back: " + e(r["held"] or "") + "</span>"}</td><td class="muted">{e(r["mode"])}</td></tr>'
+        for r in rows)
+    would_rows = "".join(f'<tr><td style="white-space:nowrap">{when(r["at"])}</td><td>{e(editions.WORDS[r["kind"]])}</td>'
+                         f'<td><a href="/story/{r["story_id"]}">{e(r["reason"])}</a><div class="muted">{e(r["why"])}</div></td></tr>' for r in would)
+    try_html = "".join(
+        f'<h3>{e(t["name"])} <span class="muted">(now {e(str(t["now"]))})</span></h3><table><tr><th>Value</th><th>Extra editions in 7 days</th><th>A day</th><th>By kind</th></tr>'
+        + "".join(f'<tr{" style=font-weight:600" if r["value"] == t["now"] else ""}><td>{r["value"]}</td><td>{r["extras"]}</td><td>{r["extras"] / 7:.1f}</td>'
+                  f'<td class="muted">{e(", ".join(f"{k} {n}" for k, n in r["kinds"].items() if n) or "none")}</td></tr>' for r in t["rows"]) + "</table>"
+        for t in tries)
+    modes = "".join(f'<option value="{k}"{" selected" if k == m else ""}>{e(w)}</option>' for k, w in MODE_WORDS.items())
+    made = sum(1 for r in rows if r["made"])
+    look = editions.checked_at()
+    body = f"""<p style="max-width:900px">An edition of the news for the Reader, your private newsletter app. Its helper on this PC asks
+<code>/api/v1/now</code> every 15 minutes and passes the page on only when there is a new edition. Regular editions at {e(", ".join(s.get("news_now_times") or []))}
+(the first one always; the others only when {int(s["news_now_changed"])} of the top 10 stories are new). Extra editions between them: a story reaching {int(s["news_now_outlets"])} outlets
+within a day, a running story suddenly growing to that many in 6 hours, a story carried by {int(s["news_now_home_outlets"])} outlets in {e(s.get("highlights_home") or "NZL")}, or a jump in a
+storyline you watch. Stories with no topic (sport, show business) never make one. An extra waits {int(s["news_now_gap_minutes"])} minutes after the edition before it, none between
+{int(s["news_now_quiet_from"])}:00 and {int(s["news_now_quiet_to"])}:00, at most {int(s["news_now_per_day"])} editions a day.</p>
+<p class="muted">Last looked: {when(look) if look else "not yet (the worker looks every 15 minutes)"}.{f' Newest edition: {when(newest["made_at"])}, {e(newest["reason"])} (<a href="/reader-news/page.json">its page</a>).' if newest else ""}</p>
+<form method="post" action="/reader-news" class="filters"><select name="mode">{modes}</select><button name="act" value="mode">Save</button></form>
+{_switch("news_now_for_you", "Send For you to the Reader", "Off: For you stays on this PC and never makes an edition. On: the stories and their reasons, which can name a story you opened, go to the Reader")}
+<h2>The last 14 days</h2><p class="muted">{made} edition{"" if made == 1 else "s"} made, {len(rows) - made} held back.</p>
+<table><tr><th>When</th><th>Kind</th><th>Reason</th><th></th><th>Mode</th></tr>{log_rows or '<tr><td colspan="5" class="muted">Nothing yet.</td></tr>'}</table>
+<h2>Extra editions the last 7 days would have had</h2><p class="muted">With these settings, counting every regular edition as made; For you is left out (what was opened then cannot be replayed): {len(would)}.</p>
+<table>{would_rows or '<tr><td class="muted">None.</td></tr>'}</table>
+<h2>With other limits</h2>{try_html}
+<p class="muted">More settings in var\\settings.json: news_now_times, news_now_changed, news_now_match, news_now_per_day, news_now_quiet_from, news_now_quiet_to.</p>"""
+    return ui.page("Reader news", "/reader-news", body, sub="When the news is worth sending to the Reader, and what was sent")
+
+
+@app.post("/reader-news")
+async def reader_news_act(request: Request) -> RedirectResponse:
+    form = parse_qs((await request.body()).decode())
+    if (form.get("act") or [""])[0] == "mode" and (form.get("mode") or [""])[0] in editions.MODES:
+        config.save_setting("news_now_mode", form["mode"][0])
+    return RedirectResponse("/reader-news", status_code=303)
+
+
+@app.get("/reader-news/page.json")
+def reader_news_json() -> JSONResponse:
+    """The newest edition's page as it was made, whatever the mode (to check the trial)."""
+    m = editions.mode(config.load_settings())
+    got = _ro(editions.newest, m) if m != "off" else None
+    if not got or not got["page"]:
+        raise HTTPException(404, "No edition has been made yet.")
+    return JSONResponse(got)
 
 
 # ------------------------------------------------------------------------------------------- for other apps

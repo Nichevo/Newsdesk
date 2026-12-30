@@ -126,6 +126,12 @@ def build(client: Client | None = None):
         """Who someone is (id from `people`) and the stories that name them."""
         return safe(c.person, person_id, days=days)
 
+    @mcp.tool()
+    def news_edition() -> str:
+        """The newest edition of the user's news page (made a few times a day, and when big news breaks): when and why it was made,
+        and the page itself when sending is switched on (top stories, home news, alerts, mood, topics, storylines, searches, dates)."""
+        return safe(c.now)
+
     return mcp
 
 

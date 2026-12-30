@@ -22,7 +22,7 @@ GROUPS = [
                   ("/signs", "Early signs and blind spots"), ("/figures", "Against the figures"), ("/attention", "Attention")]),
     ("Explore", [("/search", "Search"), ("/trending", "Trending searches"), ("/map", "Map"), ("/history", "History (GDELT)"), ("/entities", "Companies and markets"),
                  ("/people", "People, organisations and places")]),
-    ("System", [("/sources", "Sources and worker"), ("/pipeline", "Pipeline"), ("/phone", "Phone alerts"), ("/docs", "For other apps"), ("/translations", "Translation check"), ("/stats", "Stats")]),
+    ("System", [("/sources", "Sources and worker"), ("/pipeline", "Pipeline"), ("/phone", "Phone alerts"), ("/reader-news", "Reader news"), ("/docs", "For other apps"), ("/translations", "Translation check"), ("/stats", "Stats")]),
 ]
 PAGES = [("/", "Desk")] + [p for _, items in GROUPS for p in items if p[0]]   # every page in the menu, flat
 

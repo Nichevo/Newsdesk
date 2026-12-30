@@ -185,3 +185,27 @@ when only other countries are, null when it names none).
   one: `GET /api/who/{id}` (description, born, countries, positions with years, party, employer, Wikipedia link, what
   the news calls them). `highlights` items may also be `newface` (first seen this week, already in 10+ outlets) or
   `searched` (a big search in a country that no story two or more outlets carry is about; `countries` is where people search).
+
+## 5. News for the Reader: `GET /api/v1/now?have=<edition id>`
+
+For the Reader's helper on this PC, which asks every 15 minutes. The worker step `news_now` (every 15 minutes, no model)
+decides when the news is worth sending and makes an edition; the call only reads the newest one back, so asking twice with the
+same `have` gives the same answer and changes nothing. Settings and the log: System > Reader news (`/reader-news`).
+
+- `mode`: `off`, `trial` (decided and logged, but `send` is always false) or `on`. It starts in `trial`.
+- `checked_at`: when the step last looked. `send`: true when the mode is `on`, there is an edition and its id is not `have`.
+  Keep the old id until the page has been delivered: a failed delivery is then offered again. After a pause only the newest
+  edition comes.
+- `edition`: `id`, `made_at`, `kind` (`morning`, `midday`, `evening`; extras `big`, `surge`, `home`, `jump`, `for_you`) and
+  `reason` (at most 60 characters, to show after the time), or null.
+- `page` (only when `send` is true, under 300 KB): `made_at`, `home_country`, `top` (15 stories of the last day with 2+ outlets),
+  `home` (5 about or mainly carried in the home country, by `home_score`), `for_you` (empty unless `news_now_for_you` is on),
+  `alert` (the newest watched storyline alert of the last day), `mood` (good and bad shares of the last 24 hours against the
+  median of the 14 days before; null with fewer than 50 rated articles), `topics` (3 furthest from a normal day), `storylines`
+  (2 rising, 1 gone quiet, each with a 14-day line), `searches` (3 top searches in the home country), `worth` (3 finds),
+  `coming` (3 dated items in the next 7 days named by 4+ outlets).
+- Each story is a version 1 Story plus `picture` (https or null), `mark` (`new`, `growing` or null), `score_why`,
+  `home_score`, `unusual` (always null for now), `flag` (`mostly_claims`, `good_news` or null), `claimed_share`,
+  `outlets_by_day` (14 days), `read` (3 to 5 outlets' own pages, one per owner family, with `lean`; no paywall is known),
+  `happened` (4 dated events, newest first), `disputed` (2 claims with who says what) and `because` (For you only).
+  Translations, tone and claims wait for an idle PC, so a fresh story often has none of them.

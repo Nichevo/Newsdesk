@@ -127,6 +127,17 @@ DEFAULTS: dict = {
     "ntfy_per_day": 3,               # most messages a day
     "ntfy_quiet_from": 22,           # no messages between these hours, PC time; a story still big in the morning is sent then
     "ntfy_quiet_to": 7,
+    "news_now_mode": "trial",        # news for the Reader (System > Reader news): off; trial = decide and log only, GET /api/v1/now always says send: false; on
+    "news_now_times": ["7:00", "12:30", "17:30"],   # regular editions, PC time; the first is always made, the others only when the news changed
+    "news_now_changed": 3,           # a later regular edition needs this many of the top 10 stories to be new since the last edition
+    "news_now_outlets": 25,          # an extra edition: a story reaching this many outlets within a day, or a running story surging to it in 6 hours
+    "news_now_home_outlets": 3,      # an extra edition: a story under a day old carried by this many outlets of the home country (highlights_home)
+    "news_now_match": 0.9,           # an extra edition for For you (only with news_now_for_you): a match this close, 10+ outlets
+    "news_now_gap_minutes": 45,      # an extra waits this long after the edition before it
+    "news_now_per_day": 8,           # most editions a day, the regular ones included
+    "news_now_quiet_from": 22,       # no extra editions between these hours (PC time); the morning edition covers the night
+    "news_now_quiet_to": 7,
+    "news_now_for_you": False,       # send For you (with its reasons, which name stories you opened) to the Reader; off: For you stays on this PC
     "signs_on": True,                # find stories that broke (10+ outlets in 24 h) and look back 30 days for earlier signs (no model)
     "company_news_on": True,         # tag company stories for MarketMonitor (main subject or passing, type, good/bad); off = no company_news, and companies count by the old naming rule
     "company_model_on": True,        # the local model judges type and good/bad (idle / quiet hours); off = keywords only
