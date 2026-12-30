@@ -9,7 +9,7 @@ from datetime import timedelta
 import pytest
 from fastapi.testclient import TestClient
 
-from newsdesk import access, config, db, desk, summary, trending, v1
+from newsdesk import access, config, db, desk, editions, summary, trending, v1
 from newsdesk.api import app
 from newsdesk_client import Client, NewsdeskError
 from newsdesk_client import mcp_server
@@ -60,10 +60,27 @@ PROMISED = {
     "WeekReply": "version report",
     "SummaryReply": "version summary",
     "AboutReply": "version newsdesk now calls",
+    "NowStory": "id title title_original summary started_at first_seen last_seen articles outlets languages score topics countries entities outlet_names leaning market_moving link "
+                "picture mark score_why home_score unusual flag claimed_share outlets_by_day read happened disputed because",
+    "ReadLink": "headline url outlet country lean",
+    "ScorePart": "part points why",
+    "DayOutlets": "day outlets",
+    "Happened": "day what kind place",
+    "Disputed": "topic versions",
+    "Unusual": "label similar last_title last_at history_days",
+    "NowAlert": "storyline_id title kind what at link",
+    "NowMood": "good bad usual_good usual_bad vs rated",
+    "NowTopic": "key name today normal vs line",
+    "NowLine": "id title state this_week last_week last_seen line",
+    "NowSearch": "term english searches coverage story_id",
+    "NowFind": "kind name what link",
+    "NowPage": "made_at home_country top home for_you alert mood topics storylines searches worth coming",
+    "NowEdition": "id made_at kind reason",
+    "NowReply": "version mode checked_at send edition page",
 }
 CALLS = ["", "/stories", "/stories/{story_id}", "/stories/{story_id}/sides", "/storylines", "/storylines/{storyline_id}", "/storylines/{storyline_id}/timeline",
          "/storylines/{storyline_id}/sides", "/search", "/coming", "/signs", "/blind-spots", "/trending", "/people", "/people/{person_id}", "/entities",
-         "/entities/{entity_id}/stories", "/articles/{article_id}", "/week", "/summary"]
+         "/entities/{entity_id}/stories", "/articles/{article_id}", "/week", "/summary", "/now"]
 
 
 def test_version_1_keeps_its_promise():
@@ -107,6 +124,22 @@ def filled():
     con.close()
     desk.forget()
     return ids
+
+
+def test_news_for_the_reader_from_a_filled_world(filled):
+    s = {**config.DEFAULTS, "news_now_mode": "on", "highlights_home": "JPN", "news_now_times": ["0:00"]}
+    with db.opened() as con:
+        page = editions.build_page(con, s)
+        editions.run(con, s)
+    v1.NowPage.model_validate(page)
+    quake = next(x for x in page["top"] if x["id"] == filled["quake"])
+    assert quake["happened"][0]["place"] == "Sendai" and quake["disputed"][0]["topic"] == "deaths"
+    assert {v["what"] for v in quake["disputed"][0]["versions"]} == {"12 dead", "30 dead"} and quake["score_why"] == []
+    assert next(x for x in page["top"] if x["id"] == filled["aid"])["title"] == "Aid reaches Tohoku"
+    assert page["coming"] == []                                    # named by 2 outlets: not enough
+    config.save_setting("news_now_mode", "on")
+    got = TestClient(app).get("/api/v1/now").json()
+    assert got["send"] and got["edition"]["kind"] == "morning" and got["page"]["home_country"] == "JPN"
 
 
 def test_every_call_answers_in_version_1(filled):
@@ -301,7 +334,8 @@ def test_mcp_server_over_a_real_connection(live):
         p.stdin.flush()
         tools = {t["name"]: t for t in ask(2, "tools/list")["tools"]}
         assert set(tools) == {"top_stories", "search_news", "get_story", "storylines", "get_storyline", "storyline_timeline", "how_sides_tell_it", "coming_up",
-                              "early_signs", "blind_spots", "trending", "read_article", "week_report", "people", "person"}
+                              "early_signs", "blind_spots", "trending", "read_article", "week_report", "people", "person",
+                              "news_edition"}
         assert all(t["description"] for t in tools.values())
         text = lambda r: r["content"][0]["text"]  # noqa: E731
         assert json.loads(text(ask(3, "tools/call", {"name": "top_stories", "arguments": {"country": "JPN"}})))[0]["title"] == "Quake hits Japan"

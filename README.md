@@ -100,6 +100,15 @@ outlets within a day of its start, about one of the topics; a story already runn
 twice its busiest 6 hours of the two days before); or a watched storyline that jumps far above its usual day. At most 3 a day, none from 22:00 to 7:00. The page has the steps, a test message and what the last 7 days would have sent. The topic's
 name is random and works like a password (`var\state\ntfy.json`).
 
+## News for the Reader (a trial to start with)
+
+The worker step `news_now` decides, every 15 minutes and without a model, when the news is worth sending to the Reader (a private
+newsletter app) and makes an edition: at 7:00 always, at 12:30 and 17:30 when 3 of the top 10 stories are new, and in between for a
+story reaching 25 outlets within a day, a running story suddenly growing, a story carried by 3 home outlets, or a jump in a watched
+storyline. At most 8 a day, an extra at least 45 minutes after the one before, none from 22:00 to 7:00. The Reader's helper reads
+`GET /api/v1/now`. It starts in trial mode: every decision is logged, nothing is sent. System > Reader news shows what was made and
+held back, and what other limits would have done. For you is never sent unless switched on there.
+
 ## For your other tools
 
 System > For other apps (`/docs`) lists what other programs can use:
@@ -182,6 +191,7 @@ vectors wait; everything else carries on. See [docs/gpu-pause.md](docs/gpu-pause
 | `newsdesk/interests.py` | Likely interests and the For you list |
 | `newsdesk/websearch.py` | A few Brave searches a day for what our outlets miss |
 | `newsdesk/push.py` | Phone messages through ntfy |
+| `newsdesk/editions.py` | News for the Reader: when to send, the editions and their page |
 | `newsdesk/feedcheck.py` | Leaves out feed items that link to another site than the outlet's |
 | `newsdesk/v1.py`, `access.py` | The API for other apps, and who may call Newsdesk |
 | `newsdesk/md.py` | Pages as Markdown |

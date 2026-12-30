@@ -15,7 +15,7 @@ from datetime import datetime, timezone
 from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field
 
-from newsdesk import __version__, config, db, desk, entities, events, learn, perspectives, reader, report, search, signs, stories, summary, themes, translate, trending, upcoming
+from newsdesk import __version__, config, db, desk, editions, entities, events, learn, perspectives, reader, report, search, signs, stories, summary, themes, translate, trending, upcoming
 
 VERSION = 1
 router = APIRouter(prefix="/api/v1", tags=["Newsdesk API, version 1"])
@@ -378,6 +378,142 @@ class SummaryReply(Reply):
     summary: dict = Field(description="The package worldmodel reads (it has a `format` number of its own)")
 
 
+class ReadLink(M):
+    headline: str = Field(description="In English where there is a translation")
+    url: str | None = None
+    outlet: str | None = None
+    country: str | None = None
+    lean: str = Field("unrated", description="The outlet's side: left, centre, right or unrated")
+
+
+class ScorePart(M):
+    part: str = Field(description="outlets, countries, languages, sides, pace, lasting or wikipedia")
+    points: float | None = None
+    why: str | None = None
+
+
+class DayOutlets(M):
+    day: str
+    outlets: int
+
+
+class Happened(M):
+    day: str | None = None
+    what: str | None = None
+    kind: str | None = None
+    place: str | None = None
+
+
+class Disputed(M):
+    topic: str
+    versions: list[ClaimVersion]
+
+
+class Unusual(M):
+    label: str = Field(description="rare, unusual or routine")
+    similar: int = Field(description="Stories about the same kind of event in the 12 months before")
+    last_title: str | None = None
+    last_at: str | None = None
+    history_days: int = Field(description="How far back the comparison goes")
+
+
+class NowStory(Story):
+    picture: str | None = Field(None, description="An https picture address from one of its articles")
+    mark: str | None = Field(None, description="new: first seen in the last 6 hours; growing: 5 or more new outlets in 6 hours, at least twice the 6 hours before")
+    score_why: list[ScorePart] = []
+    home_score: float | None = Field(None, description="Importance at home, 0 to 100, for stories in `home`")
+    unusual: Unusual | None = Field(None, description="Not worked out yet: always null for now")
+    flag: str | None = Field(None, description="mostly_claims or good_news")
+    claimed_share: float | None = Field(None, description="Share of its rated articles that rest on one side's claim or are unverified, 0 to 1")
+    outlets_by_day: list[DayOutlets] = Field([], description="Up to 14 days, oldest first")
+    read: list[ReadLink] = Field([], description="Articles to open, best first; none are promised to be free")
+    happened: list[Happened] = Field([], description="Up to 4 dated events, newest first")
+    disputed: list[Disputed] = Field([], description="Up to 2 disputed claims with who says what")
+    because: list[str] = Field([], description="Why it is in For you")
+
+
+class NowAlert(M):
+    storyline_id: int
+    title: str
+    kind: str = Field(description="jump, worse or due")
+    what: str
+    at: str
+    link: str
+
+
+class NowMood(M):
+    good: int = Field(description="Share of the last 24 hours' rated articles that are good news, %")
+    bad: int
+    usual_good: int = Field(description="The median of the 14 days before, %")
+    usual_bad: int
+    vs: str = Field(description="about usual, or how it differs")
+    rated: int
+
+
+class NowTopic(M):
+    key: str
+    name: str
+    today: int
+    normal: float | None = None
+    vs: str
+    line: list[int] = Field([], description="New stories a day, 14 days, today last")
+
+
+class NowLine(M):
+    id: int
+    title: str
+    state: str = Field(description="rising or quiet")
+    this_week: int
+    last_week: int = Field(description="For a quiet one: its articles in the three weeks before")
+    last_seen: str | None = None
+    line: list[int] = Field([], description="Articles a day, 14 days, today last")
+
+
+class NowSearch(M):
+    term: str
+    english: str | None = None
+    searches: int | None = None
+    coverage: str
+    story_id: int | None = None
+
+
+class NowFind(M):
+    kind: str
+    name: str
+    what: str
+    link: str
+
+
+class NowPage(M):
+    made_at: str
+    home_country: str
+    top: list[NowStory] = Field([], description="15 stories of the last day with 2 or more outlets, most important first")
+    home: list[NowStory] = Field([], description="Up to 5 about or mainly carried in the home country, by importance at home")
+    for_you: list[NowStory] = Field([], description="Empty unless sending For you is switched on")
+    alert: NowAlert | None = None
+    mood: NowMood | None = None
+    topics: list[NowTopic] = []
+    storylines: list[NowLine] = []
+    searches: list[NowSearch] = []
+    worth: list[NowFind] = []
+    coming: list[Coming] = []
+
+
+class NowEdition(M):
+    id: int
+    made_at: str
+    kind: str = Field(description="morning, midday, evening, big, surge, home, jump or for_you")
+    reason: str = Field(description="At most 60 characters")
+
+
+class NowReply(Reply):
+    mode: str = Field(description="off, trial or on")
+    checked_at: str | None = Field(None, description="When the worker last looked")
+    send: bool = Field(description="True when the mode is on, there is an edition, and it is not the one you have")
+    edition: NowEdition | None = None
+    page: NowPage | None = Field(None, description="The whole page when send is true")
+
+
 class AboutReply(Reply):
     newsdesk: str
     now: str
@@ -709,6 +845,16 @@ def get_summary() -> dict:
     if pkg is None:
         raise HTTPException(503, "No summary yet: the worker writes one within a minute of starting.")
     return {"summary": pkg}
+
+
+@router.get("/now", response_model=NowReply)
+def get_now(have: int = Query(0, ge=0, description="The id of the last edition you delivered")) -> dict:
+    """The newest edition of the news for the Reader, and whether to send it. Read only: asking does not change anything."""
+    m = editions.mode(config.load_settings())
+    ed = _use(lambda con: editions.newest(con, m)) if m != "off" else None
+    send = bool(m == "on" and ed and ed["id"] != have and ed["page"])
+    return {"mode": m, "checked_at": editions.checked_at(), "send": send,
+            "edition": {k: ed[k] for k in ("id", "made_at", "kind", "reason")} if ed else None, "page": ed["page"] if send else None}
 
 
 def calls() -> list[dict]:

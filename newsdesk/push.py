@@ -134,10 +134,11 @@ def _surges(con, st, need: int, since: datetime, now: datetime) -> list[dict]:
     return out
 
 
-def moments(con, s: dict, since: datetime, now: datetime | None = None) -> list[dict]:
-    """Everything that earned a message since a time, oldest first, before the caps."""
+def moments(con, s: dict, since: datetime, now: datetime | None = None, need: int | None = None) -> list[dict]:
+    """Everything that earned a message since a time, oldest first, before the caps. `need` is the outlets a story must
+    reach; by default the phone alert level's (the Reader's news step passes its own)."""
     now = now or _now()
-    need = LEVELS.get(s.get("ntfy_level"), LEVELS["biggest"])
+    need = need or LEVELS.get(s.get("ntfy_level"), LEVELS["biggest"])
     out = []
     for st in con.execute("SELECT id, title, first_seen, themes FROM stories WHERE status<>'merged' AND outlets>=? AND last_seen>=?", (need, _iso(since))).fetchall():
         if not [t for t in (st["themes"] or "").split(",") if t in themes.NAMES]:
