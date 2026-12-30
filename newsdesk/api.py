@@ -3868,6 +3868,12 @@ def reader_news_page() -> str:
                   f'<td class="muted">{e(", ".join(f"{k} {n}" for k, n in r["kinds"].items() if n) or "none")}</td></tr>' for r in t["rows"]) + "</table>"
         for t in tries)
     modes = "".join(f'<option value="{k}"{" selected" if k == m else ""}>{e(w)}</option>' for k, w in MODE_WORDS.items())
+    chk = _ro(editions.check, s)
+    mark = {True: '<span class="s-ok">fine</span>', False: '<span class="s-refused">look</span>', None: '<span class="muted">too soon</span>'}
+    check_html = (f'<h2>One-day check</h2><p class="muted">The last {chk["hours"]:g} hours of news_now (since {when(chk["from"]) if chk["from"] else "-"}); '
+                  f'also as <a href="/reader-news/check.json">check.json</a>. Look at it a day after the trial starts and a day after it goes on.</p>'
+                  '<table><tr><th>Check</th><th></th><th>What was found</th></tr>'
+                  + "".join(f'<tr><td>{e(r["name"])}</td><td>{mark[r["ok"]]}</td><td>{e(r["what"])}</td></tr>' for r in chk["rows"]) + "</table>") if chk else ""
     made = sum(1 for r in rows if r["made"])
     look = editions.checked_at()
     body = f"""<p style="max-width:900px">An edition of the news for the Reader, your private newsletter app. Its helper on this PC asks
@@ -3879,6 +3885,7 @@ storyline you watch. Stories with no topic (sport, show business) never make one
 <p class="muted">Last looked: {when(look) if look else "not yet (the worker looks every 15 minutes)"}.{f' Newest edition: {when(newest["made_at"])}, {e(newest["reason"])} (<a href="/reader-news/page.json">its page</a>).' if newest else ""}</p>
 <form method="post" action="/reader-news" class="filters"><select name="mode">{modes}</select><button name="act" value="mode">Save</button></form>
 {_switch("news_now_for_you", "Send For you to the Reader", "Off: For you stays on this PC and never makes an edition. On: the stories and their reasons, which can name a story you opened, go to the Reader")}
+{check_html}
 <h2>The last 14 days</h2><p class="muted">{made} edition{"" if made == 1 else "s"} made, {len(rows) - made} held back.</p>
 <table><tr><th>When</th><th>Kind</th><th>Reason</th><th></th><th>Mode</th></tr>{log_rows or '<tr><td colspan="5" class="muted">Nothing yet.</td></tr>'}</table>
 <h2>Extra editions the last 7 days would have had</h2><p class="muted">With these settings, counting every regular edition as made; For you is left out (what was opened then cannot be replayed): {len(would)}.</p>
@@ -3894,6 +3901,15 @@ async def reader_news_act(request: Request) -> RedirectResponse:
     if (form.get("act") or [""])[0] == "mode" and (form.get("mode") or [""])[0] in editions.MODES:
         config.save_setting("news_now_mode", form["mode"][0])
     return RedirectResponse("/reader-news", status_code=303)
+
+
+@app.get("/reader-news/check.json")
+def reader_news_check(hours: float = Query(24, gt=0, le=24 * 14)) -> JSONResponse:
+    """The one-day check: news_now's runs, the other steps, editions, phone alerts, room taken and the page."""
+    got = _ro(editions.check, config.load_settings(), hours)
+    if got is None:
+        raise HTTPException(503, "Newsdesk has no database yet.")
+    return JSONResponse(got)
 
 
 @app.get("/reader-news/page.json")

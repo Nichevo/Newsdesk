@@ -237,3 +237,27 @@ def test_what_the_last_week_would_have_had():
     assert len(editions.preview(con, {**s, "news_now_outlets": 40}, now=now)) == 0
     assert len(editions.preview(con, {**s, "news_now_per_day": 1}, now=now)) <= 2   # at most one a PC day (the window can span two)
     con.close()
+
+
+def test_the_one_day_check():
+    con = setup()
+    crowd(con)
+    now = datetime.now(timezone.utc).replace(microsecond=0)
+    assert editions.check(con, S, now=now)["rows"][0]["ok"] is None             # not run yet
+    world(con, now)
+    with con:
+        for k in range(96):                                                     # a day of news_now every 15 minutes, collect before and after
+            t = now - timedelta(minutes=15 * k + 1)
+            con.execute("INSERT INTO runs(step, started_at, finished_at) VALUES ('news_now',?,?)", (iso(t), iso(t + timedelta(seconds=2))))
+        for k in range(48 * 12):
+            t = now - timedelta(minutes=5 * k + 2)
+            con.execute("INSERT INTO runs(step, started_at, finished_at) VALUES ('collect',?,?)", (iso(t), iso(t + timedelta(seconds=30))))
+    editions.run(con, {**S, "news_now_times": ["0:00"]}, now)
+    got = {r["name"]: r for r in editions.check(con, S, now=now)["rows"]}
+    assert got["news_now runs"]["ok"] is True and "96 runs" in got["news_now runs"]["what"]
+    assert got["Other steps"]["ok"] is True and got["Editions"]["ok"] is True and got["Database size"]["ok"] is True
+    assert got["The page"]["ok"] is False and "without a picture" in got["The page"]["what"]   # the made-up stories have no pictures
+    con.close()
+    c = TestClient(app)
+    assert c.get("/reader-news/check.json").json()["rows"][0]["name"] == "news_now runs"
+    assert "One-day check" in c.get("/reader-news").text

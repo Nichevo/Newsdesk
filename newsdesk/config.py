@@ -137,7 +137,7 @@ DEFAULTS: dict = {
     "news_now_per_day": 8,           # most editions a day, the regular ones included
     "news_now_quiet_from": 22,       # no extra editions between these hours (PC time); the morning edition covers the night
     "news_now_quiet_to": 7,
-    "news_now_for_you": False,       # send For you (with its reasons, which name stories you opened) to the Reader; off: For you stays on this PC
+    "news_now_for_you": True,        # send For you (with its reasons, which can name stories you opened) to the Reader (agreed 30 Dec 2026); off: For you stays on this PC
     "signs_on": True,                # find stories that broke (10+ outlets in 24 h) and look back 30 days for earlier signs (no model)
     "company_news_on": True,         # tag company stories for MarketMonitor (main subject or passing, type, good/bad); off = no company_news, and companies count by the old naming rule
     "company_model_on": True,        # the local model judges type and good/bad (idle / quiet hours); off = keywords only
