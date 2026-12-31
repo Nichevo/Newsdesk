@@ -15,7 +15,7 @@ import logging
 import time
 from datetime import datetime, timedelta, timezone
 
-from newsdesk import config, gpu
+from newsdesk import config, gpu, safe
 
 log = logging.getLogger("newsdesk.translate")
 
@@ -153,7 +153,7 @@ def chat_json(client, url: str, model: str, system: str, user: str, ctx: int = C
     Raises `Cut` when the model hit its token limit before finishing (thinking at length can do that)."""
     body = {"model": model, "stream": True, "format": "json", "keep_alive": keep_alive(),
             "options": {"temperature": 0, "num_ctx": ctx},
-            "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}]}
+            "messages": [{"role": "system", "content": system + safe.MODEL_NOTE}, {"role": "user", "content": user}]}
     if think is not None:
         body["think"] = think
     parts = []

@@ -63,7 +63,12 @@ async def _note_opened(request: Request, call_next):
 async def _who_may(request: Request, call_next):
     """This PC may use everything; the network only /api/v1, with the token (access.py). Runs before anything else."""
     no = access.refuse(request.method, request.url.path, request.client.host if request.client else None, request.headers)
-    return JSONResponse({"detail": no[1]}, status_code=no[0]) if no else await call_next(request)
+    r = JSONResponse({"detail": no[1]}, status_code=no[0]) if no else await call_next(request)
+    r.headers["X-Content-Type-Options"] = "nosniff"        # what is sent as text is never run as a script
+    r.headers["X-Frame-Options"] = "DENY"                  # no other site can show a page of ours and trick a press on it
+    r.headers["Content-Security-Policy"] = "frame-ancestors 'none'"   # the rest of the policy is in each page (ui.page)
+    r.headers["Referrer-Policy"] = "same-origin"           # outlets do not see which page a link was on
+    return r
 
 
 def _heartbeat() -> dict:
@@ -241,7 +246,7 @@ def _orig(url: str | None) -> str:
     """A small link to the outlet's own page beside a headline that opens the in-app reader."""
     if not url:
         return ""
-    return f' <a class="rd" href="{html.escape(url)}" target="_blank" rel="noopener" title="The outlet\'s own page">original&nbsp;&#8599;</a>'
+    return f' <a class="rd" href="{ui.href(url)}" target="_blank" rel="noopener" title="The outlet\'s own page">original&nbsp;&#8599;</a>'
 
 
 def _english_cell(a) -> str:
@@ -738,11 +743,11 @@ const ownTot=owns.map(k=>[k,days.reduce((a,d)=>a+(bd.ownership[k][d]||0),0)]);co
 hbars('owntotals',ownTot.map(([k,v])=>({label:k,value:v,color:OWNC[k],sub:Math.round(100*v/allTot)+'% of articles'})));
 hbars('countries',(D.countries||[]).map(c=>({label:c.name,value:c.articles,href:'/search?country='+c.id,sub:`${c.outlets} outlet${c.outlets==1?'':'s'}, ${c.languages} language${c.languages==1?'':'s'}, ${c.last24} in the last 24 h`})));
 const cd=D.country_days||{};const sm=document.getElementById('smallmult');sm.innerHTML='';
-Object.keys(cd).forEach((c,i)=>{const box=document.createElement('div');const h=document.createElement('div');h.innerHTML=`<b>${(D.countries.find(x=>x.id===c)||{}).name||c}</b>`;box.appendChild(h);const g=document.createElement('div');box.appendChild(g);sm.appendChild(box);chart(g,days,[{name:c,values:series(days,cd[c]),color:PAL[i%PAL.length]}],{height:130,xfmt:short,noLegend:true});});
-const rc=D.rising_countries||[];document.getElementById('risingc').innerHTML=rc.length?'<table><tr><th>Country</th><th class="n">Last 24 h</th><th class="n">Usual a day</th><th class="n">Times usual</th></tr>'+rc.map(r=>`<tr><td><a href="/search?country=${r.id}">${r.name}</a></td><td class="n">${fmt(r.last24)}</td><td class="n">${fmt(r.usual)}</td><td class="n">${r.ratio==null?'new':fmt(r.ratio)+'x'}</td></tr>`).join('')+'</table>':'<p class="muted">Needs a few days of collecting to compare against.</p>';
-const rw=D.rising_words||[];document.getElementById('risingw').innerHTML=rw.length?'<table><tr><th>Word</th><th class="n">Headlines, 24 h</th><th class="n">Outlets</th><th class="n">Usual a day</th><th class="n">Times usual</th></tr>'+rw.map(r=>`<tr><td><a href="/search?q=${encodeURIComponent(r.word)}&since=${new Date(Date.now()-864e5).toISOString().slice(0,10)}">${r.word}</a></td><td class="n">${r.last24}</td><td class="n">${r.outlets}</td><td class="n">${fmt(r.usual)}</td><td class="n">${r.ratio==null?'new':fmt(r.ratio)+'x'}</td></tr>`).join('')+'</table>':'<p class="muted">Nothing stands out yet.</p>';
+Object.keys(cd).forEach((c,i)=>{const box=document.createElement('div');const h=document.createElement('div');const hb=document.createElement('b');hb.textContent=(D.countries.find(x=>x.id===c)||{}).name||c;h.appendChild(hb);box.appendChild(h);const g=document.createElement('div');box.appendChild(g);sm.appendChild(box);chart(g,days,[{name:c,values:series(days,cd[c]),color:PAL[i%PAL.length]}],{height:130,xfmt:short,noLegend:true});});
+const rc=D.rising_countries||[];document.getElementById('risingc').innerHTML=rc.length?'<table><tr><th>Country</th><th class="n">Last 24 h</th><th class="n">Usual a day</th><th class="n">Times usual</th></tr>'+rc.map(r=>`<tr><td><a href="/search?country=${encodeURIComponent(r.id)}">${safeText(r.name)}</a></td><td class="n">${fmt(r.last24)}</td><td class="n">${fmt(r.usual)}</td><td class="n">${r.ratio==null?'new':fmt(r.ratio)+'x'}</td></tr>`).join('')+'</table>':'<p class="muted">Needs a few days of collecting to compare against.</p>';
+const rw=D.rising_words||[];document.getElementById('risingw').innerHTML=rw.length?'<table><tr><th>Word</th><th class="n">Headlines, 24 h</th><th class="n">Outlets</th><th class="n">Usual a day</th><th class="n">Times usual</th></tr>'+rw.map(r=>`<tr><td><a href="/search?q=${encodeURIComponent(r.word)}&since=${new Date(Date.now()-864e5).toISOString().slice(0,10)}">${safeText(r.word)}</a></td><td class="n">${r.last24}</td><td class="n">${r.outlets}</td><td class="n">${fmt(r.usual)}</td><td class="n">${r.ratio==null?'new':fmt(r.ratio)+'x'}</td></tr>`).join('')+'</table>':'<p class="muted">Nothing stands out yet.</p>';
 const H=D.health||{};chart('health',days,[{name:'Sources that worked',values:series(days,H.sources_ok)},{name:'Failed fetches',values:series(days,H.fetch_errors),color:'#c4361d'},{name:'Wikipedia events',values:series(days,H.wikipedia),color:'#c99a06'}],{xfmt:short});
-const st=D.sources||[];document.getElementById('srcs').innerHTML='<table><tr><th>Outlet and feed</th><th>Lang</th><th>Articles a day</th><th class="n">Total</th><th class="n">Failed fetches</th></tr>'+st.map(s=>{const v=days.map(d=>(s.days[d]||{}).n||0);const bad=days.reduce((a,d)=>a+((s.days[d]||{}).bad||0),0);const tot=v.reduce((a,b)=>a+b,0);return `<tr><td>${s.outlet||''}<span class="tag own-${s.ownership}">${s.ownership||''}</span><div class="muted">${s.id}</div></td><td>${s.language||''}</td><td>${spark(v,OWNC[s.ownership])}</td><td class="n">${fmt(tot)}</td><td class="n" style="color:${bad?'#c4361d':'inherit'}">${bad}</td></tr>`}).join('')+'</table>';
+const st=D.sources||[];document.getElementById('srcs').innerHTML='<table><tr><th>Outlet and feed</th><th>Lang</th><th>Articles a day</th><th class="n">Total</th><th class="n">Failed fetches</th></tr>'+st.map(s=>{const v=days.map(d=>(s.days[d]||{}).n||0);const bad=days.reduce((a,d)=>a+((s.days[d]||{}).bad||0),0);const tot=v.reduce((a,b)=>a+b,0);return `<tr><td>${safeText(s.outlet)}<span class="tag own-${safeText(s.ownership)}">${safeText(s.ownership)}</span><div class="muted">${safeText(s.id)}</div></td><td>${safeText(s.language)}</td><td>${spark(v,OWNC[s.ownership])}</td><td class="n">${fmt(tot)}</td><td class="n" style="color:${bad?'#c4361d':'inherit'}">${bad}</td></tr>`}).join('')+'</table>';
 """
 
 
@@ -987,7 +992,7 @@ def _saved_html(page_kind: str) -> str:
                 new = ""
         icon = "&#x1F50D;&#xFE0E;" if r["page"] == "search" else "&#x2248;"
         items.append(f'<div class="saved"><a href="/saved/{e(r["id"])}"><span>{icon} {e(r["name"])}</span>{new}</a>'
-                     f'<form method="post" action="/saved/{e(r["id"])}/delete" onsubmit="return true">'
+                     f'<form method="post" action="/saved/{e(r["id"])}/delete">'
                      f'<button class="x" title="Remove {e(r["name"])}">&times;</button></form></div>')
     return '<div class="facet"><h3>Saved</h3>' + "".join(items) + "</div>"
 
@@ -1184,7 +1189,7 @@ def api_world():
 MAP_JS = r"""
 const D=DATA, W=WORLD;
 const mode0=new URLSearchParams(location.search).get('mode')||'about';
-let mode=mode0, sel=new URLSearchParams(location.search).get('c')||'';
+let mode=mode0, sel=(new URLSearchParams(location.search).get('c')||'').replace(/[^A-Za-z]/g,'').slice(0,3).toUpperCase();
 const nm=id=>id==='INT'?'International (no home country)':(D.names[id]||(W.find(f=>f.id===id)||{}).name||id);
 const sumA=Object.values(D.about).reduce((a,b)=>a+b,0)||1, sumF=Object.values(D.from).reduce((a,b)=>a+b.articles,0)||1;
 const BLUES=['#e3e8f6','#c3cdee','#93a5e3','#6079d6','#3349c9','#1d2bd8','#10198a'];
@@ -1225,7 +1230,7 @@ const SH=shapes();
 function draw(){
   const host=document.getElementById('worldmap');
   let svg='<svg viewBox="0 0 720 284" xmlns="http://www.w3.org/2000/svg">';
-  for(const [id,d] of SH)svg+=`<path data-id="${id}" d="${d}" fill="${fill(id)}" class="${id===sel?'sel':''}" fill-rule="evenodd"><title>${tip(id)}</title></path>`;
+  for(const [id,d] of SH)svg+=`<path data-id="${id}" d="${d}" fill="${fill(id)}" class="${id===sel?'sel':''}" fill-rule="evenodd"><title>${safeText(tip(id))}</title></path>`;
   host.innerHTML=svg+'</svg>';
   host.querySelectorAll('path').forEach(p=>p.addEventListener('click',()=>{sel=p.dataset.id;draw();panel();}));
   legend();
@@ -1254,7 +1259,7 @@ function legend(){
     `<span><i style="background:#f7f7f7;border:1px solid #ccc"></i>Little or nothing</span>`;}
   else L.innerHTML=`<span>${mode==='about'?'Articles naming the country':'Articles from outlets based there'}:</span>`+BLUES.map((c,i)=>`<i style="background:${c};margin:0"></i>`).join('')+'<span>more</span><span><i style="background:#f7f7f7;border:1px solid #ccc"></i>none</span>';
 }
-function bars(rows,max){return rows.map(([k,n])=>`<div class="bar"><span style="width:130px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis">${k}</span><b style="width:${Math.max(2,140*n/max)}px"></b><span class="muted">${n.toLocaleString()}</span></div>`).join('');}
+function bars(rows,max){return rows.map(([k,n])=>`<div class="bar"><span style="width:130px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis">${safeText(k)}</span><b style="width:${Math.max(2,140*n/max)}px"></b><span class="muted">${n.toLocaleString()}</span></div>`).join('');}
 function panel(){
   const P=document.getElementById('cpanel');
   if(!sel){P.innerHTML=summaryHtml();return;}
@@ -1264,14 +1269,14 @@ function panel(){
   const talks=D.flows.filter(r=>r[0]===sel&&r[1]!==sel).sort((x,y)=>y[2]-x[2]).slice(0,10);
   const outs=D.outlets.filter(o=>o.country===sel);
   const qs=new URLSearchParams(location.search);qs.delete('mode');qs.delete('c');
-  P.innerHTML=`<h2>${nm(sel)}</h2>
+  P.innerHTML=`<h2>${safeText(nm(sel))}</h2>
   <p>Talked about in <b>${a.toLocaleString()}</b> articles${a?` (${(100*a/sumA).toFixed(1)}% of country mentions)`:''}.<br>
   <b>${(f.articles||0).toLocaleString()}</b> articles from <b>${f.outlets||0}</b> outlet${f.outlets==1?'':'s'} based here.<br>
   ${a?`<b>${a?Math.round(100*self/a):0}%</b> of what we read about it comes from its own outlets.`:''}</p>${figLines(sel)}
-  <p><a href="/search?country=${sel}">Search articles about it</a> &middot; <a href="/map?${qs}&mode=${mode}">Close</a></p>
+  <p><a href="/search?country=${sel}">Search articles about it</a> &middot; <a href="/map?${safeText(qs)}&mode=${encodeURIComponent(mode)}">Close</a></p>
   ${by.length?`<h3>Who reports on it (by outlet's country)</h3>${bars(by.slice(0,12).map(r=>[nm(r[0]),r[2]]),by[0][2])}`:''}
   ${talks.length?`<h3>What its outlets talk about</h3>${bars(talks.map(r=>[nm(r[1]),r[2]]),talks[0][2])}`:''}
-  <h3>Our outlets based here</h3>${outs.length?outs.map(o=>`<div class="bar"><span>${o.name}</span><span class="tag own-${o.ownership}">${o.ownership}</span><span class="muted">${(o.languages||'')} &middot; ${o.n.toLocaleString()} articles${o.capped?` &middot; ${o.capped.toLocaleString()} left out by the daily cap`:''}${o.feeds_on?'':' &middot; feeds off'}</span></div>`).join(''):'<p class="muted">None yet. Its view only reaches us through other countries\u2019 outlets.</p>'}`;
+  <h3>Our outlets based here</h3>${outs.length?outs.map(o=>`<div class="bar"><span>${safeText(o.name)}</span><span class="tag own-${safeText(o.ownership)}">${safeText(o.ownership)}</span><span class="muted">${safeText(o.languages)} &middot; ${o.n.toLocaleString()} articles${o.capped?` &middot; ${o.capped.toLocaleString()} left out by the daily cap`:''}${o.feeds_on?'':' &middot; feeds off'}</span></div>`).join(''):'<p class="muted">None yet. Its view only reaches us through other countries\u2019 outlets.</p>'}`;
 }
 function summaryHtml(){
   const rows=Object.keys(D.about).filter(id=>id!=='INT').map(id=>({id,a:D.about[id],f:(D.from[id]||{}).articles||0})).sort((x,y)=>y.a-x.a);
@@ -1292,7 +1297,7 @@ const T=Object.keys({...D.about,...D.from,...(FG?FG.pop:{})}).filter(id=>id!=='I
 const fmt1=v=>v==null?'':v.toFixed(v>=10?0:1);
 document.getElementById('ctable').innerHTML='<table><tr><th>Country</th><th class="num">Talked about</th><th class="num">From its outlets</th><th class="num">Outlets</th><th>Coverage</th>'+
   (FG?'<th class="num">People (m)</th><th class="num">From it per m people</th><th class="num">From it per $1bn GDP</th>':'')+'</tr>'+
-  T.slice(0,80).map(r=>`<tr><td><a href="#" data-c="${r.id}">${nm(r.id)}</a></td><td class="num">${r.a.toLocaleString()}</td><td class="num">${r.f.toLocaleString()}</td><td class="num">${r.o}</td><td><i style="display:inline-block;width:12px;height:10px;background:${gapColour(r.g)}"></i> ${gapLabel(r.g)}</td>`+
+  T.slice(0,80).map(r=>`<tr><td><a href="#" data-c="${safeText(r.id)}">${safeText(nm(r.id))}</a></td><td class="num">${r.a.toLocaleString()}</td><td class="num">${r.f.toLocaleString()}</td><td class="num">${r.o}</td><td><i style="display:inline-block;width:12px;height:10px;background:${gapColour(r.g)}"></i> ${gapLabel(r.g)}</td>`+
   (FG?`<td class="num">${r.p?fmt1(r.p/1e6):''}</td><td class="num">${r.p?sig(r.f/(r.p/1e6)):''}</td><td class="num">${r.gd?sig(r.f/(r.gd/1e9)):''}</td>`:'')+'</tr>').join('')+'</table>';
 document.querySelectorAll('[data-c]').forEach(a=>a.addEventListener('click',e=>{e.preventDefault();sel=a.dataset.c;draw();panel();window.scrollTo({top:0,behavior:'smooth'});}));
 """
@@ -1304,7 +1309,7 @@ def map_page(days: int = 30, lang: str = "", ownership: str = "") -> str:
     days = _days(days)
     data = api_coverage(days, lang, ownership)
     langs = sorted({r["language"] for r in source_rows() if r["language"]})
-    sel = lambda name, cur, opts: f'<select name="{name}" onchange="this.form.submit()">' + "".join(  # noqa: E731
+    sel = lambda name, cur, opts: f'<select name="{name}" data-submit>' + "".join(  # noqa: E731
         f'<option value="{e(v)}"{" selected" if v == cur else ""}>{e(t)}</option>' for v, t in opts) + "</select>"
     extra = "".join(f"&{k}={e(v)}" for k, v in (("lang", lang), ("ownership", ownership)) if v)
     body = f"""<div style="display:flex;gap:14px;flex-wrap:wrap;align-items:center">
@@ -1356,7 +1361,7 @@ if(S&&S.periods.length){
 }
 const U=H.unusual||[];
 document.getElementById('unusual').innerHTML = U.length ? '<table><tr><th>Country</th><th class="num">Force events, last 7 days</th><th class="num">Usual week</th><th class="num">x usual</th><th class="num">All events</th><th class="num">x usual</th></tr>'+
-  U.map(r=>`<tr><td><a href="/history?country=${r.country}">${nm(r.country)}</a></td><td class="num">${r.force.toLocaleString()}</td><td class="num">${r.force_usual.toLocaleString()}</td><td class="num"><b>${r.force_ratio??''}</b></td><td class="num">${r.events.toLocaleString()}</td><td class="num">${r.ratio??''}</td></tr>`).join('')+'</table>'
+  U.map(r=>`<tr><td><a href="/history?country=${encodeURIComponent(r.country)}">${safeText(nm(r.country))}</a></td><td class="num">${r.force.toLocaleString()}</td><td class="num">${r.force_usual.toLocaleString()}</td><td class="num"><b>${r.force_ratio??''}</b></td><td class="num">${r.events.toLocaleString()}</td><td class="num">${r.ratio??''}</td></tr>`).join('')+'</table>'
   : '<p class="muted">Needs at least 8 weeks of history loaded.</p>';
 """
 
@@ -1371,9 +1376,9 @@ def history_page(country: str = "", per: str = "week") -> str:
     opts = "".join(f'<option value="{e(k)}"{" selected" if k == country else ""}>{e(v)}</option>'
                    for k, v in sorted(names.items(), key=lambda kv: kv[1]))
     title = f"<h2>{e(names.get(country, country))}</h2>" if country else ""
-    body = f"""<form class="filters" method="get" style="gap:8px"><select name="country" onchange="this.form.submit()">
+    body = f"""<form class="filters" method="get" style="gap:8px"><select name="country" data-submit>
 <option value="">Pick a country</option>{opts}</select>
-<select name="per" onchange="this.form.submit()"><option value="week"{" selected" if per == "week" else ""}>By week</option>
+<select name="per" data-submit><option value="week"{" selected" if per == "week" else ""}>By week</option>
 <option value="month"{" selected" if per == "month" else ""}>By month</option></select></form>
 <p class="muted" id="prog"></p>
 {title}<div id="conflict"></div><div id="violent"></div><div id="arts"></div><div id="tone"></div>
@@ -1910,7 +1915,7 @@ def read_page(aid: int) -> str:
     meta = (f'<p class="muted">{e(a["outlet"] or "")}<span class="tag own-{e(a["ownership"] or "unknown")}">{e(a["ownership"] or "")}</span>'
             f' &middot; {e(a["country"] or "")} &middot; {e(a["language"] or "")} &middot; {_when(a)}{_lean_tags(ln)}'
             f'{(" &middot; <a href=/story/" + str(a["story_id"]) + ">its story</a>") if a["story_id"] else ""}'
-            f' &middot; <a href="{e(a["url"] or "#")}" target="_blank" rel="noopener">original page</a></p>')
+            f' &middot; <a href="{ui.href(a["url"])}" target="_blank" rel="noopener">original page</a></p>')
     lead = ""
     if a["lead"]:
         lead = (f'<div class="rrow lead"><p class="orig">{e(a["lead"])}</p><p>{e(a["en_l"] or "")}</p></div>' if not english
@@ -2191,7 +2196,7 @@ def updates_page(hours: int = 24, country: str = "", kind: str = "") -> str:
     items = "".join(
         f'<tr><td class="muted">{e((r["at"] or "")[:16].replace("T", " "))}</td><td>{e(r["channel"] or "")}</td>'
         f'<td><span class="tag" style="color:{colour[r["kind"]]};border-color:{colour[r["kind"]]}">{r["kind"]}</span></td>'
-        f'<td><a href="{e(r["url"] or "")}" target="_blank" rel="noreferrer">{e(r["text"])}</a>'
+        f'<td><a href="{ui.href(r["url"])}" target="_blank" rel="noreferrer">{e(r["text"])}</a>'
         f'{f"<div class=muted>{e(r["original"])}</div>" if r["original"] else ""}'
         f'</td><td>{_tags(",".join(r["countries"]))}</td></tr>' for r in rows)
     body = f"""{form}<p class="muted">Posts from the public Telegram channels Newsdesk reads, newest first, in English (the original below a
@@ -2486,7 +2491,7 @@ def outlet_page(oid: str, saved: int = 0) -> str:
         f'{label} lean <input name="lean" size="4" placeholder="-3..3"> establishment <input name="est" size="4" placeholder="-3..3">'
         f' <input name="note" size="24" placeholder="why (optional)"> <button>Set</button></form>')
     items = "".join(
-        f'<div class="result"><div class="h"><a href="{e(a["url"] or "#")}" target="_blank" rel="noopener">{e(a["headline"])}</a></div>'
+        f'<div class="result"><div class="h"><a href="{ui.href(a["url"])}" target="_blank" rel="noopener">{e(a["headline"])}</a></div>'
         f'<div class="muted">{e(a["language"] or "")} &middot; {e(_ago(a["seen_at"]))} &middot; lean <b>{num(a["lean"])}</b>, establishment '
         f'<b>{num(a["establishment"])}</b>{" (set by hand)" if a["by"] == "fix" else ""} &middot; {e(a["reasons"] or "")}</div>'
         f'{("<div class=en>EN: " + e(a["en"]) + "</div>") if a["en"] and a["language"] != "en" else ""}'
@@ -2671,12 +2676,12 @@ def attention_page() -> str:
             f'{e(r["page"].replace("_", " "))}</a>{story(r["story_id"], r["title"])}</td><td class="n">{r["views"]:,}</td></tr>'
             for r in rows[:15]) + "</table></div>" for lang, rows in (d.get("wiki") or {}).items())
     tg = "".join(
-        f'<tr><td><a href="{e(r["url"])}" target="_blank" rel="noopener">{e(r["headline"])}</a>{story(r["story_id"], "")}</td>'
+        f'<tr><td><a href="{ui.href(r["url"])}" target="_blank" rel="noopener">{e(r["headline"])}</a>{story(r["story_id"], "")}</td>'
         f'<td>{_english_cell(r)}</td>'
         f'<td class="muted">{e(r["outlet"] or "")}</td><td class="n">{int(r["views"]):,}</td></tr>' for r in d.get("telegram") or [])
     lists = "".join(
         f'<tr><td class="muted">{e({"nyt": "NYT", "guardian": "Guardian"}.get(r["outlet"], r["outlet"]))} most {e(r["list"])}</td>'
-        f'<td class="n">{r["rank"]}</td><td><a href="{e(r["url"])}" target="_blank" rel="noopener">{e(r["title"] or r["url"])}</a>'
+        f'<td class="n">{r["rank"]}</td><td><a href="{ui.href(r["url"])}" target="_blank" rel="noopener">{e(r["title"] or r["url"])}</a>'
         f'{story(r["story_id"], "our story")}</td></tr>' for r in d.get("lists") or [])
     keys = d.get("keys") or {}
     need = []
@@ -3090,7 +3095,7 @@ def who_page(eid: str, fix: str = "") -> str:
         kv.append(("The news calls them", " ".join(f'<span class="tag">{e(r)} ({n})</span>' for r, n in d["roles"])))
     if d.get("lat") is not None:
         kv.append(("Where", f'{d["lat"]:.3f}, {d["lon"]:.3f} &middot; <a href="https://www.openstreetmap.org/?mlat={d["lat"]:.4f}&mlon={d["lon"]:.4f}#map=8/{d["lat"]:.4f}/{d["lon"]:.4f}">OpenStreetMap</a>'))
-    links = [f'<a href="{e(d["wiki_url"])}">Wikipedia</a>' if d.get("wiki_url") else "",
+    links = [f'<a href="{ui.href(d["wiki_url"])}">Wikipedia</a>' if d.get("wiki_url") else "",
              f'<a href="https://www.wikidata.org/wiki/{e(d["wikidata"])}">Wikidata</a>' if d.get("wikidata") else "",
              f'<a href="/stories?entity={e(d["entity_id"])}&days=30&min_outlets=1">All stories</a>']
     kv.append(("Links", " &middot; ".join(l for l in links if l)))
@@ -3590,9 +3595,9 @@ def trending_page(place: str = "", list: str = "", hours: int = 24, sport: int =
             finds.setdefault(int(f["target"]), []).append(f)
 
     def row(r: dict) -> str:
-        term = e(r["term"]) if not r["url"] else f'<a href="{e(r["url"])}" target="_blank" rel="noopener noreferrer">{e(r["term"])}</a>'
+        term = e(r["term"]) if not r["url"] else f'<a href="{ui.href(r["url"])}" target="_blank" rel="noopener noreferrer">{e(r["term"])}</a>'
         en = r["english"] if r["english"] and r["english"] != r["term"] else ("" if r["english"] or r["kind"] else "waiting for its English")
-        links = [f'<a href="{e(x["url"])}" target="_blank" rel="noopener noreferrer">{e(x["title"] or x["source"])}</a> <span class="muted">{e(x["source"])}</span>'
+        links = [f'<a href="{ui.href(x["url"])}" target="_blank" rel="noopener noreferrer">{e(x["title"] or x["source"])}</a> <span class="muted">{e(x["source"])}</span>'
                  for x in r["links"][:1]]
         word, colour = COVER_TAG[r["cover"]]
         if r["cover"] in ("story", "one"):
@@ -3601,7 +3606,7 @@ def trending_page(place: str = "", list: str = "", hours: int = 24, sport: int =
             story = (f'<a href="/story/{r["story_id"]}">{e(r["story"] or "")}</a> <span class="tag" style="color:{colour};border-color:{colour}" title="{e(how)}">{e(word)}</span>')
         else:
             story = f'<span class="tag" style="color:{colour};border-color:{colour}">{e(word)}</span>'
-        found = "".join(f'<div class="muted">Found outside our outlets: <a href="{e(f["url"])}" target="_blank" rel="noopener noreferrer">{e(f["title"])}</a> ({e(f["site"])})</div>'
+        found = "".join(f'<div class="muted">Found outside our outlets: <a href="{ui.href(f["url"])}" target="_blank" rel="noopener noreferrer">{e(f["title"])}</a> ({e(f["site"])})</div>'
                         for f in finds.get(r["id"], [])[:2])
         where = "" if place and (list or place != "CHN") else f'<td>{e(r["place_name"])}{f"<div class=muted>{e(r["list_name"])}</div>" if r["list"] != "google" else ""}</td>'
         return (f'<tr>{where}<td><b>{term}</b>{f"<div class=en>{e(en)}</div>" if en else ""}{"".join(f"<div>{x}</div>" for x in links)}</td>'
@@ -3668,7 +3673,7 @@ def _outside_box(rows: list[dict] | None) -> str:
     if not rows:
         return ""
     return ('<h2>Found outside our outlets</h2><p class="muted">From the daily web searches: sites we do not collect. Not counted in the numbers above.</p>' + "".join(
-        f'<div class="result"><div class="h"><a href="{e(r["url"])}" target="_blank" rel="noopener noreferrer">{e(r["title"])}</a></div>'
+        f'<div class="result"><div class="h"><a href="{ui.href(r["url"])}" target="_blank" rel="noopener noreferrer">{e(r["title"])}</a></div>'
         f'<div class="muted">{e(r["site"])} &middot; {e(_ago(r["published_at"] or r["found_at"]))}</div></div>' for r in rows))
 
 
@@ -3681,7 +3686,7 @@ def _web_section() -> str:
     why = ("BRAVE_API_KEY is empty in .env, so nothing is searched" if u["on"] and not u["key"] else
            f'Brave answered HTTP {u["stopped"]}, so searching stopped for today' if u["stopped"] else "")
     add = "".join(f'<tr><td><b>{e(r["site"])}</b></td><td class="n">{r["n"]}</td><td class="n">{r["subjects"]}</td>'
-                  f'<td><a href="{e(r["url"])}" target="_blank" rel="noopener noreferrer">{e(r["example"])}</a></td></tr>' for r in _ro(websearch.to_add) or [])
+                  f'<td><a href="{ui.href(r["url"])}" target="_blank" rel="noopener noreferrer">{e(r["example"])}</a></td></tr>' for r in _ro(websearch.to_add) or [])
     last = "".join(f'<tr><td>{e(_ago(r["at"]))}</td><td>{e(r["query"])}</td><td class="n">{r["results"] or 0}</td><td class="n">{r["new"] or 0}</td>'
                    f'<td class="muted">{"" if r["status"] == 200 else e("HTTP " + str(r["status"]) if r["status"] else "no answer")}</td></tr>'
                    for r in _q("SELECT at, query, results, new, status FROM web_searches ORDER BY id DESC LIMIT 15"))
@@ -3758,7 +3763,7 @@ changes nothing else: no score, no Top stories. It all stays on this PC{"" if no
 {_switch("interests_from_worldmodel", "Learn from worldmodel too", "Reads the countries in its page history")}
 {_switch("for_you_on_desk", "Show For you on the Desk")}
 <form method="post" action="/interests" class="filters"><input type="hidden" name="act" value="forget">
-<button style="border-color:#b42318;color:#b42318" onclick="return confirm('Forget every page opened and every choice made here?')">Forget all</button>
+<button style="border-color:#b42318;color:#b42318" data-ask="Forget every page opened and every choice made here?">Forget all</button>
 <span class="muted">Deletes the list of pages opened and your choices; worldmodel's history counts only from then on.</span></form>"""
     return ui.page("Your interests", "/interests", body, sub="What Newsdesk thinks you follow, and why")
 
@@ -3802,7 +3807,7 @@ In the app press +, and subscribe to this topic{"" if server == "https://ntfy.sh
 <p class="muted" style="max-width:860px">Anyone who knows this name can read the messages, so it is long and random; keep it to yourself. Messages pass through {e(server)} and hold only the headline, how many outlets
 carry it and a link to one outlet's article, nothing about you.</p>
 <form method="post" action="/phone" class="filters"><button name="act" value="test">Send a test message</button>
-<button name="act" value="new" onclick="return confirm('Make a new topic name? The phone must then subscribe to the new one.')">New topic name</button></form>
+<button name="act" value="new" data-ask="Make a new topic name? The phone must then subscribe to the new one.">New topic name</button></form>
 <h2>2. Switch it on</h2>{_switch("ntfy_on", "Send phone messages", "On from now: what is big already is not sent")}
 <form method="post" action="/phone" class="filters"><select name="level">{levels}</select><button name="act" value="level">Save</button></form>
 <h2>What the last 7 days would have sent</h2><p class="muted">With these settings, whether or not it was on: {len(would)} message{"" if len(would) == 1 else "s"}.</p>

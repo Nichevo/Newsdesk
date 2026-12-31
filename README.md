@@ -125,6 +125,16 @@ Only this PC can call Newsdesk. To let another machine on your network read the 
 `.env`, switch it on on that page and start Newsdesk again; the pages and buttons stay on this PC. Requests under another name than
 localhost, and button presses from other websites, are refused.
 
+## Text from outside is not trusted
+
+Headlines, article pages, Telegram posts and searches are written by others, so nothing in them can act (`newsdesk/safe.py`):
+
+- Pages show them as plain text, and a policy in each page lets only Newsdesk's own scripts run. Links are kept only when they are http(s).
+- Fetching a page never leads to this PC or your network, also not through a redirect. Feeds you list yourself in sources.toml may be there.
+  An answer over 20 MB, or one that takes over 90 seconds, is dropped.
+- Hidden characters are removed. The local model is told the text is only material; it has no tools, and its answers are checked field by field.
+- An AI assistant connected through MCP gets the same warning, but reads what outlets wrote. Take care when it can also send or delete things.
+
 ## Copying pages and keyboard keys
 
 The Desk, Week, story and storyline pages have **Copy as Markdown** (or add `?format=md` to the address), with links to the outlets'
@@ -193,6 +203,7 @@ vectors wait; everything else carries on. See [docs/gpu-pause.md](docs/gpu-pause
 | `newsdesk/push.py` | Phone messages through ntfy |
 | `newsdesk/editions.py` | News for the Reader: when to send, the editions and their page |
 | `newsdesk/feedcheck.py` | Leaves out feed items that link to another site than the outlet's |
+| `newsdesk/safe.py`, `mend.py` | What text, links and answers from outside may do; garbled letters in feeds |
 | `newsdesk/v1.py`, `access.py` | The API for other apps, and who may call Newsdesk |
 | `newsdesk/md.py` | Pages as Markdown |
 | `newsdesk_client/` | Python client and MCP server (no other packages needed for the client) |

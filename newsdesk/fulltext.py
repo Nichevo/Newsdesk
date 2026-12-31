@@ -15,7 +15,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from newsdesk import collect
+from newsdesk import collect, safe
 
 _robots: dict[str, urllib.robotparser.RobotFileParser | None] = {}
 _refused_today: dict[str, str] = {}
@@ -50,7 +50,11 @@ def allowed(http: httpx.Client, url: str) -> bool:
 def extract(page: str, url: str) -> str | None:
     import trafilatura
 
-    return trafilatura.extract(page, url=url, include_comments=False, include_tables=False, favor_precision=True)
+    try:
+        got = trafilatura.extract(page, url=url, include_comments=False, include_tables=False, favor_precision=True)
+    except Exception:  # noqa: BLE001 - a page it cannot read is a page without text, not the end of the run
+        return None
+    return safe.clean(got) if got else None
 
 
 def run(con, s: dict, http: httpx.Client | None = None, limit_seconds: float = 300) -> int:
@@ -90,7 +94,7 @@ def run(con, s: dict, http: httpx.Client | None = None, limit_seconds: float = 3
                     else:
                         body = extract(resp.text, str(resp.url))
                         err = None if body else "no article text found"
-            except httpx.HTTPError as exc:
+            except (httpx.HTTPError, httpx.InvalidURL, ValueError) as exc:
                 err, body = f"{type(exc).__name__}", None
             with con:
                 con.execute("UPDATE articles SET full_at=?, full_error=?, body=COALESCE(?, body) WHERE id=?",

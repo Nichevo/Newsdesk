@@ -27,7 +27,7 @@ from datetime import datetime, timedelta, timezone
 import httpx
 import numpy as np
 
-from newsdesk import collect, config, gpu, group, themes, translate
+from newsdesk import collect, config, gpu, group, safe, themes, translate
 
 log = logging.getLogger("newsdesk.trending")
 GOOGLE = "https://trends.google.com/trending/rss"
@@ -129,10 +129,10 @@ def parse_google(content: bytes) -> list[dict]:
         term = collect.plain(it.findtext("title"), 200)
         if not term:
             continue
-        links = [{"title": collect.plain(n.findtext(HT + "news_item_title"), 300), "url": n.findtext(HT + "news_item_url") or "",
+        links = [{"title": collect.plain(n.findtext(HT + "news_item_title"), 300), "url": safe.web_url(n.findtext(HT + "news_item_url")),
                   "source": collect.plain(n.findtext(HT + "news_item_source"), 80)} for n in it.findall(HT + "news_item")]
         out.append({"term": term, "traffic": traffic(it.findtext(HT + "approx_traffic")),
-                    "links": [x for x in links if x["url"].startswith("http")][:3], "url": None})
+                    "links": [x for x in links if x["url"]][:3], "url": None})
     out.sort(key=lambda d: -(d["traffic"] or 0))       # the feed is newest first; most searched gets place 1
     return out
 
@@ -141,9 +141,8 @@ def parse_china(data: dict) -> list[dict]:
     out = []
     for it in (data.get("items") or [])[:CHINA_TOP]:
         term = collect.plain(str(it.get("title") or ""), 200)
-        url = str(it.get("url") or "")
         if term:
-            out.append({"term": term, "traffic": None, "links": [], "url": url if url.startswith("http") else None})
+            out.append({"term": term, "traffic": None, "links": [], "url": safe.web_url(it.get("url"))})
     return out
 
 
@@ -161,7 +160,7 @@ def parse_archive(text: str, top: int = CHINA_TOP) -> tuple[list[dict], datetime
     for title, url in re.findall(r"^\d+\. +\[(.+)\]\((https?://[^\s)]+)\)", text, re.M):
         term = collect.plain(title, 200)
         if term and "Refer=new_time" not in url:
-            out.append({"term": term, "traffic": None, "links": [], "url": url.replace(".com//", ".com/")})
+            out.append({"term": term, "traffic": None, "links": [], "url": safe.web_url(url.replace(".com//", ".com/"))})
     return out[:top], when
 
 
