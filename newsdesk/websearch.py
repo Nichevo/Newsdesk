@@ -21,7 +21,7 @@ from datetime import datetime, timedelta, timezone
 
 import httpx
 
-from newsdesk import collect, config, group, perspectives, signs, translate, trending
+from newsdesk import collect, config, group, perspectives, safe, signs, translate, trending
 
 log = logging.getLogger("newsdesk.websearch")
 URL = "https://api.search.brave.com/res/v1/news/search"
@@ -149,7 +149,7 @@ def run(con, s: dict, http: httpx.Client | None = None, now: datetime | None = N
 
 def keep(con, search: int, kind: str, target: str, x: dict, ours: set[str]) -> bool:
     """Save one result when it is from outside our outlets and new to us."""
-    url = str(x.get("url") or "")
+    url = safe.web_url(x.get("url")) or ""
     title = collect.plain(str(x.get("title") or ""), 300)
     home = collect.site(url)
     if not url.startswith("http") or not title or not home or home in ours or home in SKIP:

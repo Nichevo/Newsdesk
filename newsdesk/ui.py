@@ -8,6 +8,9 @@ from __future__ import annotations
 
 import html
 import json
+import secrets
+
+from newsdesk import safe
 
 # The menu: the Desk, then groups that open on hover or focus. Topic pages are added from themes.NAMES.
 # An entry with no address ("", "Heading") is a small heading inside the group.
@@ -154,6 +157,8 @@ pre{background:#f4f5f9;border-radius:6px;padding:10px 14px;overflow:auto;font:13
 COPY = '<button type="button" class="copymd" title="Copy this page as Markdown, for notes, an email or an AI chat">Copy as Markdown</button>'
 
 PAGE_JS = r"""
+document.querySelectorAll('[data-submit]').forEach(x=>x.addEventListener('change',()=>x.form.submit()));
+document.querySelectorAll('[data-ask]').forEach(x=>x.addEventListener('click',ev=>{if(!confirm(x.dataset.ask))ev.preventDefault();}));
 document.querySelectorAll('.copymd').forEach(b=>b.addEventListener('click',async()=>{
   const u=new URL(location.href);u.searchParams.set('format','md');u.hash='';const was=b.textContent;b.textContent='Copying\u2026';
   const text=fetch(u).then(r=>{if(!r.ok)throw new Error(r.status);return r.text();});
@@ -196,6 +201,7 @@ const LEANC={left:'#1d2bd8',centre:'#9aa0ad',right:'#c4361d',unrated:'#e3e5ec'};
 const ESTC={against:'#7a3fc4',middle:'#9aa0ad',official:'#0a6b6b',unrated:'#e3e5ec'};
 const OWNC={independent:'#1d7a35',public:'#1d2bd8',state:'#c4361d',party:'#7a1010',official:'#6b4fa0',unknown:'#9aa0ad'};
 const fmt=v=>v==null?'–':(Math.abs(v)>=1000?Math.round(v).toLocaleString():(Math.round(v*10)/10).toLocaleString());
+function safeText(t){return String(t==null?'':t).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');}   // text from outside, for innerHTML
 function el(tag,attrs,text){const e=document.createElementNS('http://www.w3.org/2000/svg',tag);for(const k in attrs)e.setAttribute(k,attrs[k]);if(text!=null)e.textContent=text;return e;}
 function niceMax(v){if(v<=0)return 1;const p=Math.pow(10,Math.floor(Math.log10(v)));for(const m of[1,2,2.5,5,10])if(m*p>=v)return m*p;return 10*p;}
 function legend(host,series){const d=document.createElement('div');d.className='legend';series.forEach(s=>{const i=document.createElement('span');const b=document.createElement('i');b.style.background=s.color;i.appendChild(b);i.appendChild(document.createTextNode(s.name));d.appendChild(i);});host.appendChild(d);}
@@ -221,9 +227,9 @@ function chart(host,x,series,opts={}){
   const hl=el('line',{y1:T,y2:T+ih,stroke:'#9aa0ad',visibility:'hidden'});svg.appendChild(hl);
   svg.addEventListener('mousemove',ev=>{const r=svg.getBoundingClientRect();const px=(ev.clientX-r.left)*W/r.width;const i=Math.min(n-1,Math.max(0,Math.floor((px-L)/bw)));
     hl.setAttribute('x1',X(i));hl.setAttribute('x2',X(i));hl.setAttribute('visibility','visible');
-    let rows=series.filter(s=>s.values[i]!=null&&(s.values[i]||!opts.stacked)).map(s=>`<div><i style="display:inline-block;width:9px;height:9px;background:${s.color};margin-right:5px"></i>${s.name}: <b>${fmt(s.values[i])}</b>${opts.unit||''}</div>`);
+    let rows=series.filter(s=>s.values[i]!=null&&(s.values[i]||!opts.stacked)).map(s=>`<div><i style="display:inline-block;width:9px;height:9px;background:${s.color};margin-right:5px"></i>${safeText(s.name)}: <b>${fmt(s.values[i])}</b>${opts.unit||''}</div>`);
     if(opts.stacked){let t=0;series.forEach(s=>t+=(s.values[i]||0));rows.push(`<div>Total: <b>${fmt(t)}</b></div>`);}
-    tip.innerHTML=`<div><b>${opts.xfmt?opts.xfmt(x[i]):x[i]}</b></div>`+rows.slice(0,18).join('');tip.style.display='block';
+    tip.innerHTML=`<div><b>${safeText(opts.xfmt?opts.xfmt(x[i]):x[i])}</b></div>`+rows.slice(0,18).join('');tip.style.display='block';
     const left=(X(i)/W)*r.width;tip.style.left=(left>r.width*0.6?left-tip.offsetWidth-10:left+10)+'px';tip.style.top='8px';});
   svg.addEventListener('mouseleave',()=>{tip.style.display='none';hl.setAttribute('visibility','hidden');});
   if(opts.note){const p=document.createElement('p');p.className='muted';p.textContent=opts.note;host.appendChild(p);}
@@ -241,19 +247,31 @@ function series(days,obj){return days.map(d=>obj&&obj[d]!=null?obj[d]:0);}
 """
 
 
+# only scripts carrying this answer's own random word run, so text from outside never does; pictures may come from outlets
+POLICY = ("default-src 'none'; script-src 'nonce-{once}'; style-src 'unsafe-inline'; img-src 'self' data: http: https:; connect-src 'self'; "
+          "form-action 'self'; base-uri 'none'; object-src 'none'")
+
+
+def href(url) -> str:
+    """A link from outside, ready for an attribute: '#' unless it is an ordinary web address."""
+    return html.escape(safe.web_url(url) or "#")
+
+
 def page(title: str, active: str, body: str, data: dict | None = None, script: str = "", sub: str = "") -> str:
     e = html.escape
     nav = menu(active)
     keys = keys_on()
+    once = secrets.token_urlsafe(16)
     foot = footer(keys)
-    safe = json.dumps(data, ensure_ascii=False).replace("</", "<\\/") if data is not None else ""
-    data_js = f"const DATA={safe};" if data is not None else ""
+    packed = json.dumps(data, ensure_ascii=False).replace("<", "\\u003c") if data is not None else ""
+    data_js = f"const DATA={packed};" if data is not None else ""
     return f"""<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="{POLICY.format(once=once)}">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>{e(title)} - Newsdesk</title><link rel="icon" href="/favicon.svg" type="image/svg+xml"><style>{STYLE}</style></head><body>
 <header><h1><a href="/">Newsdesk</a></h1>{nav}
 <form class="q" method="get" action="/search"><input name="q" placeholder="Search words, names, outlets" aria-label="Search"></form>
 {health()}{f'<span class="sub">{e(sub)}</span>' if sub else ""}</header><main>{body}</main>{foot}
-<script>{CHART_JS}{data_js}{script}</script><script>{PAGE_JS}{KEYS_JS if keys else ""}</script></body></html>"""
+<script nonce="{once}">{CHART_JS}{data_js}{script}</script><script nonce="{once}">{PAGE_JS}{KEYS_JS if keys else ""}</script></body></html>"""
 
 
 def keys_on() -> bool:

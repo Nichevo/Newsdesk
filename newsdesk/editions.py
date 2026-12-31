@@ -34,7 +34,7 @@ import math
 import statistics
 from datetime import date, datetime, timedelta, timezone
 
-from newsdesk import config, push, score, themes, translate
+from newsdesk import config, push, safe, score, themes, translate
 
 log = logging.getLogger("newsdesk.editions")
 MODES = ("off", "trial", "on")
@@ -593,7 +593,7 @@ def _read(con, sid, now, most: int = 5) -> list[dict]:
                 else:
                     pick.append(alt)
     pick = sorted(pick, key=lambda r: order.index(r))[:most]
-    return [{"headline": r["en"] or r["headline"] or "", "url": r["url"], "outlet": r["outlet"], "country": r["country"],
+    return [{"headline": r["en"] or r["headline"] or "", "url": safe.web_url(r["url"]) or "", "outlet": r["outlet"], "country": r["country"],
              "lean": score.lean_side(r["lean"])} for r in pick]
 
 

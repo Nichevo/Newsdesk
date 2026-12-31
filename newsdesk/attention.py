@@ -29,7 +29,7 @@ from urllib.parse import quote
 import httpx
 import numpy as np
 
-from newsdesk import collect, group
+from newsdesk import collect, group, safe
 
 log = logging.getLogger("newsdesk.attention")
 WM = "https://wikimedia.org/api/rest_v1/metrics/pageviews"
@@ -237,7 +237,7 @@ def most_read(con, s: dict, http) -> int:
                 log.info("NYT most %s: HTTP %s", lst, r.status_code)
                 continue
             for i, a in enumerate(r.json().get("results", [])[:20]):
-                rows.append((day, "nyt", lst, i + 1, a.get("url") or "", a.get("title") or ""))
+                rows.append((day, "nyt", lst, i + 1, safe.web_url(a.get("url")), collect.plain(a.get("title"), 500)))
     guardian = os.environ.get("GUARDIAN_API_KEY")
     if guardian and _due_list(con, "guardian", 3):
         url = "https://content.guardianapis.com/international"
@@ -245,7 +245,7 @@ def most_read(con, s: dict, http) -> int:
         r = http.get(url, params={"api-key": guardian, "show-most-viewed": "true"})
         if r.status_code == 200:
             for i, a in enumerate((r.json().get("response") or {}).get("mostViewed", [])[:20]):
-                rows.append((day, "guardian", "viewed", i + 1, a.get("webUrl") or "", a.get("webTitle") or ""))
+                rows.append((day, "guardian", "viewed", i + 1, safe.web_url(a.get("webUrl")), collect.plain(a.get("webTitle"), 500)))
         else:
             log.info("Guardian most viewed: HTTP %s", r.status_code)
     with con:

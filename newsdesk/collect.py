@@ -13,6 +13,7 @@ from __future__ import annotations
 import gzip
 import hashlib
 import html
+import io
 import json
 import logging
 import re
@@ -22,7 +23,7 @@ from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 import httpx
 
-from newsdesk import __version__, config, feedcheck
+from newsdesk import __version__, config, feedcheck, safe
 from newsdesk.mend import mend
 
 log = logging.getLogger("newsdesk.collect")
@@ -39,8 +40,9 @@ def now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
-def client() -> httpx.Client:
-    return httpx.Client(timeout=25, follow_redirects=True,
+def client(transport: httpx.BaseTransport | None = None) -> httpx.Client:
+    """For everything read from the internet: see safe.hooks for what it refuses."""
+    return httpx.Client(timeout=25, follow_redirects=True, event_hooks=safe.hooks(), transport=transport,
                         headers={"User-Agent": USER_AGENT, "Accept-Language": "*"})
 
 
@@ -70,17 +72,36 @@ def site(url: str) -> str:
     return ".".join(parts[-keep:])
 
 
+_BLOCK = re.compile(r"<(script|style)\b", re.I)
+
+
+def _drop_blocks(text: str) -> str:
+    """Without scripts and styles. One pass, so a feed full of unfinished tags costs no time."""
+    out, at, low = [], 0, None
+    while m := _BLOCK.search(text, at):
+        low = low if low is not None else text.lower() if len(text.lower()) == len(text) else text
+        tag = m[1].lower()
+        end = low.find(f"</{tag}", m.end())
+        out.append(text[at:m.start()])
+        if end < 0:                              # never closed: the rest is script
+            return " ".join(out)
+        close = text.find(">", end)
+        at = close + 1 if close >= 0 else len(text)
+    return " ".join(out + [text[at:]])
+
+
 def plain(text: str | None, limit: int = 2000) -> str:
     """HTML to plain text, spaces tidied."""
     if not text:
         return ""
-    t = re.sub(r"<(script|style)[^>]*>.*?</\1>", " ", text, flags=re.S | re.I)
-    t = re.sub(r"<br\s*/?>|</p>", "\n", t, flags=re.I)
-    t = html.unescape(re.sub(r"<[^>]+>", " ", t))
+    t = _drop_blocks(text)
+    t = re.sub(r"<br\s{0,9}/?>|</p>", "\n", t, flags=re.I)
+    end = t.rfind(">") + 1                       # past the last ">" there is no tag to look for
+    t = html.unescape(re.sub(r"<[^>]+>", " ", t[:end]) + t[end:])
     if re.search(r"&(#\d+|#x[0-9a-fA-F]+|[a-zA-Z]+);", t):  # some feeds escape twice
         t = html.unescape(t)
-    t = mend(t)
-    t = re.sub(r"[ \t\u00a0]+", " ", t)
+    t = safe.clean(mend(t))
+    t = re.sub(r"[^\S\n]+", " ", t)
     t = re.sub(r"\s*\n\s*", "\n", t).strip()
     return t[:limit]
 
@@ -143,7 +164,7 @@ def loose_date(text: str | None, link: str = "") -> str | None:
 def parse_feed(content: bytes) -> list[dict]:
     import feedparser
 
-    feed = feedparser.parse(content)
+    feed = feedparser.parse(io.BytesIO(content))   # never bare bytes: feedparser first tries those as a file name
     items = []
     for e in feed.entries:
         link = e.get("link") or ""
@@ -216,7 +237,7 @@ def parse_telegram(page: str, handle: str) -> list[dict]:
             continue
         for br in texts[0].xpath(".//br"):
             br.tail = "\n" + (br.tail or "")
-        text = re.sub(r"[ \t]+", " ", texts[0].text_content()).strip()
+        text = re.sub(r"[ \t]+", " ", safe.clean(texts[0].text_content())).strip()
         if not text:
             continue
         when = m.xpath(".//time/@datetime")
@@ -281,6 +302,10 @@ def store(con, source: dict, items: list[dict], max_age_days: float = 14, limit:
     oldest = (datetime.now(timezone.utc) - timedelta(days=max_age_days)).isoformat(timespec="seconds") if max_age_days else ""
     with con:
         for it in items:
+            url = safe.web_url(it["url"])
+            if not url:
+                continue
+            it = {**it, "url": url, "image": safe.web_url(it.get("image"))}
             if oldest and it.get("published_at") and it["published_at"] < oldest:
                 continue
             if limit is not None and new >= limit:
@@ -355,7 +380,7 @@ def fetch_source(con, http: httpx.Client, source: dict, max_age_days: float = 14
                     "WHERE id=?",
                     (started, ok, started, new, started, r.headers.get("ETag") if ok else None,
                      r.headers.get("Last-Modified") if ok else None, source["id"]))
-    except (httpx.HTTPError, ValueError, OSError) as exc:
+    except Exception as exc:  # noqa: BLE001 - whatever one source sends, the others are still read
         error = f"{type(exc).__name__}: {exc}"[:300]
         with con:
             con.execute("UPDATE sources SET last_try=? WHERE id=?", (started, source["id"]))

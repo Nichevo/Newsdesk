@@ -133,7 +133,7 @@ def fetch(url: str, http=None) -> tuple[str | None, str | None]:
     """The article page, once, politely. Returns (text, error)."""
     import httpx
 
-    from newsdesk import fulltext
+    from newsdesk import fulltext, safe
 
     own = http is None
     http = http or collect.client()
@@ -146,7 +146,9 @@ def fetch(url: str, http=None) -> tuple[str | None, str | None]:
         if r.status_code >= 400:
             return None, f"HTTP {r.status_code}"
         return fulltext.extract(r.text, str(r.url)), None
-    except httpx.HTTPError as exc:
+    except safe.Refused as exc:
+        return None, str(exc)
+    except (httpx.HTTPError, httpx.InvalidURL) as exc:
         return None, type(exc).__name__
     finally:
         if own:

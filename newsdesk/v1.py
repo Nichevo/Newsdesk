@@ -15,7 +15,7 @@ from datetime import datetime, timezone
 from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field
 
-from newsdesk import __version__, config, db, desk, editions, entities, events, learn, perspectives, reader, report, search, signs, stories, summary, themes, translate, trending, upcoming
+from newsdesk import __version__, config, db, desk, editions, entities, events, learn, perspectives, reader, report, safe, search, signs, stories, summary, themes, translate, trending, upcoming
 
 VERSION = 1
 router = APIRouter(prefix="/api/v1", tags=["Newsdesk API, version 1"])
@@ -554,7 +554,7 @@ def stories_by_id(con, ids: list[int], base: str) -> list[dict]:
 
 def article_of(a: dict, base: str) -> dict:
     return {"id": a["id"], "headline": a.get("en") or a.get("en_headline") or a.get("en_h") or a["headline"] or "", "headline_original": a["headline"] or "",
-            "url": a.get("url"), "outlet": a.get("outlet"), "outlet_country": a.get("outlet_country") or a.get("country"),
+            "url": safe.web_url(a.get("url")), "outlet": a.get("outlet"), "outlet_country": a.get("outlet_country") or a.get("country"),
             "owner": a.get("ownership"), "language": a.get("language"), "seen_at": a["seen_at"], "copy_of": a.get("wire_of"),
             "unchecked": bool(a.get("unchecked")), "link": f"{base}/read/{a['id']}"}
 

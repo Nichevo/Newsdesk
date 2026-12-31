@@ -61,9 +61,14 @@ def aggregate(lines) -> dict[tuple[str, int], list]:
     return out
 
 
+MOST_UNPACKED = 3_000_000_000    # bytes; read line by line, never held whole
+
+
 def read_zip(content: bytes):
     with zipfile.ZipFile(io.BytesIO(content)) as z:
         name = z.namelist()[0]
+        if z.getinfo(name).file_size > MOST_UNPACKED:
+            raise zipfile.BadZipFile("far bigger unpacked than a day of events")
         with z.open(name) as f:
             yield from io.TextIOWrapper(f, encoding="utf-8", errors="replace", newline="")
 
@@ -108,13 +113,14 @@ def run(con, s: dict, client=None) -> int:
         return 0
     import httpx
 
+    from newsdesk import safe
     from newsdesk.collect import USER_AGENT
 
     todo = missing_days(con, s.get("gdelt_from", "2015-01-01"))[: int(s.get("gdelt_days_per_run", 8))]
     if not todo:
         return 0
     own = client is None
-    client = client or httpx.Client(timeout=120, follow_redirects=True, headers={"User-Agent": USER_AGENT})
+    client = client or httpx.Client(timeout=120, follow_redirects=True, event_hooks=safe.hooks(200_000_000, 900), headers={"User-Agent": USER_AGENT})
     done = 0
     try:
         for i, day in enumerate(todo):
