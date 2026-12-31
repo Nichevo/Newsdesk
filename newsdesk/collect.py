@@ -23,6 +23,7 @@ from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 import httpx
 
 from newsdesk import __version__, config, feedcheck
+from newsdesk.mend import mend
 
 log = logging.getLogger("newsdesk.collect")
 
@@ -78,6 +79,7 @@ def plain(text: str | None, limit: int = 2000) -> str:
     t = html.unescape(re.sub(r"<[^>]+>", " ", t))
     if re.search(r"&(#\d+|#x[0-9a-fA-F]+|[a-zA-Z]+);", t):  # some feeds escape twice
         t = html.unescape(t)
+    t = mend(t)
     t = re.sub(r"[ \t\u00a0]+", " ", t)
     t = re.sub(r"\s*\n\s*", "\n", t).strip()
     return t[:limit]

@@ -13,6 +13,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from newsdesk import config
+from newsdesk.mend import mend
 
 SCHEMA_V1 = """
 -- Who is speaking ---------------------------------------------------------------
@@ -729,10 +730,15 @@ CREATE INDEX editions_at ON editions(at);
 CREATE INDEX editions_made ON editions(mode, made, id);
 """
 
+# headlines a feed sent garbled ("Iranâ€™s"), stored before collect.plain put them right; mend() is newsdesk/mend.py
+SCHEMA_V25 = "".join(
+    f"UPDATE {t} SET {c}=mend({c}) WHERE (instr({c}, 'â') OR instr({c}, 'Ã') OR instr({c}, 'Â')) AND mend({c})<>{c};\n"
+    for t, c in (("articles", "headline"), ("articles", "lead"), ("translations", "text"), ("stories", "title"), ("storylines", "title")))
+
 
 MIGRATIONS: list[str] = [SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8, SCHEMA_V9,
                          SCHEMA_V10, SCHEMA_V11, SCHEMA_V12, SCHEMA_V13, SCHEMA_V14,
-                         SCHEMA_V15, SCHEMA_V16, SCHEMA_V17, SCHEMA_V18, SCHEMA_V19, SCHEMA_V20, SCHEMA_V21, SCHEMA_V22, SCHEMA_V23, SCHEMA_V24]
+                         SCHEMA_V15, SCHEMA_V16, SCHEMA_V17, SCHEMA_V18, SCHEMA_V19, SCHEMA_V20, SCHEMA_V21, SCHEMA_V22, SCHEMA_V23, SCHEMA_V24, SCHEMA_V25]
 
 
 def db_path() -> Path:
@@ -759,6 +765,7 @@ def version(con: sqlite3.Connection) -> int:
 def migrate(con: sqlite3.Connection) -> int:
     """Bring the database up to the newest schema; returns the version it is at."""
     v = version(con)
+    con.create_function("mend", 1, mend, deterministic=True)
     for i, sql in enumerate(MIGRATIONS[v:], start=v + 1):
         with con:
             con.executescript(sql)
